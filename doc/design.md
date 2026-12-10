@@ -1,0 +1,659 @@
+# shelter: design
+
+shelter is a self-hosted OCI Distribution registry. Blobs live in an
+S3-compatible object store and everything else in PostgreSQL. Three things
+set it apart:
+
+- **Cost doesn't grow with the repository.** A registry that keeps a
+  repository's state as index files in the object store reads or rewrites
+  them on every blob `HEAD` and manifest push, and a repository that gets a
+  tag per commit slides into timeouts. Here each of those operations is an
+  indexed lookup.
+- **Access control is data.** Users, robots, permissions, visibility and
+  retention are rows, edited in the UI or through the API. No change needs a
+  config edit and a restart.
+- **All state is in two places.** PostgreSQL and the bucket hold everything,
+  uploads in flight included. An instance can be restarted, replaced or run
+  beside another, and a question about the registry is a SQL query away.
+
+## 1. Goals and non-goals
+
+Goals:
+
+- OCI Distribution Spec v1.1 (including the Referrers API) and Docker Registry
+  v2 compatibility, good enough for docker, containerd, podman/buildah, skopeo,
+  crane, helm and oras.
+- Repository operations whose cost doesn't grow with the number of tags or
+  manifests in a repository.
+- Users from an OIDC provider, robot accounts for machines, access tokens for
+  `docker login`, and anonymous pull on public namespaces. OIDC is optional:
+  without it the registry is run with tokens alone.
+- Permissions, visibility and retention live in the database and are edited
+  from the UI. The config file holds only what the process needs to start.
+- shelter keeps nothing on local disk, and nothing in memory that another
+  instance would need. Durability is that of the database and the object
+  store, and several instances can serve the same registry.
+- Retention and garbage collection run while the registry serves pushes and
+  pulls.
+- A registry can't be installed from itself, so shelter ships as distribution
+  packages with a systemd unit as well as a container image.
+
+Non-goals, for now:
+
+- Docker schema1 manifests (rejected).
+- Pull-through caching or mirroring of other registries.
+- Vulnerability scanning and signature verification. Signatures are stored and
+  served through Referrers but not checked.
+- Storage other than an S3-compatible object store. Uploads are built on S3
+  multipart semantics (§5).
+- Terminating TLS. shelter speaks HTTP behind a reverse proxy.
+
+## 2. Architecture
+
+```
+ docker / podman / CI ──https──▶ reverse proxy (TLS)
+                                       │
+                                       ▼
+                             shelter (one or more)
+                     ┌─────────────────┼─────────────────┐
+                     ▼                 ▼                 ▼
+                PostgreSQL       S3-compatible      OIDC provider
+                                 object store     (UI login, optional)
+```
+
+A single Rust binary (`axum` + `tokio`) serves:
+
+| Path        | What                                                      |
+| ----------- | --------------------------------------------------------- |
+| `/v2/…`     | the Distribution API                                      |
+| `/token`    | the Docker token endpoint                                 |
+| `/api/v1/…` | JSON API for the UI and automation                        |
+| `/auth/…`   | sign-in, OIDC callback and sign-out for the UI            |
+| `/`         | the SvelteKit UI, static build embedded in the binary     |
+| `/healthz`  | liveness, for the reverse proxy                           |
+
+`/metrics` (Prometheus) is served on a second listener that is off unless
+configured, so it is never exposed by accident.
+
+Crates: `axum`, `sqlx` (PostgreSQL, compile-time-checked queries),
+`object_store` (S3, through its `MultipartStore` interface), `sha2`,
+`jsonwebtoken`, `oci-spec` (manifest and index types), `openidconnect`,
+`rust-embed`, and `argon2` and `bcrypt` for managed credentials (§7.1).
+
+## 3. Data model
+
+PostgreSQL is the source of truth for everything except blob bytes. The
+bucket holds opaque objects. Without the database it's a pile of unnamed
+bytes, so the database backups matter as much as the object store's
+durability.
+
+```sql
+-- content
+blobs          (digest PK, size, storage_key, created_at)
+repos          (id PK, name UNIQUE, namespace_id, created_at, last_push_at)
+repo_blobs     (repo_id, digest REFERENCES blobs, linked_at, orphaned_at NULL,
+                PRIMARY KEY (repo_id, digest))
+manifests      (repo_id, digest, media_type, artifact_type NULL,
+                subject NULL, size, raw BYTEA, pushed_at,
+                PRIMARY KEY (repo_id, digest))
+manifest_blobs (repo_id, manifest, blob,
+                (repo_id, manifest) REFERENCES manifests ON DELETE CASCADE,
+                (repo_id, blob)     REFERENCES repo_blobs)
+manifest_children
+               (repo_id, parent, child,
+                (repo_id, parent)   REFERENCES manifests ON DELETE CASCADE,
+                (repo_id, child)    REFERENCES manifests)
+tags           (repo_id, name, manifest, pushed_at,
+                PRIMARY KEY (repo_id, name),
+                (repo_id, manifest) REFERENCES manifests)
+
+-- access
+namespaces     (id PK, prefix UNIQUE, visibility)   -- 'private' | 'public'
+principals     (id PK, kind, name UNIQUE, oidc_sub UNIQUE NULL,
+                admin, disabled, managed)           -- kind: 'user' | 'robot'
+tokens         (id PK, principal_id, name, hash UNIQUE, created_at,
+                expires_at NULL, last_used_at NULL)
+grants         (namespace_id, principal_id, perms,  -- pull|push|delete|admin
+                PRIMARY KEY (namespace_id, principal_id))
+retention      (namespace_id PK, rules JSONB)
+sessions       (hash PK, principal_id, created_at, expires_at)  -- UI sign-ins
+
+-- uploads, deletion, history
+uploads        (id PK, repo_id, algorithm, offset, hash_state,
+                multipart_key NULL, multipart_id NULL, rest_key NULL,
+                claim NULL, claimed_until NULL, started_at, updated_at)
+upload_parts   (upload_id, number, part_id, size,
+                PRIMARY KEY (upload_id, number))
+deletions      (storage_key PK, enqueued_at)   -- objects to delete after commit
+events         (id PK, at, actor NULL, kind, repo NULL, tag NULL, digest NULL,
+                detail JSONB)
+```
+
+Notes:
+
+- **Blob storage is content-addressed in the database, not in the bucket.**
+  An object is written once under a fresh UUID key (`blobs/<uuid>`), and
+  `blobs.storage_key` maps the digest to that key. Nothing is copied or
+  renamed when an upload finishes. If a finished upload's digest already
+  exists, the new object is queued for deletion and the existing one is kept.
+- **Blobs belong to repositories.** Knowing a digest doesn't grant access to
+  it. A blob is servable from repo R only when `(R, digest)` is in
+  `repo_blobs`, so cross-repository mount checks pull permission on the source
+  repository. The bytes are deduplicated globally.
+- **Manifests belong to repositories too**, bytes included. The same manifest
+  pushed to two repositories is stored twice. Manifests are small, and in
+  exchange every manifest query is scoped by `repo_id`, deleting a repository
+  is deleting its rows, and there is no shared manifest whose last reference
+  has to be found.
+- **Manifests are stored as raw bytes.** Their digest is over exactly what the
+  client sent, so they're never re-serialized, and fields shelter doesn't know
+  survive. Indexed fields (`media_type`, `artifact_type`, `subject`,
+  references) are extracted at push time. Manifests are capped at 4 MiB, the
+  size the spec asks registries to accept, and a larger one gets `413`.
+- **Foreign keys carry the invariants.** The three things that keep content
+  alive are references the database enforces: a tag points at a manifest, an
+  index lists a child manifest, and a manifest uses a blob linked in its
+  repository (`manifest_blobs → repo_blobs → blobs`). None of those
+  references cascades, so retention and garbage collection cannot remove
+  something that is still needed: the delete fails. Only an explicit API
+  delete removes the references first. The `CASCADE` in the schema runs the
+  other way: a manifest's own reference rows go with it.
+- **Names sort by bytes.** `repos.name` and `tags.name` use the `C`
+  collation. Byte order is what the reference implementation produces for
+  tag lists and one of the two orders the spec allows, and it makes
+  `n`/`last` pagination and prefix matches plain index range scans whatever
+  the database's locale is. Listing tags costs the same whether a repo has
+  10 tags or 50 000.
+- **Digests are text** with their algorithm prefix. `sha256` and `sha512` are
+  accepted.
+- **`events` is the history.** Pushes, deletes, retention runs and
+  administrative changes append a row in the transaction that makes the
+  change. The UI's activity page reads it, and it is the outbox that webhooks
+  will later be delivered from.
+
+## 4. Distribution API
+
+| Method          | Endpoint                                        |
+| --------------- | ----------------------------------------------- |
+| GET             | `/v2/` (auth probe)                             |
+| GET/HEAD        | `/v2/<name>/manifests/<tag-or-digest>`          |
+| PUT/DELETE      | `/v2/<name>/manifests/<tag-or-digest>`          |
+| GET/HEAD        | `/v2/<name>/blobs/<digest>` (with `Range`)      |
+| DELETE          | `/v2/<name>/blobs/<digest>`                     |
+| POST            | `/v2/<name>/blobs/uploads/` (`?digest=`, `?mount=&from=`, `?digest-algorithm=`) |
+| PATCH/PUT/GET/DELETE | `/v2/<name>/blobs/uploads/<id>`            |
+| GET             | `/v2/<name>/tags/list?n=&last=`                 |
+| GET             | `/v2/<name>/referrers/<digest>?artifactType=`   |
+| GET             | `/v2/_catalog?n=&last=` (filtered by pull permission) |
+
+Details that clients actually depend on:
+
+- Send `Docker-Content-Digest` on every manifest and blob response, and
+  `Docker-Distribution-API-Version: registry/2.0` on `/v2/`.
+- Manifest `GET` negotiates on `Accept`. A manifest is stored in one media type
+  and only ever served as that type; there's no conversion. Return
+  `MANIFEST_UNKNOWN` (404) when the stored type isn't acceptable. A request
+  with no `Accept`, or with `*/*`, accepts any type.
+- Manifest `PUT` takes OCI image manifests and indexes and Docker schema2
+  manifests and manifest lists. The `Content-Type` must agree with the
+  manifest's `mediaType` when it has one. Every `layer`/`config` blob and
+  every index child manifest must be in the repo, or the answer is
+  `MANIFEST_BLOB_UNKNOWN`. The exceptions are layers with non-distributable
+  media types and `urls`, which are recorded only when present, and
+  `subject`, which may name a manifest that doesn't exist yet. If the
+  manifest has a `subject`, the response carries `OCI-Subject`.
+- Deleting a manifest by digest also deletes the tags that point at it.
+  Deleting by tag deletes only the tag. Deleting a blob removes it from the
+  repository, along with the reference rows of manifests that used it. All
+  three take effect at once.
+- Tag lists are in byte order, paginate with `n` and `last`, and carry a
+  `Link` header with `rel="next"` when there is more.
+- Referrers are per repository. The response is an image index of descriptors
+  that carry the referrer's `artifactType` and annotations. An `artifactType`
+  filter is applied and announced in `OCI-Filters-Applied`. No referrers is an
+  empty index, never a 404.
+- Upload `Location` headers are absolute paths with the session id. `Range`
+  headers report `0-<offset-1>`. The `POST` response carries
+  `OCI-Chunk-Min-Length` (§5.2).
+- Error bodies use the spec's `{"errors":[{code,message,detail}]}` shape and
+  codes (`BLOB_UNKNOWN`, `DIGEST_INVALID`, `NAME_UNKNOWN`, `DENIED`, …).
+- Repository names follow the spec grammar. The registry's hostname, a `/`
+  and the name together must fit in 255 characters, the limit many clients
+  impose.
+
+The distribution-spec conformance suite runs in CI from the first commit.
+
+## 5. Uploads
+
+### 5.1 A session is a row
+
+An upload session lives in `uploads`, not in a process. The row holds the
+number of bytes accepted (`offset`), the state of the hasher over exactly
+those bytes, and where the bytes are: the parts of a multipart upload
+(`upload_parts`), followed by at most one small ordinary object, the *rest*
+(`rest_key`). Every accepted byte is in the object store before a request
+returns. So any instance can serve a session's next request, and a restart
+costs only the requests in flight.
+
+The hasher state is the digest's chaining value, its buffered partial block
+and the byte count: a couple of hundred bytes at most, well defined and
+portable.
+
+S3 shapes the rest. Every part of a multipart upload except the last must be
+at least 5 MiB, a multipart upload can't be completed with no parts, and a
+part can't be read back. Hence the rules below: bytes become a part only when
+there are at least 5 MiB of them, a shorter tail waits in the rest object,
+and a small blob is never a multipart upload at all.
+
+### 5.2 Flow
+
+1. `POST /blobs/uploads/` inserts the row and returns `202` with the
+   `Location` and `OCI-Chunk-Min-Length: 5242880`. Nothing is created in the
+   object store yet.
+   - With `?digest=` and a body, it's a monolithic upload, finished in the same
+     request.
+   - With `?mount=&from=`, if the caller can pull the source repo and it has
+     the blob, it inserts `repo_blobs` and returns `201` with no data
+     transfer. Otherwise it opens an ordinary session.
+   - `?digest-algorithm=sha512`, from the spec's next revision, selects the
+     session's hash. The default is `sha256`.
+2. `PATCH` claims the session (§5.3) and streams the body into a buffer that
+   starts with the rest object's bytes, if there is one. Chunks must arrive in
+   order: a `Content-Range` whose start isn't the current offset gets `416`.
+
+   When the buffer reaches `part_size` + 5 MiB, a part of `part_size`
+   (default 16 MiB) is cut off its front and uploaded, and the row advances.
+   Cutting 5 MiB late guarantees that whatever is left when the body ends is
+   enough for a part of its own. The multipart upload is created when the
+   first part is cut.
+
+   When the body ends, what remains becomes one more part if it is at least
+   5 MiB, and the new rest object otherwise. The old rest object's key goes
+   to `deletions`.
+3. `PUT ?digest=` takes an optional final chunk the same way, and then:
+   - Compare the digest. On mismatch, abort the multipart upload, queue the
+     rest object for deletion and return `DIGEST_INVALID`.
+   - Finish the object. If there is a multipart upload, what remains becomes
+     its last part and it is completed. If there is none, the blob is a single
+     object: the rest object as it stands when the request brought no bytes,
+     or one written now.
+   - In one transaction: insert into `blobs` (or detect the duplicate and
+     queue the new object for deletion), insert `repo_blobs`, delete the
+     session.
+   - Return `201`.
+
+   A session that has taken no bytes yet hashes with the algorithm of the
+   closing digest. One that has, and is closed with a digest of the other
+   algorithm, can't be checked first: its object is finished, read back and
+   hashed again, and deleted on a mismatch.
+
+What this costs the common clients:
+
+- docker, podman and crane send `POST`, one `PATCH` with the whole blob and an
+  empty `PUT`. A blob under 5 MiB is one object write during the `PATCH`, and
+  the `PUT` touches only the database. A larger blob streams into parts, and
+  the `PUT` completes them.
+- containerd, buildkit and oras send `POST`, then `PUT` with the body: the
+  same work in one request.
+- A client that sends chunks smaller than 5 MiB has its rest object read back
+  and rewritten on each one. That is the price of holding no state, and
+  `OCI-Chunk-Min-Length` asks clients for chunks that never pay it.
+- An empty blob is a zero-length object.
+
+### 5.3 Claims and failures
+
+A request with a body claims its session with a compare-and-set on the row
+and renews the claim while it runs. A second request for a claimed session
+gets `409`. A claim that stops being renewed expires, so a session whose
+instance died can be continued by another.
+
+The row advances only after the store has acknowledged a write, so its
+offset is always true. After a failed request, `GET` on the session reports
+where to resume. Most clients start the blob over instead, which also works.
+
+An instance that lost its claim and still finishes a part upload can't
+damage the blob: completion names every part by the id the store returned
+for it, and a part that was overwritten fails the completion instead.
+
+### 5.4 Limits
+
+A request with a body buffers at most `part_size` + 5 MiB, plus the part
+being sent. Requests beyond `max_concurrent_uploads` wait for a slot instead
+of failing at once, because a client may treat `429` as final. One that waits
+longer than 30 seconds does get `429` with `Retry-After`.
+
+S3 allows 10 000 parts, so the largest blob is about `part_size` × 10 000:
+160 GiB by default.
+
+### 5.5 Stale uploads
+
+A janitor task ends sessions untouched for `upload_ttl` (default 24h): it
+aborts the multipart upload, queues the rest object for deletion and deletes
+the rows. A multipart upload that was created but never recorded, because the
+process died between the two steps, is invisible to shelter. A bucket
+lifecycle rule that aborts incomplete multipart uploads after a few days
+catches those, and should be set wherever the store supports one.
+
+## 6. Blob serving
+
+shelter streams blobs from the object store, honoring `Range` (a single
+range is enough; clients don't use multipart ranges). `HEAD` is answered from
+the database without touching the store.
+
+Blob responses depend on authorization, so they are marked `private` unless
+the namespace is public. A shared cache in front of shelter may store only
+the public ones, and has to leave the bearer token out of its cache key to
+get any hits. Content addressing means a cached blob is never stale, which
+makes a public-only cache a cheap later win.
+
+A later option is to answer `307` to a presigned object store URL with a
+short expiry. That takes blob traffic off shelter, but it needs the store's
+S3 endpoint reachable by clients.
+
+## 7. Authentication and authorization
+
+### 7.1 Principals and credentials
+
+- **Users** come from OIDC. Their first sign-in creates the principal, keyed
+  by `sub`, with the email as its name. The UI uses an authorization code
+  flow with PKCE, handled by the backend. The session is a row in `sessions`,
+  and the cookie (`HttpOnly; Secure; SameSite=Lax`) carries a random id that
+  is stored hashed.
+- `docker login` can't do OIDC, so users create **access tokens** in the UI
+  and log in with their name plus the token.
+- **Robots** are principals with no OIDC identity. They authenticate the same
+  way, with name plus token.
+- A token is `shelter_` followed by 32 random bytes in base64url, shown once.
+  The prefix lets secret scanners recognize a leaked one. Tokens are stored as
+  SHA-256 hashes and found by that hash. With 256 bits of entropy there is
+  nothing for a slow password hash to protect, and a lookup is one indexed
+  read with no cache in front of it.
+- A token also signs in to the UI and authenticates `/api` requests as
+  `Authorization: Bearer`. A registry without OIDC is run entirely this way.
+- **Managed principals** come from an optional file, read at startup and on
+  `SIGHUP`: robots with a name, a password hash and optionally the admin
+  flag. They are upserted as managed principals, read-only in the UI, while
+  their grants are still edited there. This is for credentials that a
+  configuration management tool has to know anyway, and it is the one place
+  the config wins over the database. These secrets are chosen outside
+  shelter, so they are kept as password hashes, argon2id or bcrypt, which
+  also means an htpasswd file from another registry carries over. A verified
+  one is remembered in memory for a few minutes, keyed by its SHA-256, to
+  keep the hash cost off the token endpoint.
+- The first admin is either the OIDC user named by `bootstrap_admin`, who
+  becomes a global admin on first sign-in if the provider says the email is
+  verified, or a managed principal with the admin flag.
+- Disabling a principal ends its UI sessions at once. Disabling it, or
+  deleting a token, ends registry access at the next `/token` call, so within
+  the token lifetime (§7.3).
+
+### 7.2 Namespaces and permissions
+
+A namespace is a repository-name prefix that ends in `/`, such as `team/`,
+or an exact repository name, such as `tools`. The empty prefix is the root
+namespace and matches every name. A repository belongs to the longest
+matching namespace. A push to a name with no namespace is denied; admins
+create namespaces in the UI. A registry that doesn't want the distinction
+creates the root namespace and nothing else.
+
+Creating or deleting a namespace moves the repositories whose longest match
+changed, in the same transaction. A namespace can't be deleted while that
+would leave a repository without one.
+
+Permissions are a set: `pull`, `push` (includes `pull`, and creating repos
+and tags), `delete` (manifests, tags, blobs) and `admin` (everything, plus
+editing the namespace's grants, visibility and retention). Global admins are
+a principal flag.
+
+`public` visibility grants `pull` to everyone, anonymous included.
+
+### 7.3 Token service
+
+This follows the Docker token authentication spec:
+
+1. A `/v2/` request without a token that covers it gets `401` with
+   `WWW-Authenticate: Bearer realm="https://registry.example.com/token",service="registry.example.com",scope="repository:<name>:pull,push"`.
+   That includes a valid token whose scope is too narrow: the challenge names
+   the scope the request needs, which is how a client learns to ask for more
+   before a push or a mount.
+2. The client calls `GET /token?service=…&scope=…`, with or without Basic
+   credentials. The `POST` form used by containerd and newer docker is also
+   supported: `grant_type=password`, and `grant_type=refresh_token` with an
+   access token in place of the refresh token. shelter issues no refresh
+   tokens of its own.
+3. shelter resolves the principal (bad credentials get `401`, never a silent
+   fall-back to anonymous) and intersects each requested scope with the grants.
+   It then issues a token with `access` claims for whatever survived, even
+   if that's nothing, which is what the spec requires. The response carries
+   it as both `token` and `access_token`, with `expires_in` and `issued_at`.
+4. `/v2/` handlers verify the token locally and check the action against its
+   `access` claims. They don't touch the database for it.
+
+The token is a JWT signed with HMAC-SHA256 under a key derived from the
+configured secret, and it lives 5 minutes. The party that issues it is the
+party that checks it, so there is no public key to distribute, and the format
+is private: clients treat tokens as opaque. Changing the secret invalidates
+outstanding tokens, which clients replace on their next `401`. A second,
+verify-only secret keeps a rotation invisible while several instances are
+restarted one by one.
+
+`registry:catalog:*` gates `_catalog`, which is further filtered per
+repository.
+
+Requests that send Basic auth straight to `/v2/` without the token round trip
+aren't accepted. All mainstream clients do the bearer flow.
+
+### 7.4 Rate limiting
+
+- Failed credential checks are limited per source IP and per username, with a
+  fixed delay.
+- Anonymous pulls are limited per IP.
+- The real client IP comes from the reverse proxy via PROXY protocol or
+  `X-Forwarded-For`, believed only from the addresses in `trusted_proxies`.
+- Counters are per instance and in memory. They are the one thing here that
+  is lost on a restart, and nothing depends on them.
+
+## 8. Retention and garbage collection
+
+### 8.1 Retention
+
+Retention rules are per namespace, stored as JSON and edited in the UI:
+
+```json
+{
+  "keep": [
+    { "pattern": "^latest$" },
+    { "pattern": "^[0-9a-f]{7}$", "most_recent": 5 },
+    { "pattern": "^v\\d+", "younger_than": "180d" }
+  ],
+  "delete_untagged_after": "24h"
+}
+```
+
+A rule keeps the tags of a repository that match its pattern and meet every
+condition it sets. `most_recent` counts among the matching tags, and both
+conditions go by when the tag was last pushed. Patterns are regular
+expressions that match anywhere in the tag, so anchor them; the engine is
+linear-time, so a pattern can't stall the job.
+
+A tag survives if any rule keeps it. A namespace with no retention rules
+keeps everything. The job runs hourly:
+
+- It deletes the tags that no rule keeps and records each in `events`.
+- It deletes untagged manifests that are older than `delete_untagged_after`
+  and aren't listed by an index in the same repo.
+- A referrer manifest (one with `subject`) is kept for as long as its subject
+  is.
+
+The UI offers a dry run that shows which tags a rule set would delete.
+
+### 8.2 Garbage collection
+
+Retention removes tags and manifests. GC reclaims the blobs that nothing uses
+any more. It works in the database first and touches the object store last:
+
+1. **Mark.** A `repo_blobs` link that no manifest in its repository uses gets
+   `orphaned_at = now()`. A marked link that is used again is unmarked.
+2. **Unlink.** Links marked for longer than `gc_grace` (default 6h) are
+   deleted. GC first locks the candidates with `FOR UPDATE SKIP LOCKED`, then
+   deletes those that are still unused in a second statement.
+3. **Delete blobs.** `blobs` rows with no link left are deleted the same
+   two-step way, and in that transaction their `storage_key` goes into
+   `deletions`.
+4. **Delete objects.** A worker drains `deletions` and deletes the objects. A
+   failed delete stays queued.
+
+GC also removes repositories that are empty (no manifests, no blob links, no
+upload sessions) and haven't been pushed to for `gc_grace`.
+
+The grace period runs from the moment a link was seen unused, not from the
+blob's age. And a pusher that finds a blob already present resets it: a
+`HEAD` with push access, a mount, or an upload that ends on a blob the
+repository already has clears the mark.
+
+Races, and why they're safe:
+
+- **Blob pushed, manifest not yet pushed.** The new link is unused, so the
+  next GC run marks it, and it is kept for `gc_grace` after that. A push that
+  takes longer than `gc_grace` between a blob and its manifest is the only
+  failure, and then the manifest `PUT` fails with `MANIFEST_BLOB_UNKNOWN` and
+  the client pushes again.
+- **A blob left over from long ago, reused by a new push.** The client's
+  `HEAD` finds it and skips the upload, counting on it for the manifest that
+  follows. That `HEAD` clears the mark, so the link gets a full grace period
+  again, however long it had been unused.
+- **Manifest `PUT` while GC unlinks a blob it uses.** Inserting a
+  `manifest_blobs` row locks the `repo_blobs` row it references: the foreign
+  key check takes `FOR KEY SHARE`. GC's `FOR UPDATE SKIP LOCKED` skips a link
+  that a `PUT` holds, and its second statement sees every reference committed
+  before its lock. A `PUT` that comes later waits for GC, then fails the
+  foreign key and returns `MANIFEST_BLOB_UNKNOWN`.
+- **Mount or duplicate upload while GC deletes the blob row.** The same shape
+  one level down, on `repo_blobs → blobs`. The request either locks the row
+  first, and GC skips it, or loses and carries on as if the blob didn't
+  exist: a mount opens a session, an upload keeps its own object.
+- **Object deleted from the store while a `GET` streams it.** This can't
+  happen to a live blob: objects are deleted only after their row is gone,
+  and a row is only removed once nothing links to it.
+
+### 8.3 Scrub
+
+A periodic scrub compares the bucket listing with the keys the database
+knows: `blobs.storage_key`, the keys of upload sessions, and `deletions`.
+
+- An object with no row and older than a day is an orphan. It's queued for
+  deletion.
+- A row with no object is reported loudly and never auto-fixed.
+- Optionally, the scrub also re-hashes a sample of objects.
+
+## 9. UI
+
+SvelteKit 5 with `adapter-static`, embedded in the binary. Sign-in is by
+OIDC, when configured, or by pasting a token. Pages:
+
+- **Repositories:** a list filtered by what the viewer can pull, with search.
+  A repo page shows tags (paginated, sortable by push time), digest, size,
+  platforms for indexes, and referrers (signatures, SBOMs).
+- **Manifest view:** config, layers with sizes, and copyable pull commands.
+- **Namespaces** (admin): visibility, grants editor, retention editor with dry
+  run.
+- **Principals** (admin): users and robots, disable, global admin flag.
+- **Tokens:** your own access tokens; admins also manage robot tokens.
+- **Activity:** recent pushes, deletions, retention runs and administrative
+  changes, read from `events`.
+
+Everything the UI does goes through `/api/v1`, which is also the automation
+surface. A browser authenticates with the session cookie, and CSRF protection
+is `SameSite` cookies plus a required custom header on mutating requests.
+Automation sends a token and needs neither.
+
+## 10. Configuration and deployment
+
+The config file holds only what the process needs to start:
+
+```toml
+listen = "127.0.0.1:5000"
+external_url = "https://registry.example.com"
+metrics_listen = "127.0.0.1:9090"       # optional: /metrics
+trusted_proxies = ["127.0.0.1/32"]      # whose X-Forwarded-For to believe
+
+[database]
+url_file = "/etc/shelter/database-url"
+
+[storage]
+endpoint = "https://s3.example.com"
+region = "us-east-1"
+bucket = "shelter"
+credentials_file = "/etc/shelter/s3-credentials"
+part_size = "16MiB"
+
+[auth]
+secret_file = "/etc/shelter/secret"
+principals_file = "/etc/shelter/principals.toml"   # optional, §7.1
+
+[auth.oidc]                                        # optional
+issuer = "https://auth.example.com"
+credentials_file = "/etc/shelter/oidc-credentials.json"
+bootstrap_admin = "admin@example.com"
+```
+
+- Secrets are read from files, so systemd credentials and container secret
+  mounts both work.
+- shelter ships as `.deb` and Arch packages with a hardened systemd unit
+  (`DynamicUser`, `ProtectSystem=strict`, no writable paths), and as a
+  container image.
+- Migrations are embedded `sqlx` migrations, run at startup under a lock, so
+  instances can start together.
+- The bucket should have a lifecycle rule for incomplete multipart uploads
+  (§5.5).
+- On `SIGTERM` shelter stops accepting connections and lets requests finish,
+  up to a deadline. An upload cut off by the deadline keeps its session.
+
+### 10.1 A read-only database
+
+The pull path writes nothing. Tokens are verified without the database,
+manifests and blobs are only read, and `last_used_at` is updated off the
+request path, at most once an hour per token. So when the database is
+read-only, as a hot standby is, shelter keeps serving pulls. Writes fail
+cleanly: pushes, deletes, sign-ins and UI changes get `503`, and the
+background jobs wait. Nothing has to be configured. Point shelter at an
+address that follows the primary, and it degrades and recovers with the
+database.
+
+## 11. Moving from another registry
+
+1. Run shelter beside the old registry under a temporary name.
+2. Recreate the access model as namespaces and grants. Robot credentials from
+   an htpasswd file can go into the managed principals file as they are
+   (§7.1), so machines keep their passwords.
+3. Copy every repository with `regctl image copy --digest-tags` or
+   `skopeo sync`. Copy by digest, including referrers, and keep the tags.
+4. Verify by comparing digests from `tags/list` and manifest `HEAD` across
+   both registries.
+5. Point the registry's name at shelter, and keep the old registry read-only
+   for a while before removing it.
+
+## 12. Milestones
+
+| #  | Scope                                                                  |
+| -- | ---------------------------------------------------------------------- |
+| M1 | Pull and push on the object store and PostgreSQL, no auth: manifests, tags, referrers, uploads as rows, events. Conformance suite green. docker, podman and crane push/pull in CI. |
+| M2 | Token service, access tokens, robots, managed principals, namespaces, grants, anonymous pull. |
+| M3 | Retention, GC, upload janitor, scrub. Metrics and health. Read-only database. |
+| M4 | UI: browse, namespaces and grants, tokens, sign-in by OIDC and by token. |
+| M5 | Packages, container image, operator documentation.                     |
+| —  | Later: public-only edge caching, presigned redirects, webhooks, groups from OIDC claims, immutable tags, quotas, a pull-through cache. |
+
+## 13. Open questions
+
+- **Webhooks.** `events` is the outbox. What a delivery looks like, and what
+  is promised about retries and ordering, is undecided.
+- **Groups.** Grants are per principal. Mapping an OIDC group claim to grants
+  would save large teams the bookkeeping, but it makes the provider part of
+  the authorization path.
+- **Robots owned by a namespace.** Today only global admins create robots.
+  Letting namespace admins create robots that can only be granted inside
+  their namespace would let teams manage their own CI credentials.
+- **Retention by last pull.** "Not pulled in 90 days" needs the pull path to
+  record something. A batched counter would keep it off the request path, but
+  it ends the rule that pulls write nothing (§10.1).
