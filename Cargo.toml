@@ -1,0 +1,36 @@
+[package]
+name = "shelter"
+version = "0.1.0"
+edition = "2024"
+description = "A self-hosted OCI container registry"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+sqlx = { version = "0.9", default-features = false, features = [
+    "macros",
+    "postgres",
+    "runtime-tokio",
+    "tls-rustls-aws-lc-rs-native-roots",
+] }
+tokio = { version = "1", features = [
+    "macros",
+    "net",
+    "rt-multi-thread",
+    "signal",
+    "sync",
+    "time",
+] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+tower-http = { version = "0.7", features = ["trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = { version = "2", features = ["serde"] }
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false }
+tempfile = "3"

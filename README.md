@@ -4,8 +4,10 @@ A self-hosted OCI container registry: blobs in an S3-compatible object
 store, everything else in PostgreSQL, Docker token authentication with
 per-namespace permissions and anonymous pull, and a web UI to manage them.
 
-Status: design. Nothing is implemented yet. See
-[doc/design.md](doc/design.md).
+Status: early development. The server starts, reads its configuration and
+answers health checks, but the registry API isn't there yet. See
+[doc/design.md](doc/design.md) for the design and the milestones, and
+[AGENTS.md](AGENTS.md) for the layout and the build and test commands.
 
 ## License
 

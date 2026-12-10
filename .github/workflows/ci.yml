@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Start the dev stack
+        run: docker compose up --detach --wait
+      - run: cargo test --locked
+      - name: Check that .sqlx matches the queries
+        run: |
+          version=$(cargo metadata --format-version 1 --locked |
+            jq --raw-output '.packages[] | select(.name == "sqlx").version')
+          cargo install sqlx-cli --version "$version" --locked \
+            --no-default-features --features postgres,rustls
+          cargo sqlx prepare --check -- --all-targets
+
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked
+      - name: Start the dev stack
+        run: docker compose up --detach --wait
+      - name: Start shelter
+        run: |
+          target/debug/shelter --config dev/config.toml 2> shelter.log &
+          curl --fail --silent --show-error --retry 10 --retry-connrefused \
+            --retry-delay 1 http://127.0.0.1:5000/healthz
+      - name: Run the distribution-spec conformance suite
+        # The registry API is incomplete, so the suite fails. Its report is
+        # still uploaded, and its failures don't fail the job yet.
+        continue-on-error: true
+        uses: opencontainers/distribution-spec@97274622c11112caa21efb8c52acca3c6b8fa7f1 # main on 2026-08-31
+        env:
+          OCI_REGISTRY: 127.0.0.1:5000
+          OCI_TLS: disabled
+          OCI_REPO1: conformance/repo1
+          OCI_REPO2: conformance/repo2
+      - name: Show the shelter log
+        if: always()
+        run: "[ ! -f shelter.log ] || cat shelter.log"

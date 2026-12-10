@@ -11,8 +11,46 @@ visibility and retention, are edited in a web UI, not in a config file.
 It is a single Rust binary (axum, tokio, sqlx, object_store) with a
 SvelteKit UI embedded in it. `doc/design.md` has the design and the
 milestones: read the relevant section before changing behavior, and change
-it in the same commit when a decision changes. There is no code yet: add the
-layout and the build and test commands here when they exist.
+it in the same commit when a decision changes.
+
+## Layout
+
+- `src/main.rs` is the command line: arguments, logging and signals. The
+  rest is the library crate, which the tests use to run a server in
+  process: `config.rs` reads the configuration file and its secrets, and
+  `server.rs` starts the server, routes requests and shuts it down.
+- `tests/it/` holds the integration tests, built as one binary. Its
+  `common.rs` starts shelter on the dev stack.
+- `compose.yaml` is the dev stack: PostgreSQL and an S3-compatible object
+  store. `dev/config.toml` runs shelter on it.
+- `.sqlx/` holds the query metadata, and `.env` the settings of the
+  development tools. Both are described below.
+- `.github/workflows/ci.yml` runs the checks and the distribution-spec
+  conformance suite.
+- `doc/design.md` is the design.
+
+## Build and test
+
+```sh
+docker compose up -d --wait             # the dev stack; `down` discards its data
+cargo test
+cargo run -- --config dev/config.toml   # serves http://localhost:5000
+```
+
+- The integration tests need the dev stack. It is published on `127.0.0.1`.
+  Where the Docker daemon isn't local, set `SHELTER_DEV_HOST` in the
+  environment to the address its ports are reached at: Compose, sqlx and
+  the tests follow it. `dev/config.toml` doesn't, so run shelter from an
+  edited copy there.
+- SQL goes through sqlx's checked macros (`query!` and its relatives). A
+  build checks them against the metadata in `.sqlx`, never against a
+  database. After changing a query or a migration, run
+  `cargo sqlx prepare -- --all-targets` with the dev stack up, and commit
+  `.sqlx` with the change. CI refuses stale metadata.
+- `cargo sqlx` comes from
+  `cargo install sqlx-cli --no-default-features --features postgres,rustls`,
+  in the version `Cargo.lock` has for `sqlx`.
+- CI lets the conformance suite fail until the registry API is complete.
 
 ## Deployment details
 

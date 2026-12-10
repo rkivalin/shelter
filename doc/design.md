@@ -323,7 +323,9 @@ of failing at once, because a client may treat `429` as final. One that waits
 longer than 30 seconds does get `429` with `Retry-After`.
 
 S3 allows 10 000 parts, so the largest blob is about `part_size` × 10 000:
-160 GiB by default.
+160 GiB by default. `part_size` can be set from 5 MiB to 5115 MiB: S3 takes
+parts of 5 MiB to 5 GiB, and a blob's last part can be almost 5 MiB larger
+than `part_size` (§5.2).
 
 ### 5.5 Stale uploads
 
@@ -597,8 +599,15 @@ credentials_file = "/etc/shelter/oidc-credentials.json"
 bootstrap_admin = "admin@example.com"
 ```
 
+shelter reads `/etc/shelter/config.toml`, or the file that `--config` names.
+A key it doesn't know is an error, so a typo can't pass for a setting. A
+relative path in the file is taken from the file's directory.
+
 - Secrets are read from files, so systemd credentials and container secret
-  mounts both work.
+  mounts both work. The `credentials_file` of `[storage]` is in the format
+  of the AWS shared credentials file, and its `default` profile is used.
+- Logs go to standard error. The `RUST_LOG` environment variable sets the
+  level, which is `info` by default, and can filter by module.
 - shelter ships as `.deb` and Arch packages with a hardened systemd unit
   (`DynamicUser`, `ProtectSystem=strict`, no writable paths), and as a
   container image.
@@ -606,8 +615,9 @@ bootstrap_admin = "admin@example.com"
   instances can start together.
 - The bucket should have a lifecycle rule for incomplete multipart uploads
   (§5.5).
-- On `SIGTERM` shelter stops accepting connections and lets requests finish,
-  up to a deadline. An upload cut off by the deadline keeps its session.
+- On `SIGTERM` or `SIGINT` shelter stops accepting connections and lets
+  requests finish, for up to 30 seconds. An upload cut off by that deadline
+  keeps its session.
 
 ### 10.1 A read-only database
 

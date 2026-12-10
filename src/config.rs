@@ -1,0 +1,432 @@
+//! The configuration file and the secrets it points to.
+
+use std::fmt;
+use std::fs;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Deserializer, de};
+use url::Url;
+
+const DEFAULT_PART_SIZE: u64 = 16 * 1024 * 1024;
+
+/// The smallest part S3 takes in a multipart upload, except as the last one.
+const MIN_PART_SIZE: u64 = 5 * 1024 * 1024;
+
+/// The largest `part_size`. S3 takes parts of up to 5 GiB, and the last part
+/// of a blob can be almost `MIN_PART_SIZE` larger than `part_size`.
+const MAX_PART_SIZE: u64 = 5 * 1024 * 1024 * 1024 - MIN_PART_SIZE;
+
+/// What shelter needs to start: the configuration file, with the secrets it
+/// names already read from their files.
+#[derive(Debug)]
+pub struct Config {
+    /// The address the HTTP server listens on.
+    pub listen: SocketAddr,
+    /// The URL clients reach the registry at. It has no path.
+    pub external_url: Url,
+    /// The PostgreSQL database.
+    pub database: Database,
+    /// The object store that holds the blobs.
+    pub storage: Storage,
+}
+
+/// The `[database]` section.
+#[derive(Debug)]
+pub struct Database {
+    /// The connection URL, read from `url_file`.
+    pub url: Secret,
+}
+
+/// The `[storage]` section.
+#[derive(Debug)]
+pub struct Storage {
+    /// The URL of the S3 API.
+    pub endpoint: Url,
+    /// The region requests are signed for.
+    pub region: String,
+    /// The bucket that holds the blobs.
+    pub bucket: String,
+    /// The access key, read from `credentials_file`.
+    pub credentials: Credentials,
+    /// The size in bytes of the parts a large blob is uploaded in.
+    pub part_size: u64,
+}
+
+/// An S3 access key.
+#[derive(Debug)]
+pub struct Credentials {
+    /// The public half, which names the key.
+    pub access_key_id: String,
+    /// The half requests are signed with.
+    pub secret_access_key: Secret,
+}
+
+/// A value that must not be logged. Its `Debug` output is a placeholder, so
+/// a structure that holds one can be printed.
+pub struct Secret(String);
+
+impl Secret {
+    /// Wraps `value`.
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// The value itself.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[redacted]")
+    }
+}
+
+impl Config {
+    /// Reads the configuration file at `path` and the secret files it names.
+    /// A relative path in the file is taken from the file's directory.
+    pub fn load(path: &Path) -> Result<Self> {
+        let file: ConfigFile =
+            toml::from_str(&read(path)?).with_context(|| format!("parsing {}", path.display()))?;
+        let dir = path.parent().unwrap_or(Path::new(""));
+
+        let url_file = dir.join(file.database.url_file);
+        let url = read(&url_file)?;
+        let url = url.trim();
+        ensure!(!url.is_empty(), "{} is empty", url_file.display());
+
+        let credentials_file = dir.join(file.storage.credentials_file);
+        let credentials = Credentials::parse(&read(&credentials_file)?)
+            .with_context(|| format!("parsing {}", credentials_file.display()))?;
+
+        Ok(Self {
+            listen: file.listen,
+            external_url: file.external_url,
+            database: Database {
+                url: Secret::new(url),
+            },
+            storage: Storage {
+                endpoint: file.storage.endpoint,
+                region: file.storage.region,
+                bucket: file.storage.bucket,
+                credentials,
+                part_size: file.storage.part_size,
+            },
+        })
+    }
+}
+
+impl Credentials {
+    /// Takes the access key of the `default` profile from the text of an AWS
+    /// shared credentials file.
+    fn parse(text: &str) -> Result<Self> {
+        let mut profile = None;
+        let mut access_key_id = None;
+        let mut secret_access_key = None;
+        for (index, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with(['#', ';']) {
+                continue;
+            }
+            if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                profile = Some(name.trim());
+                continue;
+            }
+            let Some((name, value)) = line.split_once('=') else {
+                bail!("line {}: expected `name = value`", index + 1);
+            };
+            if profile != Some("default") {
+                continue;
+            }
+            match name.trim().to_ascii_lowercase().as_str() {
+                "aws_access_key_id" => access_key_id = Some(value.trim()),
+                "aws_secret_access_key" => secret_access_key = Some(value.trim()),
+                _ => {}
+            }
+        }
+        let setting = |name: &str, value: Option<&str>| {
+            value
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .with_context(|| format!("the [default] profile has no {name}"))
+        };
+        Ok(Self {
+            access_key_id: setting("aws_access_key_id", access_key_id)?,
+            secret_access_key: Secret::new(setting("aws_secret_access_key", secret_access_key)?),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfigFile {
+    listen: SocketAddr,
+    #[serde(deserialize_with = "bare_url")]
+    external_url: Url,
+    database: DatabaseSection,
+    storage: StorageSection,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DatabaseSection {
+    url_file: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StorageSection {
+    #[serde(deserialize_with = "http_url")]
+    endpoint: Url,
+    #[serde(deserialize_with = "non_empty")]
+    region: String,
+    #[serde(deserialize_with = "non_empty")]
+    bucket: String,
+    credentials_file: PathBuf,
+    #[serde(default = "default_part_size", deserialize_with = "part_size")]
+    part_size: u64,
+}
+
+fn default_part_size() -> u64 {
+    DEFAULT_PART_SIZE
+}
+
+fn read(path: &Path) -> Result<String> {
+    fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+}
+
+fn http_url<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Url, D::Error> {
+    let url = Url::deserialize(deserializer)?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(de::Error::custom("expected an http or https URL"));
+    }
+    Ok(url)
+}
+
+fn bare_url<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Url, D::Error> {
+    let url = http_url(deserializer)?;
+    let bare = url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none();
+    if !bare {
+        return Err(de::Error::custom(
+            "expected a URL that ends with the host or the port",
+        ));
+    }
+    Ok(url)
+}
+
+fn non_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    if value.is_empty() {
+        return Err(de::Error::custom("expected a value"));
+    }
+    Ok(value)
+}
+
+fn part_size<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    let size = parse_size(&text)
+        .ok_or_else(|| de::Error::custom("expected a size such as \"16MiB\" or \"20MB\""))?;
+    if !(MIN_PART_SIZE..=MAX_PART_SIZE).contains(&size) {
+        return Err(de::Error::custom("expected a size from 5MiB to 5115MiB"));
+    }
+    Ok(size)
+}
+
+/// Parses a whole number of `B`, `kB`, `MB`, `GB`, `KiB`, `MiB` or `GiB`
+/// into bytes.
+fn parse_size(text: &str) -> Option<u64> {
+    let digits = text.find(|c: char| !c.is_ascii_digit())?;
+    let (number, unit) = text.split_at(digits);
+    let unit: u64 = match unit.trim_start() {
+        "B" => 1,
+        "kB" => 1000,
+        "MB" => 1000 * 1000,
+        "GB" => 1000 * 1000 * 1000,
+        "KiB" => 1024,
+        "MiB" => 1024 * 1024,
+        "GiB" => 1024 * 1024 * 1024,
+        _ => return None,
+    };
+    number.parse::<u64>().ok()?.checked_mul(unit)
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+
+    const CONFIG: &str = r#"
+        listen = "127.0.0.1:5000"
+        external_url = "https://registry.example.com"
+
+        [database]
+        url_file = "database-url"
+
+        [storage]
+        endpoint = "https://s3.example.com"
+        region = "us-east-1"
+        bucket = "shelter"
+        credentials_file = "s3-credentials"
+    "#;
+
+    const DATABASE_URL: &str = "postgres://user:db-secret@db.example.com/shelter";
+
+    const CREDENTIALS: &str =
+        "[default]\naws_access_key_id = key-id\naws_secret_access_key = s3-secret\n";
+
+    fn dir(config: &str) -> TempDir {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("config.toml"), config).unwrap();
+        fs::write(dir.path().join("database-url"), format!("{DATABASE_URL}\n")).unwrap();
+        fs::write(dir.path().join("s3-credentials"), CREDENTIALS).unwrap();
+        dir
+    }
+
+    fn load(dir: &TempDir) -> Result<Config> {
+        Config::load(&dir.path().join("config.toml"))
+    }
+
+    fn error(config: &str) -> String {
+        format!("{:#}", load(&dir(config)).unwrap_err())
+    }
+
+    #[test]
+    fn loads_the_file_and_its_secrets() {
+        let config = load(&dir(CONFIG)).unwrap();
+        assert_eq!(config.listen, "127.0.0.1:5000".parse().unwrap());
+        assert_eq!(
+            config.external_url.as_str(),
+            "https://registry.example.com/"
+        );
+        assert_eq!(config.database.url.expose(), DATABASE_URL);
+        assert_eq!(config.storage.endpoint.as_str(), "https://s3.example.com/");
+        assert_eq!(config.storage.region, "us-east-1");
+        assert_eq!(config.storage.bucket, "shelter");
+        let credentials = &config.storage.credentials;
+        assert_eq!(credentials.access_key_id, "key-id");
+        assert_eq!(credentials.secret_access_key.expose(), "s3-secret");
+        assert_eq!(config.storage.part_size, 16 * 1024 * 1024);
+    }
+
+    #[test]
+    fn loads_the_development_configuration() {
+        Config::load(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/dev/config.toml"
+        )))
+        .unwrap();
+    }
+
+    #[test]
+    fn keeps_secrets_out_of_debug_output() {
+        let output = format!("{:?}", load(&dir(CONFIG)).unwrap());
+        assert!(output.contains("key-id"), "{output}");
+        assert!(!output.contains("db-secret"), "{output}");
+        assert!(!output.contains("s3-secret"), "{output}");
+    }
+
+    #[test]
+    fn takes_an_absolute_secret_path_as_it_is() {
+        let secrets = TempDir::new().unwrap();
+        let url_file = secrets.path().join("url");
+        fs::write(&url_file, "postgres://elsewhere.example.com/shelter").unwrap();
+        let config = CONFIG.replace("database-url", url_file.to_str().unwrap());
+        assert_eq!(
+            load(&dir(&config)).unwrap().database.url.expose(),
+            "postgres://elsewhere.example.com/shelter"
+        );
+    }
+
+    #[test]
+    fn rejects_an_unknown_key() {
+        let config = CONFIG.replace("listen =", "listne =");
+        assert!(error(&config).contains("unknown field `listne`"));
+        let config = format!("{CONFIG}\n[auth]\nsecret_file = \"secret\"\n");
+        assert!(error(&config).contains("unknown field `auth`"));
+    }
+
+    #[test]
+    fn rejects_an_external_url_that_is_not_bare() {
+        for url in [
+            "https://registry.example.com/registry",
+            "https://registry.example.com/?a=b",
+            "https://user@registry.example.com",
+            "ftp://registry.example.com",
+            "registry.example.com",
+        ] {
+            let config = CONFIG.replace("https://registry.example.com", url);
+            assert!(load(&dir(&config)).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn reads_the_part_size() {
+        let part_size = |value: &str| {
+            let config = format!("{CONFIG}\npart_size = \"{value}\"\n");
+            load(&dir(&config)).map(|config| config.storage.part_size)
+        };
+        assert_eq!(part_size("5MiB").unwrap(), 5 * 1024 * 1024);
+        assert_eq!(part_size("64 MiB").unwrap(), 64 * 1024 * 1024);
+        assert_eq!(part_size("20MB").unwrap(), 20_000_000);
+        assert_eq!(part_size("4GiB").unwrap(), 4 * 1024 * 1024 * 1024);
+        assert_eq!(part_size("5115MiB").unwrap(), 5115 * 1024 * 1024);
+        for value in ["5MB", "5GiB", "16", "16mib", "1.5GiB", "-16MiB", ""] {
+            assert!(part_size(value).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn reports_a_missing_or_empty_secret_file() {
+        let dir = dir(CONFIG);
+        fs::write(dir.path().join("database-url"), "\n").unwrap();
+        assert!(format!("{:#}", load(&dir).unwrap_err()).contains("database-url is empty"));
+        fs::remove_file(dir.path().join("database-url")).unwrap();
+        assert!(format!("{:#}", load(&dir).unwrap_err()).contains("database-url"));
+    }
+
+    #[test]
+    fn parses_the_default_profile_of_a_credentials_file() {
+        let credentials = Credentials::parse(
+            "# comment\n\
+             [other]\n\
+             aws_access_key_id = other-id\n\
+             aws_secret_access_key = other-key\n\
+             \n\
+             [ default ]\n\
+             ; comment\n\
+             AWS_ACCESS_KEY_ID=id\n\
+             aws_secret_access_key = key/with+signs==\n\
+             region = us-east-1\n",
+        )
+        .unwrap();
+        assert_eq!(credentials.access_key_id, "id");
+        assert_eq!(credentials.secret_access_key.expose(), "key/with+signs==");
+    }
+
+    #[test]
+    fn rejects_a_credentials_file_without_a_default_key() {
+        for text in [
+            "",
+            "[other]\naws_access_key_id = id\naws_secret_access_key = key\n",
+            "[default]\naws_access_key_id = id\n",
+            "[default]\naws_access_key_id = id\naws_secret_access_key =\n",
+            "aws_access_key_id = id\naws_secret_access_key = key\n",
+        ] {
+            assert!(Credentials::parse(text).is_err(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn does_not_quote_a_malformed_credentials_line() {
+        let error = Credentials::parse("[default]\nsecret-without-a-name\n").unwrap_err();
+        assert_eq!(error.to_string(), "line 2: expected `name = value`");
+    }
+}

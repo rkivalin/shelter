@@ -1,0 +1,60 @@
+# The dev stack: what shelter needs around it for local runs and for the
+# tests. PostgreSQL and an S3-compatible object store, published on
+# localhost, or on SHELTER_DEV_HOST where the Docker daemon isn't local.
+# Both keep their data in memory, so stopping the stack resets it.
+#
+# The credentials are fixed and public. dev/config.toml points shelter here.
+
+name: shelter-dev
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: shelter
+      POSTGRES_PASSWORD: shelter
+    ports:
+      - ${SHELTER_DEV_HOST:-127.0.0.1}:15432:5432
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      # Over TCP, because the Unix socket already answers while the image is
+      # still setting the database up.
+      test: [CMD, pg_isready, --host=127.0.0.1, --username=shelter]
+      start_period: 30s
+      start_interval: 1s
+
+  garage:
+    image: dxflrs/garage:v2.6.0
+    command: [/garage, server, --single-node, --default-bucket]
+    environment:
+      GARAGE_DEFAULT_BUCKET: shelter
+      GARAGE_DEFAULT_ACCESS_KEY: GK0123456789abcdef01234567
+      GARAGE_DEFAULT_SECRET_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    configs:
+      - source: garage
+        target: /etc/garage.toml
+    ports:
+      - ${SHELTER_DEV_HOST:-127.0.0.1}:13900:3900
+    tmpfs:
+      - /var/lib/garage
+    healthcheck:
+      test: [CMD, /garage, bucket, info, shelter]
+      start_period: 30s
+      start_interval: 1s
+
+configs:
+  garage:
+    content: |
+      metadata_dir = "/var/lib/garage/meta"
+      data_dir = "/var/lib/garage/data"
+      db_engine = "sqlite"
+      replication_factor = 1
+
+      rpc_bind_addr = "[::]:3901"
+      rpc_public_addr = "127.0.0.1:3901"
+      rpc_secret = "0000000000000000000000000000000000000000000000000000000000000000"
+
+      [s3_api]
+      api_bind_addr = "[::]:3900"
+      s3_region = "garage"
