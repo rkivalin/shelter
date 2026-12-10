@@ -19,7 +19,10 @@ it in the same commit when a decision changes.
   rest is the library crate, which the tests use to run a server in
   process: `config.rs` reads the configuration file and its secrets,
   `db.rs` connects to the database and migrates it, and `server.rs` starts
-  the server, routes requests and shuts it down.
+  the server, routes requests and shuts it down. `api.rs` serves the
+  Distribution API under `/v2/`, with its endpoints and its errors in
+  `api/`, and `name.rs` has the grammar of repository names, tags and
+  digests.
 - `migrations/` holds the database schema as sqlx migrations. They are
   embedded in the binary and applied when shelter starts.
 - `tests/it/` holds the integration tests, built as one binary. Its

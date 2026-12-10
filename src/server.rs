@@ -15,8 +15,10 @@ use tokio::time::sleep;
 use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
 use tracing::{Level, info, warn};
 
+use crate::api;
 use crate::config::Config;
 use crate::db;
+use crate::name::RepoName;
 
 /// How long requests in flight get to finish once the server is told to stop.
 pub const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
@@ -26,6 +28,8 @@ pub const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
 pub struct AppState {
     /// The connection pool of the database.
     pub db: PgPool,
+    /// The most characters a repository name has: see [`RepoName::max_len`].
+    pub max_name_len: usize,
 }
 
 /// A server that has migrated its database and bound its listen address.
@@ -38,7 +42,10 @@ impl Server {
     /// Connects to the database, brings its schema up to date and binds the
     /// listen address.
     pub async fn start(config: &Config) -> Result<Self> {
-        let db = db::connect(&config.database).await?;
+        let state = AppState {
+            db: db::connect(&config.database).await?,
+            max_name_len: RepoName::max_len(&config.external_url),
+        };
 
         let listener = TcpListener::bind(config.listen)
             .await
@@ -46,7 +53,7 @@ impl Server {
         info!(address = %listener.local_addr()?, "listening");
         Ok(Self {
             listener,
-            router: router(AppState { db }),
+            router: router(state),
         })
     }
 
@@ -70,6 +77,7 @@ pub fn router(state: AppState) -> Router {
         .make_span_with(DefaultMakeSpan::new().level(Level::INFO))
         .on_response(DefaultOnResponse::new().level(Level::INFO));
     Router::new()
+        .merge(api::router())
         .layer(log)
         .route("/healthz", get(healthz))
         .with_state(state)

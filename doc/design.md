@@ -191,7 +191,8 @@ Notes:
 Details that clients actually depend on:
 
 - Send `Docker-Content-Digest` on every manifest and blob response, and
-  `Docker-Distribution-API-Version: registry/2.0` on `/v2/`.
+  `Docker-Distribution-API-Version: registry/2.0` on every response under
+  `/v2/`, as the reference implementation does.
 - Manifest `GET` negotiates on `Accept`. A manifest is stored in one media type
   and only ever served as that type; there's no conversion. Return
   `MANIFEST_UNKNOWN` (404) when the stored type isn't acceptable. A request
@@ -218,10 +219,20 @@ Details that clients actually depend on:
   headers report `0-<offset-1>`. The `POST` response carries
   `OCI-Chunk-Min-Length` (§5.2).
 - Error bodies use the spec's `{"errors":[{code,message,detail}]}` shape and
-  codes (`BLOB_UNKNOWN`, `DIGEST_INVALID`, `NAME_UNKNOWN`, `DENIED`, …).
-- Repository names follow the spec grammar. The registry's hostname, a `/`
-  and the name together must fit in 255 characters, the limit many clients
-  impose.
+  codes (`BLOB_UNKNOWN`, `DIGEST_INVALID`, `NAME_UNKNOWN`, `DENIED`, …). A
+  failure of shelter itself is a `500` with `UNKNOWN`, the reference
+  implementation's code for it, because the spec has none.
+- Repository names follow the spec grammar. The registry's host, a `/` and
+  the name together must fit in 255 characters, the limit many clients
+  impose. The host is that of `external_url`, with its port when it has one.
+- A name may contain the words that end it in a path: `library/blobs` is a
+  repository. So the name is everything up to the last `/manifests/`,
+  `/blobs/`, `/tags/` or `/referrers/`.
+- A request that can't be right is refused before anything is looked up. A
+  name, tag or digest that doesn't follow its grammar gets `400` with
+  `NAME_INVALID`, `MANIFEST_INVALID` or `DIGEST_INVALID`. A path that names
+  no endpoint gets `404`, and a method the endpoint doesn't take gets `405`
+  with `Allow`, both with `UNSUPPORTED`.
 
 The distribution-spec conformance suite runs in CI from the first commit.
 
