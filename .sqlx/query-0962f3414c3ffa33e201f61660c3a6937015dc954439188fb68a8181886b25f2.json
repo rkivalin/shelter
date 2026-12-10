@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO upload_parts (upload_id, number, part_id, size)\n         SELECT id, 1, 'part', 1 FROM uploads WHERE repo_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0962f3414c3ffa33e201f61660c3a6937015dc954439188fb68a8181886b25f2"
+}

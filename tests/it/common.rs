@@ -4,21 +4,20 @@ use std::path::Path;
 use anyhow::Result;
 use shelter::config::{Config, Secret};
 use shelter::server::Server;
+use sqlx::{ConnectOptions, PgPool};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use url::Url;
 
-/// The configuration of the dev stack, `dev/config.toml`, with a free port
-/// to listen on. `SHELTER_DEV_HOST` replaces the address the stack is
-/// reached at, as it does for Docker Compose.
-pub fn dev_config() -> Config {
+/// The configuration of the dev stack, `dev/config.toml`, with the database
+/// of `db` in place of the stack's own and a free port to listen on.
+/// `SHELTER_DEV_HOST` replaces the address the object store is reached at,
+/// as it does for Docker Compose.
+pub fn dev_config(db: &PgPool) -> Config {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("dev/config.toml");
     let mut config = Config::load(&path).unwrap();
     config.listen = "127.0.0.1:0".parse().unwrap();
+    config.database.url = Secret::new(db.connect_options().to_url_lossy());
     if let Ok(host) = env::var("SHELTER_DEV_HOST") {
-        let mut url = Url::parse(config.database.url.expose()).unwrap();
-        url.set_host(Some(&host)).unwrap();
-        config.database.url = Secret::new(url);
         config.storage.endpoint.set_host(Some(&host)).unwrap();
     }
     config
@@ -39,9 +38,12 @@ pub struct TestServer {
 }
 
 impl TestServer {
-    /// Starts a server. It needs the dev stack, like the tests that use it.
-    pub async fn start() -> Self {
-        let server = Server::start(&dev_config())
+    /// Starts a server on the database of `db`, the pool that
+    /// `#[sqlx::test]` hands to a test. With `migrations = false` that
+    /// database is empty, and the server creates the schema as it does in
+    /// production. It needs the dev stack, like the tests that use it.
+    pub async fn start(db: &PgPool) -> Self {
+        let server = Server::start(&dev_config(db))
             .await
             .expect("shelter should start on the dev stack (`docker compose up -d --wait`)");
         let url = format!("http://{}", server.local_addr().unwrap());

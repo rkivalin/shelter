@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT conname\n         FROM pg_constraint\n         WHERE contype = 'f'\n           AND NOT EXISTS (\n               SELECT FROM pg_index\n               WHERE indrelid = conrelid\n                 AND indpred IS NULL\n                 AND (indkey::SMALLINT[])[0:cardinality(conkey) - 1] @> conkey\n           )",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "conname",
+        "type_info": "Name",
+        "origin": {
+          "Table": {
+            "table": "pg_constraint",
+            "name": "conname"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2c2d4aa4603e100a6b6749d4f6002afba1f571ca222b4ef367874d87822b8a20"
+}

@@ -5,23 +5,21 @@ use std::io;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use axum::Router;
 use axum::routing::get;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{ConnectOptions, Connection, PgPool};
+use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::time::{sleep, timeout};
+use tokio::time::sleep;
 use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
 use tracing::{Level, info, warn};
 
 use crate::config::Config;
+use crate::db;
 
 /// How long requests in flight get to finish once the server is told to stop.
 pub const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
-
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the request handlers share.
 #[derive(Clone)]
@@ -30,33 +28,17 @@ pub struct AppState {
     pub db: PgPool,
 }
 
-/// A server that has reached its database and bound its listen address.
+/// A server that has migrated its database and bound its listen address.
 pub struct Server {
     listener: TcpListener,
     router: Router,
 }
 
 impl Server {
-    /// Checks that the database answers and binds the listen address.
+    /// Connects to the database, brings its schema up to date and binds the
+    /// listen address.
     pub async fn start(config: &Config) -> Result<Self> {
-        let options: PgConnectOptions = config
-            .database
-            .url
-            .expose()
-            .parse()
-            .context("reading the database URL")?;
-        let mut connection = match timeout(CONNECT_TIMEOUT, options.connect()).await {
-            Ok(connection) => connection.context("connecting to the database")?,
-            Err(_) => bail!("connecting to the database took too long"),
-        };
-        let version =
-            sqlx::query_scalar!(r#"SELECT current_setting('server_version') AS "version!""#)
-                .fetch_one(&mut connection)
-                .await
-                .context("querying the database")?;
-        connection.close().await.ok();
-        info!(version, "connected to PostgreSQL");
-        let db = PgPoolOptions::new().connect_lazy_with(options);
+        let db = db::connect(&config.database).await?;
 
         let listener = TcpListener::bind(config.listen)
             .await
@@ -127,6 +109,7 @@ mod tests {
     use std::future::pending;
 
     use tokio::sync::mpsc;
+    use tokio::time::timeout;
 
     use super::*;
 

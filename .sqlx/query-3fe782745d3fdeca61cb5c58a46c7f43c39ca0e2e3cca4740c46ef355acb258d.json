@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SET client_min_messages = warning",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "3fe782745d3fdeca61cb5c58a46c7f43c39ca0e2e3cca4740c46ef355acb258d"
+}

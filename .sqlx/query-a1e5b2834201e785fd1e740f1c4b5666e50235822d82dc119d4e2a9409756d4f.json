@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO uploads (repo_id, algorithm, hash_state) VALUES ($1, 'sha256', '')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a1e5b2834201e785fd1e740f1c4b5666e50235822d82dc119d4e2a9409756d4f"
+}

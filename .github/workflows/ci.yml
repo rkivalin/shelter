@@ -35,6 +35,7 @@ jobs:
             jq --raw-output '.packages[] | select(.name == "sqlx").version')
           cargo install sqlx-cli --version "$version" --locked \
             --no-default-features --features postgres,rustls
+          cargo sqlx migrate run
           cargo sqlx prepare --check -- --all-targets
 
   conformance:

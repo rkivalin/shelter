@@ -119,7 +119,7 @@ retention      (namespace_id PK, rules JSONB)
 sessions       (hash PK, principal_id, created_at, expires_at)  -- UI sign-ins
 
 -- uploads, deletion, history
-uploads        (id PK, repo_id, algorithm, offset, hash_state,
+uploads        (id PK, repo_id, algorithm, size, hash_state,
                 multipart_key NULL, multipart_id NULL, rest_key NULL,
                 claim NULL, claimed_until NULL, started_at, updated_at)
 upload_parts   (upload_id, number, part_id, size,
@@ -165,7 +165,9 @@ Notes:
   the database's locale is. Listing tags costs the same whether a repo has
   10 tags or 50 000.
 - **Digests are text** with their algorithm prefix. `sha256` and `sha512` are
-  accepted.
+  accepted, in lower-case hex only, and check constraints keep any other
+  spelling out. Digests and storage keys use the `C` collation as names do:
+  they are compared as bytes, whatever the database's locale is.
 - **`events` is the history.** Pushes, deletes, retention runs and
   administrative changes append a row in the transaction that makes the
   change. The UI's activity page reads it, and it is the outbox that webhooks
@@ -228,12 +230,12 @@ The distribution-spec conformance suite runs in CI from the first commit.
 ### 5.1 A session is a row
 
 An upload session lives in `uploads`, not in a process. The row holds the
-number of bytes accepted (`offset`), the state of the hasher over exactly
-those bytes, and where the bytes are: the parts of a multipart upload
-(`upload_parts`), followed by at most one small ordinary object, the *rest*
-(`rest_key`). Every accepted byte is in the object store before a request
-returns. So any instance can serve a session's next request, and a restart
-costs only the requests in flight.
+number of bytes accepted (`size`, the offset the next chunk starts at), the
+state of the hasher over exactly those bytes, and where the bytes are: the
+parts of a multipart upload (`upload_parts`), followed by at most one small
+ordinary object, the *rest* (`rest_key`). Every accepted byte is in the
+object store before a request returns. So any instance can serve a session's
+next request, and a restart costs only the requests in flight.
 
 The hasher state is the digest's chaining value, its buffered partial block
 and the byte count: a couple of hundred bytes at most, well defined and
@@ -612,7 +614,8 @@ relative path in the file is taken from the file's directory.
   (`DynamicUser`, `ProtectSystem=strict`, no writable paths), and as a
   container image.
 - Migrations are embedded `sqlx` migrations, run at startup under a lock, so
-  instances can start together.
+  instances can start together. An instance doesn't start on a schema that
+  a newer version has migrated.
 - The bucket should have a lifecycle rule for incomplete multipart uploads
   (§5.5).
 - On `SIGTERM` or `SIGINT` shelter stops accepting connections and lets

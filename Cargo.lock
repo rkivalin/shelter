@@ -1618,6 +1618,7 @@ dependencies = [
  "bitflags",
  "byteorder",
  "bytes",
+ "crc",
  "digest",
  "dotenvy",
  "either",

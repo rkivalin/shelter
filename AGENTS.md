@@ -17,10 +17,14 @@ it in the same commit when a decision changes.
 
 - `src/main.rs` is the command line: arguments, logging and signals. The
   rest is the library crate, which the tests use to run a server in
-  process: `config.rs` reads the configuration file and its secrets, and
-  `server.rs` starts the server, routes requests and shuts it down.
+  process: `config.rs` reads the configuration file and its secrets,
+  `db.rs` connects to the database and migrates it, and `server.rs` starts
+  the server, routes requests and shuts it down.
+- `migrations/` holds the database schema as sqlx migrations. They are
+  embedded in the binary and applied when shelter starts.
 - `tests/it/` holds the integration tests, built as one binary. Its
-  `common.rs` starts shelter on the dev stack.
+  `common.rs` starts shelter on the dev stack, and `#[sqlx::test]` gives
+  each test a database of its own.
 - `compose.yaml` is the dev stack: PostgreSQL and an S3-compatible object
   store. `dev/config.toml` runs shelter on it.
 - `.sqlx/` holds the query metadata, and `.env` the settings of the
@@ -45,8 +49,14 @@ cargo run -- --config dev/config.toml   # serves http://localhost:5000
 - SQL goes through sqlx's checked macros (`query!` and its relatives). A
   build checks them against the metadata in `.sqlx`, never against a
   database. After changing a query or a migration, run
-  `cargo sqlx prepare -- --all-targets` with the dev stack up, and commit
-  `.sqlx` with the change. CI refuses stale metadata.
+  `cargo sqlx migrate run` and `cargo sqlx prepare -- --all-targets` with
+  the dev stack up, and commit `.sqlx` with the change. CI refuses stale
+  metadata.
+- A schema change is a new migration, made with
+  `cargo sqlx migrate add <name>`. A migration that is on `main` never
+  changes, because shelter refuses a database whose applied migrations
+  differ from its own. While one is being written, recreate the dev stack
+  to apply it again.
 - `cargo sqlx` comes from
   `cargo install sqlx-cli --no-default-features --features postgres,rustls`,
   in the version `Cargo.lock` has for `sqlx`.
