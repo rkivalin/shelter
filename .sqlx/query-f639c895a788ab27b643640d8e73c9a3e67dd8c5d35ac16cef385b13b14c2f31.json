@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT kind, admin, disabled, managed FROM principals WHERE name = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "principals",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "admin",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "principals",
+            "name": "admin"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "disabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "principals",
+            "name": "disabled"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "managed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "principals",
+            "name": "managed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f639c895a788ab27b643640d8e73c9a3e67dd8c5d35ac16cef385b13b14c2f31"
+}

@@ -16,3 +16,4 @@ credentials_file = "s3-credentials"
 
 [auth]
 secret_file = "secret"
+principals_file = "principals.toml"

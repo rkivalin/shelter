@@ -73,6 +73,9 @@ pub struct Auth {
     /// `previous_secret_file`. Tokens signed with it stay valid, so that
     /// instances can move to a new secret one by one.
     pub previous_secret: Option<Secret>,
+    /// The file of managed principals, which the server reads when it
+    /// starts and when it is told to reload it.
+    pub principals_file: Option<PathBuf>,
 }
 
 /// An S3 access key.
@@ -142,6 +145,7 @@ impl Config {
                 .as_deref()
                 .map(secret)
                 .transpose()?,
+            principals_file: file.auth.principals_file.map(|path| dir.join(path)),
         };
 
         Ok(Self {
@@ -242,6 +246,7 @@ struct StorageSection {
 struct AuthSection {
     secret_file: PathBuf,
     previous_secret_file: Option<PathBuf>,
+    principals_file: Option<PathBuf>,
 }
 
 fn default_part_size() -> u64 {
@@ -381,6 +386,7 @@ mod tests {
         assert_eq!(config.max_concurrent_uploads, 16);
         assert_eq!(config.auth.secret.expose(), SECRET);
         assert!(config.auth.previous_secret.is_none());
+        assert!(config.auth.principals_file.is_none());
     }
 
     #[test]
@@ -476,6 +482,13 @@ mod tests {
         assert_eq!(auth.previous_secret.unwrap().expose(), previous);
         fs::remove_file(dir.path().join("previous")).unwrap();
         assert!(format!("{:#}", load(&dir).unwrap_err()).contains("previous"));
+    }
+
+    #[test]
+    fn takes_the_principals_file_from_the_directory_of_the_config() {
+        let dir = dir(&format!("{CONFIG}principals_file = \"principals.toml\"\n"));
+        let path = load(&dir).unwrap().auth.principals_file.unwrap();
+        assert_eq!(path, dir.path().join("principals.toml"));
     }
 
     #[test]

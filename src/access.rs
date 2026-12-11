@@ -2,6 +2,7 @@
 //! a namespace, and what follows from them for a repository.
 
 pub mod bearer;
+pub mod managed;
 pub mod namespaces;
 pub mod tokens;
 

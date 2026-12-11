@@ -21,6 +21,7 @@ use tracing::{Level, info, warn};
 
 use self::linger::Lingering;
 use crate::access::bearer::Signer;
+use crate::access::managed::Principals;
 use crate::api;
 use crate::config::Config;
 use crate::db;
@@ -48,6 +49,8 @@ pub struct AppState {
     pub uploads: Arc<Semaphore>,
     /// What issues bearer tokens and checks them.
     pub signer: Arc<Signer>,
+    /// The managed principals and their password hashes.
+    pub managed: Arc<Principals>,
 }
 
 /// A server that has migrated its database and bound its listen address.
@@ -58,17 +61,24 @@ pub struct Server {
 }
 
 impl Server {
-    /// Connects to the database, brings its schema up to date and binds the
-    /// listen address.
+    /// Connects to the database, brings its schema up to date, reads the
+    /// managed principals and binds the listen address.
     pub async fn start(config: &Config) -> Result<Self> {
         let store = Store::new(&config.storage)?;
+        let db = db::connect(&config.database).await?;
+        let path = config.auth.principals_file.as_deref();
+        let managed = Principals::load(db.clone(), path).await?;
+        if let Some(path) = path {
+            info!(path = %path.display(), robots = managed.len(), "read the managed principals");
+        }
         let state = AppState {
-            db: db::connect(&config.database).await?,
+            db,
             store,
             max_name_len: RepoName::max_len(&config.external_url),
             part_size: config.storage.part_size,
             uploads: Arc::new(Semaphore::new(config.max_concurrent_uploads)),
             signer: Arc::new(Signer::new(&config.auth, &config.external_url)),
+            managed: Arc::new(managed),
         };
 
         let listener = TcpListener::bind(config.listen)
@@ -80,6 +90,11 @@ impl Server {
             router: router(state.clone()),
             state,
         })
+    }
+
+    /// The managed principals, to reload when the file changes.
+    pub fn managed(&self) -> Arc<Principals> {
+        Arc::clone(&self.state.managed)
     }
 
     /// The address the server listens on.

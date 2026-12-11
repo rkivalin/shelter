@@ -7,8 +7,8 @@ use clap::Parser;
 use shelter::config::Config;
 use shelter::server::Server;
 use tokio::signal::unix::{SignalKind, signal};
-use tracing::error;
 use tracing::level_filters::LevelFilter;
+use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
@@ -62,6 +62,20 @@ fn describe(err: &anyhow::Error) -> String {
 async fn run(args: &Args) -> Result<()> {
     let config = Config::load(&args.config)?;
     let server = Server::start(&config).await?;
+
+    let managed = server.managed();
+    let mut hangup = signal(SignalKind::hangup()).context("handling SIGHUP")?;
+    tokio::spawn(async move {
+        while hangup.recv().await.is_some() {
+            match managed.reload().await {
+                Ok(robots) => info!(robots, "reloaded the managed principals"),
+                Err(err) => error!(
+                    "kept the managed principals as they were: {}",
+                    describe(&err)
+                ),
+            }
+        }
+    });
 
     let mut interrupt = signal(SignalKind::interrupt()).context("handling SIGINT")?;
     let mut terminate = signal(SignalKind::terminate()).context("handling SIGTERM")?;

@@ -1,6 +1,7 @@
 use std::env;
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -11,6 +12,7 @@ use reqwest::{Body, Response, StatusCode};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256, Sha512};
 use shelter::access::Principal;
+use shelter::access::managed::Principals;
 use shelter::access::tokens::AccessToken;
 use shelter::config::{Config, Secret, Storage};
 use shelter::server::Server;
@@ -72,6 +74,8 @@ pub fn client() -> reqwest::Client {
 pub struct TestServer {
     /// The URL of the server, without a trailing slash.
     pub url: String,
+    /// The managed principals of the server.
+    pub managed: Arc<Principals>,
     stop: oneshot::Sender<()>,
     server: JoinHandle<Result<()>>,
 }
@@ -101,11 +105,17 @@ impl TestServer {
         root_namespace(&mut db).await;
         db.close().await.unwrap();
         let url = format!("http://{}", server.local_addr().unwrap());
+        let managed = server.managed();
         let (stop, stopped) = oneshot::channel::<()>();
         let server = tokio::spawn(server.run(async move {
             stopped.await.ok();
         }));
-        Self { url, stop, server }
+        Self {
+            url,
+            managed,
+            stop,
+            server,
+        }
     }
 
     /// Stops the server the way a signal does and waits for it to finish.

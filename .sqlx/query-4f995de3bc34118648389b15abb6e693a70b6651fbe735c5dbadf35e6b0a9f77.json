@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE principals SET disabled = true\n         WHERE managed AND NOT disabled AND name <> ALL($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4f995de3bc34118648389b15abb6e693a70b6651fbe735c5dbadf35e6b0a9f77"
+}

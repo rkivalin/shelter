@@ -23,8 +23,9 @@ it in the same commit when a decision changes.
   Distribution API under `/v2/`, with its endpoints and its errors in
   `api/`, and `name.rs` has the grammar of repository names, tags and
   digests. `access.rs` has the principals and what their grants allow them
-  in a repository, with namespaces, access tokens and the bearer tokens of
-  the token service in `access/`. `token.rs` serves that token service at
+  in a repository, with namespaces, access tokens, the managed principals
+  of the principals file and the bearer tokens of the token service in
+  `access/`. `token.rs` serves that token service at
   `/token`.
   `hash.rs` computes a digest over several requests. `storage.rs` reads
   and writes the objects in the bucket, and `deletions.rs` has the queue
@@ -38,7 +39,8 @@ it in the same commit when a decision changes.
 - `tests/clients.sh` pushes and pulls through a running shelter with
   docker, podman, skopeo, crane, oras and helm.
 - `compose.yaml` is the dev stack: PostgreSQL and an S3-compatible object
-  store. `dev/config.toml` runs shelter on it.
+  store. `dev/config.toml` runs shelter on it, with a global admin robot,
+  `dev-admin`, in `dev/principals.toml`.
 - `.sqlx/` holds the query metadata, and `.env` the settings of the
   development tools. Both are described below.
 - `.github/workflows/ci.yml` runs the checks, the distribution-spec

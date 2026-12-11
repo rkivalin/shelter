@@ -8,8 +8,10 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
 axum = "0.8"
 base64 = "0.23"
+bcrypt = { version = "0.19", default-features = false, features = ["std"] }
 bytes = "1"
 clap = { version = "4", features = ["derive"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }

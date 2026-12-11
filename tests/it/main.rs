@@ -8,6 +8,7 @@ mod common;
 mod db;
 mod deletions;
 mod lists;
+mod managed;
 mod manifests;
 mod namespaces;
 mod referrers;

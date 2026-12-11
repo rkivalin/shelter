@@ -1,0 +1,7 @@
+# The managed principals of the dev stack. `dev-admin` is a global admin
+# whose password is `dev-admin-password`.
+
+[[robot]]
+name = "dev-admin"
+password_hash = "$argon2id$v=19$m=19456,t=2,p=1$RUtFyVpXcFaEHP6whwBcNA$vzWrs86o1zdRLIDSLnYnrJ2s4ed2eerxy0FCz37zxLI"
+admin = true

@@ -119,17 +119,21 @@ fn basic(authorization: &HeaderValue) -> Option<(String, String)> {
     Some((user.to_owned(), password.to_owned()))
 }
 
-/// The principal named `user` whose access token `password` is.
+/// The principal named `user` whose access token `password` is, or the
+/// managed principal whose password it is. A password of the form of an
+/// access token is taken for one.
 async fn password_principal(
     state: &AppState,
     user: &str,
     password: &str,
 ) -> Result<Principal, Error> {
-    let token = AccessToken::parse(password).ok_or_else(bad_credentials)?;
-    let principal = tokens::principal(&state.db, &token).await?;
-    principal
-        .filter(|principal| principal.name == user)
-        .ok_or_else(bad_credentials)
+    let principal = match AccessToken::parse(password) {
+        Some(token) => tokens::principal(&state.db, &token)
+            .await?
+            .filter(|principal| principal.name == user),
+        None => state.managed.principal(user, password).await?,
+    };
+    principal.ok_or_else(bad_credentials)
 }
 
 fn bad_credentials() -> Error {

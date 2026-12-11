@@ -510,7 +510,23 @@ S3 endpoint reachable by clients.
   shelter, so they are kept as password hashes, argon2id or bcrypt, which
   also means an htpasswd file from another registry carries over. A verified
   one is remembered in memory for a few minutes, keyed by its SHA-256, to
-  keep the hash cost off the token endpoint.
+  keep the hash cost off the token endpoint. The hashes stay in memory and
+  never reach the database, so every instance reads the same file.
+
+  ```toml
+  [[robot]]
+  name = "ci"
+  password_hash = "$argon2id$v=19$m=19456,t=2,p=1$…"   # or "$2y$…"
+  admin = true                                         # optional
+  ```
+
+  A robot that leaves the file stays, disabled, with its grants, and comes
+  back when it returns. Without a file every managed principal is disabled.
+  A name that a principal outside the file already has is an error, not a
+  takeover. The file is applied in one transaction: one that can't be read
+  or applied stops a start, and on `SIGHUP` it is logged and changes
+  nothing. A password of the form of an access token is always taken for
+  one, never checked against a hash.
 - The first admin is either the OIDC user named by `bootstrap_admin`, who
   becomes a global admin on first sign-in if the provider says the email is
   verified, or a managed principal with the admin flag.

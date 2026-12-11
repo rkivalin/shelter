@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO principals (kind, name, admin, managed)\n         SELECT 'robot', name, admin, true FROM unnest($1::text[], $2::bool[]) AS t (name, admin)\n         ON CONFLICT (name) DO UPDATE SET admin = excluded.admin, disabled = false\n         WHERE principals.managed\n         RETURNING name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "principals",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "BoolArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "204afe1c1b3612688a0fe684938b6016022f50a3d1b6dc99f87d97f0162d8b49"
+}
