@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT blobs.size, blobs.storage_key,\n                      repo_blobs.orphaned_at IS NOT NULL AS \"marked!\"\n               FROM repos\n               JOIN repo_blobs ON repo_blobs.repo_id = repos.id\n               JOIN blobs ON blobs.digest = repo_blobs.digest\n               WHERE repos.name = $1 AND repo_blobs.digest = $2",
+  "query": "SELECT blobs.size, blobs.storage_key,\n                      repo_blobs.orphaned_at IS NOT NULL AS \"marked!\",\n                      namespaces.visibility = 'public' AS \"public!\"\n               FROM repos\n               JOIN namespaces ON namespaces.id = repos.namespace_id\n               JOIN repo_blobs ON repo_blobs.repo_id = repos.id\n               JOIN blobs ON blobs.digest = repo_blobs.digest\n               WHERE repos.name = $1 AND repo_blobs.digest = $2",
   "describe": {
     "columns": [
       {
@@ -30,6 +30,12 @@
         "name": "marked!",
         "type_info": "Bool",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "public!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -41,8 +47,9 @@
     "nullable": [
       false,
       false,
+      null,
       null
     ]
   },
-  "hash": "bb75e3f1283b8bed501a9f1cdcc724c0346bd871d3ca9e266fd715cf6878ec4e"
+  "hash": "28e1295605b21b4bb6cc6149d0c031de2fe520270722d622450420385e02fc9e"
 }

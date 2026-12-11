@@ -7,7 +7,7 @@ use shelter::name::RepoName;
 use sqlx::PgPool;
 
 use crate::common::{
-    OCI_LAYER, TestServer, blob, client, content, failure, held_up, index, push, put, sha256, sweep,
+    OCI_LAYER, TestServer, blob, content, failure, held_up, index, push, put, sha256, sweep,
 };
 
 async fn create(db: &PgPool, prefix: &str) -> Option<i64> {
@@ -338,15 +338,15 @@ async fn refuses_a_push_to_a_name_that_no_namespace_takes(db: PgPool) {
     let uploads = format!("{}/v2/other/app/blobs/uploads/", server.url);
     let denied = (StatusCode::FORBIDDEN, "DENIED".to_owned());
 
-    let response = client().post(&uploads).send().await.unwrap();
+    let response = server.client().post(&uploads).send().await.unwrap();
     assert_eq!(failure(response).await, denied);
 
-    let single = client().post(format!("{uploads}?digest={digest}"));
+    let single = server.client().post(format!("{uploads}?digest={digest}"));
     let response = single.body(data).send().await.unwrap();
     assert_eq!(failure(response).await, denied);
 
     let mount = format!("{uploads}?mount={digest}&from=team/app");
-    let response = client().post(mount).send().await.unwrap();
+    let response = server.client().post(mount).send().await.unwrap();
     assert_eq!(failure(response).await, denied);
 
     let response = put(&server, "other/app", "latest", &index(&[])).await;
@@ -370,7 +370,7 @@ async fn puts_a_pushed_repository_in_its_namespace(db: PgPool) {
     push(&server, "manifests", "latest", &index(&[])).await;
     let uploads = format!("{}/v2/mounted/blobs/uploads/", server.url);
     let mount = format!("{uploads}?mount={digest}&from=team/blobs");
-    let response = client().post(mount).send().await.unwrap();
+    let response = server.client().post(mount).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
 
     let repos = ["team/blobs", "team/manifests", "manifests", "mounted"];

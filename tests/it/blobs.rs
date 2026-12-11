@@ -10,8 +10,8 @@ use shelter::storage::{Key, MIN_PART_SIZE};
 use sqlx::{PgConnection, PgPool};
 
 use crate::common::{
-    TestServer, client, content, dev_config, dev_store, events, failure, held_up,
-    push_blob as push, sha256, sha512, sweep,
+    TestServer, content, dev_config, dev_store, events, failure, held_up, push_blob as push,
+    sha256, sha512, sweep,
 };
 
 const REPO: &str = "library/app";
@@ -19,13 +19,13 @@ const OTHER: &str = "library/other";
 
 async fn request(server: &TestServer, method: Method, repo: &str, digest: &str) -> Response {
     let url = format!("{}/v2/{repo}/blobs/{digest}", server.url);
-    client().request(method, url).send().await.unwrap()
+    server.client().request(method, url).send().await.unwrap()
 }
 
 /// Asks for the bytes of a blob that `range` names.
 async fn get_range(server: &TestServer, repo: &str, digest: &str, range: &str) -> Response {
     let url = format!("{}/v2/{repo}/blobs/{digest}", server.url);
-    let request = client().get(url).header(RANGE, range);
+    let request = server.client().get(url).header(RANGE, range);
     request.send().await.unwrap()
 }
 
@@ -55,7 +55,7 @@ async fn push_image(server: &TestServer, repo: &str, config: &str, layer: &str) 
         "layers": [{"digest": layer}],
     });
     let url = format!("{}/v2/{repo}/manifests/latest", server.url);
-    let request = client().put(url).header(CONTENT_TYPE, media_type);
+    let request = server.client().put(url).header(CONTENT_TYPE, media_type);
     let response = request.body(manifest.to_string()).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
 }
@@ -222,7 +222,7 @@ async fn sends_the_whole_blob_when_it_does_not_serve_the_range(db: PgPool) {
     }
 
     let url = format!("{}/v2/{REPO}/blobs/{digest}", server.url);
-    let request = client().head(url).header(RANGE, "bytes=0-99");
+    let request = server.client().head(url).header(RANGE, "bytes=0-99");
     let response = request.send().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[CONTENT_LENGTH], "2048");

@@ -11,9 +11,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::common::{
-    OCI_CONFIG, OCI_INDEX, OCI_LAYER, OCI_MANIFEST, TestServer, absent, blob, client, descriptor,
-    events, failure, held_up, image, image_in, index, push, put, put_as, sha256, sha512, sweep,
-    with,
+    OCI_CONFIG, OCI_INDEX, OCI_LAYER, OCI_MANIFEST, TestServer, absent, blob, descriptor, events,
+    failure, held_up, image, image_in, index, push, put, put_as, sha256, sha512, sweep, with,
 };
 
 const REPO: &str = "library/app";
@@ -31,12 +30,12 @@ fn digest_of(descriptor: &Value) -> &str {
 
 async fn request(server: &TestServer, method: Method, repo: &str, reference: &str) -> Response {
     let url = format!("{}/v2/{repo}/manifests/{reference}", server.url);
-    client().request(method, url).send().await.unwrap()
+    server.client().request(method, url).send().await.unwrap()
 }
 
 async fn get_accepting(server: &TestServer, reference: &str, accept: &[&str]) -> Response {
     let url = format!("{}/v2/{REPO}/manifests/{reference}", server.url);
-    let mut request = client().get(url);
+    let mut request = server.client().get(url);
     for accept in accept {
         request = request.header(ACCEPT, *accept);
     }
@@ -165,7 +164,7 @@ async fn serves_a_manifest_as_the_bytes_that_were_pushed(db: PgPool) {
             }
         }
     }
-    let response = client().get(format!("{}{location}", server.url));
+    let response = server.client().get(format!("{}{location}", server.url));
     let response = response.send().await.unwrap();
     assert!(response.bytes().await.unwrap() == manifest);
     sweep(&db).await;
@@ -533,7 +532,7 @@ async fn gives_a_manifest_its_references_back_when_it_is_pushed_again(db: PgPool
     let first_push = pushed_at().await;
 
     let url = format!("{}/v2/{REPO}/blobs/{}", server.url, digest_of(&layer));
-    let response = client().delete(url).send().await.unwrap();
+    let response = server.client().delete(url).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     assert_eq!(blobs_of(&db, REPO, &digest).await, [digest_of(&config)]);
 
@@ -599,12 +598,12 @@ async fn serves_a_manifest_only_in_a_type_that_the_request_accepts(db: PgPool) {
     }
 
     let url = format!("{}/v2/{REPO}/manifests/v1", server.url);
-    let response = client().head(&url).header(ACCEPT, OCI_INDEX);
+    let response = server.client().head(&url).header(ACCEPT, OCI_INDEX);
     assert_eq!(
         response.send().await.unwrap().status(),
         StatusCode::NOT_FOUND
     );
-    let response = client().head(&url).header(ACCEPT, OCI_MANIFEST);
+    let response = server.client().head(&url).header(ACCEPT, OCI_MANIFEST);
     assert_eq!(response.send().await.unwrap().status(), StatusCode::OK);
     sweep(&db).await;
 }
@@ -720,7 +719,7 @@ async fn deletes_a_manifest_with_its_tags_and_its_place_in_an_index(db: PgPool) 
 
     for blob in [&config, &layer] {
         let url = format!("{}/v2/{REPO}/blobs/{}", server.url, digest_of(blob));
-        let response = client().head(url).send().await.unwrap();
+        let response = server.client().head(url).send().await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
     }
 

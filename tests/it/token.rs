@@ -29,7 +29,7 @@ impl Registry {
         let query: Vec<_> = scopes.iter().map(|&scope| ("scope", scope)).collect();
         let query = serde_urlencoded(&query);
         client().get(format!(
-            "{}/token?service=localhost:5000&{query}",
+            "{}/token?service=127.0.0.1:5000&{query}",
             self.server.url
         ))
     }
@@ -87,7 +87,7 @@ async fn gives_an_anonymous_client_what_everyone_may_do(db: PgPool) {
     let response = registry.get(&[]).send().await.unwrap();
     let claims = registry.claims(response).await;
     assert_eq!(claims.sub, None);
-    assert_eq!(claims.iss, "localhost:5000");
+    assert_eq!(claims.iss, "127.0.0.1:5000");
     assert_eq!(access(&claims), json!([]));
 
     let scopes = [
@@ -263,7 +263,7 @@ async fn takes_the_oauth_form(db: PgPool) {
 
     let response = registry.post(&[
         ("grant_type", "password"),
-        ("service", "localhost:5000"),
+        ("service", "127.0.0.1:5000"),
         ("client_id", "containerd-client"),
         ("username", "ci"),
         ("password", secret.expose()),

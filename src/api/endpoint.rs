@@ -103,6 +103,52 @@ impl Endpoint {
     }
 }
 
+/// What a request does in the repository it names, which its token has to
+/// allow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Reading manifests, blobs and lists.
+    Pull,
+    /// Uploading blobs and pushing manifests and tags.
+    Push,
+    /// Deleting manifests, tags and blobs.
+    Delete,
+}
+
+impl Action {
+    /// The action as a token scope names it, such as `pull`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pull => "pull",
+            Self::Push => "push",
+            Self::Delete => "delete",
+        }
+    }
+}
+
+impl Endpoint {
+    /// The repository that a request with `method` acts on, and what it
+    /// does there. `/v2/` and the catalog act on no repository.
+    pub fn action(&self, method: &Method) -> Option<(&RepoName, Action)> {
+        let action = |name| {
+            let action = match *method {
+                Method::GET | Method::HEAD => Action::Pull,
+                Method::DELETE => Action::Delete,
+                _ => Action::Push,
+            };
+            Some((name, action))
+        };
+        match self {
+            Self::Base | Self::Catalog => None,
+            Self::Uploads { name } | Self::Upload { name, .. } => Some((name, Action::Push)),
+            Self::Manifest { name, .. }
+            | Self::Blob { name, .. }
+            | Self::Tags { name }
+            | Self::Referrers { name, .. } => action(name),
+        }
+    }
+}
+
 fn not_found() -> Error {
     Error::new(Code::Unsupported, "the registry has no such endpoint")
         .with_status(StatusCode::NOT_FOUND)
@@ -358,6 +404,89 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    #[test]
+    fn names_the_action_of_a_request() {
+        let app = name("library/app");
+        for (method, path, action) in [
+            (
+                Method::GET,
+                "/v2/library/app/manifests/latest",
+                Action::Pull,
+            ),
+            (
+                Method::HEAD,
+                "/v2/library/app/manifests/latest",
+                Action::Pull,
+            ),
+            (
+                Method::PUT,
+                "/v2/library/app/manifests/latest",
+                Action::Push,
+            ),
+            (
+                Method::DELETE,
+                "/v2/library/app/manifests/latest",
+                Action::Delete,
+            ),
+            (
+                Method::GET,
+                &format!("/v2/library/app/blobs/{DIGEST}"),
+                Action::Pull,
+            ),
+            (
+                Method::HEAD,
+                &format!("/v2/library/app/blobs/{DIGEST}"),
+                Action::Pull,
+            ),
+            (
+                Method::DELETE,
+                &format!("/v2/library/app/blobs/{DIGEST}"),
+                Action::Delete,
+            ),
+            (Method::POST, "/v2/library/app/blobs/uploads/", Action::Push),
+            (
+                Method::GET,
+                "/v2/library/app/blobs/uploads/id",
+                Action::Push,
+            ),
+            (
+                Method::HEAD,
+                "/v2/library/app/blobs/uploads/id",
+                Action::Push,
+            ),
+            (
+                Method::PATCH,
+                "/v2/library/app/blobs/uploads/id",
+                Action::Push,
+            ),
+            (
+                Method::PUT,
+                "/v2/library/app/blobs/uploads/id",
+                Action::Push,
+            ),
+            (
+                Method::DELETE,
+                "/v2/library/app/blobs/uploads/id",
+                Action::Push,
+            ),
+            (Method::GET, "/v2/library/app/tags/list", Action::Pull),
+            (
+                Method::GET,
+                &format!("/v2/library/app/referrers/{DIGEST}"),
+                Action::Pull,
+            ),
+        ] {
+            let endpoint = parse(path).unwrap();
+            assert_eq!(
+                endpoint.action(&method),
+                Some((&app, action)),
+                "{method} {path}"
+            );
+        }
+        assert_eq!(parse("/v2/").unwrap().action(&Method::GET), None);
+        assert_eq!(parse("/v2/_catalog").unwrap().action(&Method::GET), None);
     }
 
     #[test]

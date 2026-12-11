@@ -3,7 +3,7 @@
 #     cargo run -- --config dev/config.toml
 
 listen = "127.0.0.1:5000"
-external_url = "http://localhost:5000"
+external_url = "http://127.0.0.1:5000"
 
 [database]
 url_file = "database-url"

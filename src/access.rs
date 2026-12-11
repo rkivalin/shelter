@@ -117,6 +117,17 @@ impl fmt::Debug for Permissions {
     }
 }
 
+/// The principal named `name`, unless it is disabled.
+pub async fn principal(db: impl PgExecutor<'_>, name: &str) -> sqlx::Result<Option<Principal>> {
+    sqlx::query_as!(
+        Principal,
+        "SELECT id, name, admin FROM principals WHERE name = $1 AND NOT disabled",
+        name
+    )
+    .fetch_optional(db)
+    .await
+}
+
 /// What `principal`, or an anonymous client without one, may do in
 /// repository `repo`, whether the registry has that repository or not.
 ///

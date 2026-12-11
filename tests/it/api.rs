@@ -3,10 +3,11 @@ use serde_json::Value;
 use shelter::name::RepoName;
 use sqlx::PgPool;
 
-use crate::common::{TestServer, client, dev_config};
+use crate::common::{TestServer, dev_config};
 
 async fn request(server: &TestServer, method: Method, path: &str) -> Response {
-    let response = client()
+    let response = server
+        .client()
         .request(method, format!("{}{path}", server.url))
         .send()
         .await

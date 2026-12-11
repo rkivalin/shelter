@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH removed AS (\n               DELETE FROM tags USING repos\n               WHERE repos.id = tags.repo_id AND repos.name = $1 AND tags.name = $2\n               RETURNING tags.manifest\n           ), recorded AS (\n               INSERT INTO events (actor, kind, repo, tag, digest)\n               SELECT $4, $3, $1, $2, manifest FROM removed\n           )\n           SELECT manifest AS \"manifest!\" FROM removed",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "manifest!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tags",
+            "name": "manifest"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1cb88b96c224c9ac8ccd3552c75ee40d31fc5f9f5bea6cead04351a272ea05a2"
+}

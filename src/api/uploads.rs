@@ -21,8 +21,10 @@ use uuid::Uuid;
 
 use self::claim::Claim;
 use self::session::Session;
+use super::caller::insufficient;
 use super::endpoint::parse_digest;
-use super::{Code, DOCKER_CONTENT_DIGEST, Error, create_repo};
+use super::{Action, Caller, Code, DOCKER_CONTENT_DIGEST, Error, Needs, create_repo};
+use crate::access::{self, Permission};
 use crate::name::{Algorithm, Digest, RepoName};
 use crate::server::AppState;
 use crate::storage::MIN_PART_SIZE;
@@ -42,12 +44,20 @@ const SLOT_WAIT: Duration = Duration::from_secs(30);
 /// - `?digest=<digest>` with the blob as the body. The blob has to have the
 ///   digest, or the answer is `DIGEST_INVALID`.
 /// - `?mount=<digest>&from=<other name>`, when the other repository has the
-///   blob. When it hasn't, or the request names none, the answer is a
-///   session to upload the blob to.
+///   blob and the token of the request allows pulling from it. A token
+///   that doesn't, of a principal that may pull from it, gets `401` with a
+///   challenge for both repositories. Otherwise, and when the request
+///   names no other repository, the answer is a session to upload the blob
+///   to.
 ///
 /// A session hashes its blob with the algorithm of `?digest-algorithm=`,
 /// or else with that of the digest to mount, or else with `sha256`.
-pub async fn start(state: &AppState, name: &RepoName, request: Request) -> Result<Response, Error> {
+pub async fn start(
+    state: &AppState,
+    caller: &Caller,
+    name: &RepoName,
+    request: Request,
+) -> Result<Response, Error> {
     let parsed = |digest: Option<String>| digest.as_deref().map(parse_digest).transpose();
     let digest = parsed(param(&request, "digest"))?;
     let mount = parsed(param(&request, "mount"))?;
@@ -65,10 +75,19 @@ pub async fn start(state: &AppState, name: &RepoName, request: Request) -> Resul
     if let Some(digest) = digest {
         return push(state, name, &digest, request).await;
     }
-    if let (Some(digest), Some(from)) = (&mount, &from)
-        && link(&state.db, name, from, digest).await?
-    {
-        return created(name, digest);
+    if let (Some(digest), Some(from)) = (&mount, &from) {
+        if !caller.may(from, Action::Pull) {
+            if may_pull(state, caller, from).await? {
+                let needs = Needs {
+                    action: Some((name, Action::Push)),
+                    optional_pull: Some(from),
+                    catalog: false,
+                };
+                return Err(insufficient(&state.signer, &needs));
+            }
+        } else if link(&state.db, name, from, digest).await? {
+            return created(name, digest);
+        }
     }
     let algorithm = algorithm
         .or(mount.as_ref().map(Digest::algorithm))
@@ -80,6 +99,28 @@ pub async fn start(state: &AppState, name: &RepoName, request: Request) -> Resul
         .headers_mut()
         .insert(OCI_CHUNK_MIN_LENGTH, HeaderValue::from(MIN_PART_SIZE));
     Ok(response)
+}
+
+/// Whether the principal of `caller` may pull from repository `repo`,
+/// whatever its token allows. The token service gives no token for a name
+/// that is too long, so neither may it pull from one.
+async fn may_pull(state: &AppState, caller: &Caller, repo: &RepoName) -> Result<bool, Error> {
+    if repo.as_str().len() > state.max_name_len {
+        return Ok(false);
+    }
+    let principal = match caller.name() {
+        Some(name) => access::principal(&state.db, name).await?,
+        None => None,
+    };
+    let permissions = access::permissions(&state.db, principal.as_ref(), repo).await?;
+    Ok(permissions.has(Permission::Pull))
+}
+
+/// The repository that a `POST` asks to mount a blob from, if it asks for
+/// a mount.
+pub fn mount_source(request: &Request) -> Option<RepoName> {
+    param(request, "mount")?;
+    RepoName::parse(&param(request, "from")?)
 }
 
 /// Takes the body of a `POST` as the whole blob. It goes through a session

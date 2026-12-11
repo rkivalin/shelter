@@ -2,6 +2,7 @@
 
 mod access;
 mod api;
+mod authorization;
 mod blobs;
 mod claims;
 mod common;

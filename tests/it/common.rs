@@ -2,18 +2,21 @@ use std::env;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 use bytes::Bytes;
 use futures_util::TryStreamExt;
+use reqwest::header::AUTHORIZATION;
 use reqwest::header::{CONTENT_TYPE, LINK};
-use reqwest::{Body, Response, StatusCode};
+use reqwest::{Body, Method, RequestBuilder, Response, StatusCode, Url};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256, Sha512};
 use shelter::access::Principal;
+use shelter::access::bearer::{Access, Signer};
 use shelter::access::managed::Principals;
 use shelter::access::tokens::AccessToken;
+use shelter::api::Endpoint;
 use shelter::config::{Config, Secret, Storage};
 use shelter::server::Server;
 use shelter::storage::{Key, Store};
@@ -65,9 +68,95 @@ pub async fn read(store: &Store, key: &Key, range: Option<Range<u64>>) -> Result
 }
 
 /// An HTTP client that goes straight to the server, whatever proxy the
-/// environment names.
+/// environment names. It sends no credentials.
 pub fn client() -> reqwest::Client {
     reqwest::Client::builder().no_proxy().build().unwrap()
+}
+
+/// The name of the principal that the tokens of [`TestServer::client`] are
+/// issued to: the global admin of `dev/principals.toml`.
+pub const ADMIN: &str = "dev-admin";
+
+/// An HTTP client whose requests carry a bearer token that allows them, as
+/// if the client had been to the token service as [`ADMIN`] first.
+pub struct Authorized {
+    client: reqwest::Client,
+    signer: Arc<Signer>,
+}
+
+impl Authorized {
+    /// A request with a token that allows pulling, pushing and deleting in
+    /// the repository the URL names, pulling from the repository of a
+    /// `from` parameter, and listing the repositories.
+    pub fn request(&self, method: Method, url: impl AsRef<str>) -> RequestBuilder {
+        let url = url.as_ref();
+        let request = self.client.request(method, url);
+        match bearer(&self.signer, url) {
+            Some(token) => request.header(AUTHORIZATION, format!("Bearer {token}")),
+            None => request,
+        }
+    }
+
+    pub fn get(&self, url: impl AsRef<str>) -> RequestBuilder {
+        self.request(Method::GET, url)
+    }
+
+    pub fn head(&self, url: impl AsRef<str>) -> RequestBuilder {
+        self.request(Method::HEAD, url)
+    }
+
+    pub fn post(&self, url: impl AsRef<str>) -> RequestBuilder {
+        self.request(Method::POST, url)
+    }
+
+    pub fn put(&self, url: impl AsRef<str>) -> RequestBuilder {
+        self.request(Method::PUT, url)
+    }
+
+    pub fn patch(&self, url: impl AsRef<str>) -> RequestBuilder {
+        self.request(Method::PATCH, url)
+    }
+
+    pub fn delete(&self, url: impl AsRef<str>) -> RequestBuilder {
+        self.request(Method::DELETE, url)
+    }
+}
+
+/// A token from `signer` for [`ADMIN`] that allows a request to `url` what
+/// [`Authorized::request`] says, or nothing for a URL that names no
+/// endpoint.
+fn bearer(signer: &Signer, url: &str) -> Option<String> {
+    let url = Url::parse(url).unwrap();
+    let access = |kind: &str, name: &str, actions: &[&str]| Access {
+        kind: kind.to_owned(),
+        name: name.to_owned(),
+        actions: actions.iter().map(|&action| action.to_owned()).collect(),
+    };
+    let mut granted = vec![access("registry", "catalog", &["*"])];
+    let name = match Endpoint::parse(url.path(), usize::MAX).ok()? {
+        Endpoint::Base | Endpoint::Catalog => None,
+        Endpoint::Manifest { name, .. }
+        | Endpoint::Blob { name, .. }
+        | Endpoint::Uploads { name }
+        | Endpoint::Upload { name, .. }
+        | Endpoint::Tags { name }
+        | Endpoint::Referrers { name, .. } => Some(name),
+    };
+    if let Some(name) = name {
+        granted.push(access(
+            "repository",
+            name.as_str(),
+            &["pull", "push", "delete"],
+        ));
+    }
+    if let Some((_, from)) = url.query_pairs().find(|(key, _)| key == "from") {
+        granted.push(access("repository", &from, &["pull"]));
+    }
+    Some(
+        signer
+            .issue(Some(ADMIN), granted, SystemTime::now())
+            .unwrap(),
+    )
 }
 
 /// A shelter instance on the dev stack, serving on a port of its own.
@@ -76,6 +165,8 @@ pub struct TestServer {
     pub url: String,
     /// The managed principals of the server.
     pub managed: Arc<Principals>,
+    /// What issues the bearer tokens of the server.
+    pub signer: Arc<Signer>,
     stop: oneshot::Sender<()>,
     server: JoinHandle<Result<()>>,
 }
@@ -106,6 +197,7 @@ impl TestServer {
         db.close().await.unwrap();
         let url = format!("http://{}", server.local_addr().unwrap());
         let managed = server.managed();
+        let signer = Arc::new(Signer::new(&config.auth, &config.external_url));
         let (stop, stopped) = oneshot::channel::<()>();
         let server = tokio::spawn(server.run(async move {
             stopped.await.ok();
@@ -113,9 +205,24 @@ impl TestServer {
         Self {
             url,
             managed,
+            signer,
             stop,
             server,
         }
+    }
+
+    /// An HTTP client whose requests the server allows: see [`Authorized`].
+    pub fn client(&self) -> Authorized {
+        Authorized {
+            client: client(),
+            signer: Arc::clone(&self.signer),
+        }
+    }
+
+    /// A bearer token that allows a request to `path`, a path under `/v2/`
+    /// with its query, what [`Authorized::request`] says.
+    pub fn bearer(&self, path: &str) -> String {
+        bearer(&self.signer, &format!("{}{path}", self.url)).unwrap()
     }
 
     /// Stops the server the way a signal does and waits for it to finish.
@@ -168,7 +275,7 @@ pub fn sha512(data: &[u8]) -> String {
 /// Pushes `data` to repository `repo` as the blob `digest`.
 pub async fn push_blob(server: &TestServer, repo: &str, digest: &str, data: &[u8]) {
     let url = format!("{}/v2/{repo}/blobs/uploads/?digest={digest}", server.url);
-    let request = client().post(url).body(data.to_vec());
+    let request = server.client().post(url).body(data.to_vec());
     let response = request.send().await.unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
 }
@@ -234,7 +341,7 @@ pub async fn put_as(
     manifest: impl Into<Body>,
 ) -> Response {
     let url = format!("{}/v2/{repo}/manifests/{reference}", server.url);
-    let request = client().put(url).header(CONTENT_TYPE, content_type);
+    let request = server.client().put(url).header(CONTENT_TYPE, content_type);
     request.body(manifest).send().await.unwrap()
 }
 

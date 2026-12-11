@@ -20,8 +20,8 @@ it in the same commit when a decision changes.
   process: `config.rs` reads the configuration file and its secrets,
   `db.rs` connects to the database and migrates it, and `server.rs` starts
   the server, routes requests and shuts it down. `api.rs` serves the
-  Distribution API under `/v2/`, with its endpoints and its errors in
-  `api/`, and `name.rs` has the grammar of repository names, tags and
+  Distribution API under `/v2/`, with its endpoints, its errors and the
+  check of a request's bearer token in `api/`, and `name.rs` has the grammar of repository names, tags and
   digests. `access.rs` has the principals and what their grants allow them
   in a repository, with namespaces, access tokens, the managed principals
   of the principals file and the bearer tokens of the token service in
@@ -52,7 +52,7 @@ it in the same commit when a decision changes.
 ```sh
 docker compose up -d --wait             # the dev stack; `down` discards its data
 cargo test
-cargo run -- --config dev/config.toml   # serves http://localhost:5000
+cargo run -- --config dev/config.toml   # serves http://127.0.0.1:5000
 ```
 
 - The integration tests need the dev stack. It is published on `127.0.0.1`.
@@ -64,6 +64,11 @@ cargo run -- --config dev/config.toml   # serves http://localhost:5000
   takes is denied. Nothing but SQL creates one so far:
   `docker compose exec postgres psql -U shelter -c "INSERT INTO namespaces (prefix) VALUES ('')"`
   gives a running shelter the root namespace, which takes every name.
+- Every request under `/v2/` needs a bearer token from `/token`. Clients
+  log in to the dev stack as `dev-admin` with the password
+  `dev-admin-password`. In the integration tests, `TestServer::client`
+  sends requests with a token that allows them, and `client` sends them
+  without one.
 - SQL goes through sqlx's checked macros (`query!` and its relatives). A
   build checks them against the metadata in `.sqlx`, never against a
   database. After changing a query or a migration, run

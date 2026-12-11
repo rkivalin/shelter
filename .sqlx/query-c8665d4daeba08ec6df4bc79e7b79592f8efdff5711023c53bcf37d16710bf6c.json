@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH caller AS (\n               SELECT id, admin FROM principals WHERE name = $3 AND NOT disabled\n           )\n           SELECT repos.name\n           FROM repos JOIN namespaces ON namespaces.id = repos.namespace_id\n           WHERE repos.name > $1\n             AND (namespaces.visibility = 'public'\n                  OR EXISTS (SELECT FROM caller WHERE caller.admin)\n                  OR EXISTS (\n                      SELECT FROM grants JOIN caller ON caller.id = grants.principal_id\n                      WHERE grants.namespace_id = namespaces.id\n                        AND grants.perms && ARRAY['pull', 'push', 'admin']\n                  ))\n           ORDER BY repos.name\n           LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repos",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c8665d4daeba08ec6df4bc79e7b79592f8efdff5711023c53bcf37d16710bf6c"
+}

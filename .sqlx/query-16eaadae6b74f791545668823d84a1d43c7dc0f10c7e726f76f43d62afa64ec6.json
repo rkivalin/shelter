@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT orphaned_at IS NOT NULL AS \"marked!\" FROM repo_blobs",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "marked!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "16eaadae6b74f791545668823d84a1d43c7dc0f10c7e726f76f43d62afa64ec6"
+}

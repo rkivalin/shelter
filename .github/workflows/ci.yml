@@ -69,6 +69,9 @@ jobs:
           OCI_TLS: disabled
           OCI_REPO1: conformance/repo1
           OCI_REPO2: conformance/repo2
+          # The global admin of dev/config.toml.
+          OCI_USERNAME: dev-admin
+          OCI_PASSWORD: dev-admin-password
           # On top of the suite's defaults for version 1.1 of the spec,
           # which test sha512 digests, referrers and deletes. Left off: a
           # mount that names no source, tags named in a push by digest, and
@@ -101,10 +104,11 @@ jobs:
           target/debug/shelter --config dev/config.toml 2> shelter.log &
           curl --fail --silent --show-error --retry 10 --retry-connrefused \
             --retry-delay 1 http://127.0.0.1:5000/healthz
-      - name: Create the root namespace
+      - name: Create the root namespace and the public namespace public/
         run: |
           docker compose exec --no-TTY postgres psql --username shelter \
-            --command "INSERT INTO namespaces (prefix) VALUES ('')"
+            --command "INSERT INTO namespaces (prefix, visibility)
+                       VALUES ('', 'private'), ('public/', 'public')"
       # The runner has docker, podman, skopeo and helm.
       - name: Install crane and oras
         working-directory: ${{ runner.temp }}

@@ -32,18 +32,21 @@ impl Kind {
 }
 
 /// Appends an event about `digest` in repository `repo`: the manifest that
-/// `tag` names or named, or the manifest or the blob that was deleted. Do
-/// it in the transaction that makes the change, so that the history has
-/// what happened and nothing else.
+/// `tag` names or named, or the manifest or the blob that was deleted.
+/// `actor` is the name of the principal who made the change, or nothing
+/// for an anonymous client. Do it in the transaction that makes the
+/// change, so that the history has what happened and nothing else.
 pub async fn record(
     db: impl PgExecutor<'_>,
+    actor: Option<&str>,
     kind: Kind,
     repo: &RepoName,
     tag: Option<&Tag>,
     digest: &Digest,
 ) -> sqlx::Result<()> {
     sqlx::query!(
-        "INSERT INTO events (kind, repo, tag, digest) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO events (actor, kind, repo, tag, digest) VALUES ($1, $2, $3, $4, $5)",
+        actor,
         kind.as_str(),
         repo.as_str(),
         tag.map(Tag::as_str),

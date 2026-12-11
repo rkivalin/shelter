@@ -18,8 +18,7 @@ use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::common::{
-    TestServer, client, content, dev_config, dev_store, failure, held_up, read, sha256, sha512,
-    sweep,
+    TestServer, content, dev_config, dev_store, failure, held_up, read, sha256, sha512, sweep,
 };
 
 const REPO: &str = "library/app";
@@ -43,7 +42,8 @@ fn streamed(data: &[u8]) -> Body {
 }
 
 async fn post(server: &TestServer, repo: &str, query: &str) -> Response {
-    client()
+    server
+        .client()
         .post(format!("{}/v2/{repo}/blobs/uploads/{query}", server.url))
         .send()
         .await
@@ -62,7 +62,8 @@ fn location_of(response: &Response) -> String {
 }
 
 async fn patch(server: &TestServer, location: &str, body: impl Into<Body>) -> Response {
-    client()
+    server
+        .client()
         .patch(format!("{}{location}", server.url))
         .body(body)
         .send()
@@ -72,7 +73,8 @@ async fn patch(server: &TestServer, location: &str, body: impl Into<Body>) -> Re
 
 /// Sends a chunk with the `Content-Range` of bytes `first..first + len`.
 async fn patch_at(server: &TestServer, location: &str, first: usize, chunk: &[u8]) -> Response {
-    client()
+    server
+        .client()
         .patch(format!("{}{location}", server.url))
         .header(CONTENT_RANGE, range(first, chunk))
         .body(chunk.to_vec())
@@ -82,7 +84,8 @@ async fn patch_at(server: &TestServer, location: &str, first: usize, chunk: &[u8
 }
 
 async fn put(server: &TestServer, location: &str, digest: &str, body: impl Into<Body>) -> Response {
-    client()
+    server
+        .client()
         .put(format!("{}{location}?digest={digest}", server.url))
         .body(body)
         .send()
@@ -97,7 +100,8 @@ async fn put_at(
     first: usize,
     chunk: &[u8],
 ) -> Response {
-    client()
+    server
+        .client()
         .put(format!("{}{location}?digest={digest}", server.url))
         .header(CONTENT_RANGE, range(first, chunk))
         .body(chunk.to_vec())
@@ -117,7 +121,8 @@ async fn post_blob(
     digest: &str,
     data: impl Into<Body>,
 ) -> Response {
-    client()
+    server
+        .client()
         .post(format!(
             "{}/v2/{repo}/blobs/uploads/?digest={digest}",
             server.url
@@ -129,12 +134,12 @@ async fn post_blob(
 }
 
 async fn get(server: &TestServer, location: &str) -> Response {
-    let request = client().get(format!("{}{location}", server.url));
+    let request = server.client().get(format!("{}{location}", server.url));
     request.send().await.unwrap()
 }
 
 async fn delete(server: &TestServer, location: &str) -> Response {
-    let request = client().delete(format!("{}{location}", server.url));
+    let request = server.client().delete(format!("{}{location}", server.url));
     request.send().await.unwrap()
 }
 
@@ -742,7 +747,8 @@ async fn hashes_with_the_algorithm_of_the_digest_that_closes_a_session_with_no_b
     // goes on after this one.
     let location = start(&server, REPO).await;
     let (pieces, body) = fed();
-    let request = client()
+    let request = server
+        .client()
         .put(format!("{}{location}?digest={digest}", server.url))
         .body(body)
         .send();
@@ -904,7 +910,8 @@ async fn leaves_no_session_behind_a_post_that_fails_to_bring_its_blob(db: PgPool
     assert_eq!(sessions(&db).await, 0);
 
     let (pieces, body) = fed();
-    let request = client()
+    let request = server
+        .client()
         .post(format!(
             "{}/v2/{REPO}/blobs/uploads/?digest={}",
             server.url,
@@ -1015,7 +1022,8 @@ async fn opens_a_session_for_a_blob_it_can_not_mount(db: PgPool) {
         (StatusCode::BAD_REQUEST, "DIGEST_INVALID".to_owned())
     );
 
-    let response = client()
+    let response = server
+        .client()
         .post(format!("{}/v2/{REPO}/blobs/uploads", server.url))
         .send()
         .await
@@ -1078,7 +1086,7 @@ async fn tells_how_many_bytes_a_session_has(db: PgPool) {
     let response = get(&server, &location).await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert_eq!(response.headers()[RANGE], "0-999");
-    let request = client().head(format!("{}{location}", server.url));
+    let request = server.client().head(format!("{}{location}", server.url));
     let response = request.send().await.unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert_eq!(response.headers()[LOCATION], location.as_str());
@@ -1148,7 +1156,8 @@ async fn keeps_a_session_to_one_request_at_a_time(db: PgPool) {
     let location = start(&server, REPO).await;
 
     let (pieces, body) = fed();
-    let request = client()
+    let request = server
+        .client()
         .patch(format!("{}{location}", server.url))
         .body(body)
         .send();
@@ -1230,7 +1239,8 @@ async fn makes_an_upload_wait_while_as_many_run_as_it_takes_at_a_time(db: PgPool
     );
 
     let (pieces, body) = fed();
-    let first = client()
+    let first = server
+        .client()
         .patch(format!("{}{running}", server.url))
         .body(body)
         .send();
@@ -1284,7 +1294,8 @@ async fn refuses_a_request_that_no_session_can_take(db: PgPool) {
 
     let url = format!("{}{location}", server.url);
     for query in ["", "?digest=", "?digest=sha256:0123", "?digest=md5:0123"] {
-        let response = client()
+        let response = server
+            .client()
             .put(format!("{url}{query}"))
             .body(data.clone())
             .send()
@@ -1302,7 +1313,7 @@ async fn refuses_a_request_that_no_session_can_take(db: PgPool) {
         ("9-0", StatusCode::BAD_REQUEST, "BLOB_UPLOAD_INVALID"),
         ("0-10", StatusCode::BAD_REQUEST, "SIZE_INVALID"),
     ] {
-        let request = client().patch(&url).header(CONTENT_RANGE, range);
+        let request = server.client().patch(&url).header(CONTENT_RANGE, range);
         let response = request.body(data.clone()).send().await.unwrap();
         assert_eq!(
             failure(response).await,
@@ -1347,7 +1358,8 @@ async fn goes_on_after_a_request_that_was_cut_off(db: PgPool) {
     let location = start(&server, REPO).await;
 
     let (pieces, body) = fed();
-    let request = client()
+    let request = server
+        .client()
         .patch(format!("{}{location}", server.url))
         .body(body)
         .send();
@@ -1397,8 +1409,10 @@ async fn refuses_a_request_that_another_one_got_ahead_of(db: PgPool) {
         let location = start(&server, REPO).await;
         let (pieces, body) = fed();
         let request = match closing {
-            false => client().patch(format!("{}{location}", server.url)),
-            true => client().put(format!("{}{location}?digest={digest}", server.url)),
+            false => server.client().patch(format!("{}{location}", server.url)),
+            true => server
+                .client()
+                .put(format!("{}{location}?digest={digest}", server.url)),
         };
         let request = request.body(body).send();
         let get_ahead = async {
@@ -1479,8 +1493,9 @@ async fn answers_a_request_it_refuses_while_the_body_is_on_its_way(db: PgPool) {
 
     for (path, status) in [(&location, "416"), (&nowhere, "404")] {
         let head = format!(
-            "PATCH {path} HTTP/1.1\r\nHost: localhost\r\n\
+            "PATCH {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\n\
              Content-Range: 1-{}\r\nContent-Length: {}\r\n\r\n",
+            server.bearer(path),
             data.len(),
             data.len()
         );
@@ -1495,7 +1510,7 @@ async fn answers_a_request_it_refuses_while_the_body_is_on_its_way(db: PgPool) {
 async fn keeps_a_connection_after_an_answer_that_is_no_refusal_of_a_body(db: PgPool) {
     let server = TestServer::start(&db).await;
     let location = start(&server, REPO).await;
-    let client = client();
+    let client = server.client();
 
     let response = client
         .patch(format!("{}{location}", server.url))

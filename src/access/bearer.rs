@@ -34,6 +34,7 @@ type HmacSha256 = Hmac<Sha256>;
 /// Issues bearer tokens and checks the ones that requests carry.
 pub struct Signer {
     service: String,
+    realm: String,
     key: [u8; 32],
     previous_key: Option<[u8; 32]>,
 }
@@ -44,6 +45,7 @@ impl Signer {
     pub fn new(auth: &Auth, external_url: &Url) -> Self {
         Self {
             service: external_url[Position::BeforeHost..Position::AfterPort].to_owned(),
+            realm: format!("{}/token", &external_url[..Position::AfterPort]),
             key: derive_key(&auth.secret),
             previous_key: auth.previous_secret.as_ref().map(derive_key),
         }
@@ -53,6 +55,12 @@ impl Signer {
     /// port of its external URL. Tokens are issued by it and for it.
     pub fn service(&self) -> &str {
         &self.service
+    }
+
+    /// The URL of the token service, which a client that needs a token is
+    /// sent to.
+    pub fn realm(&self) -> &str {
+        &self.realm
     }
 
     /// Issues a token for `subject`, the name of a principal or nothing for
@@ -269,11 +277,14 @@ mod tests {
     const NOW: u64 = 1_800_000_000;
 
     #[test]
-    fn names_the_service_by_host_and_port() {
-        assert_eq!(signer(SECRET, None).service(), "registry.example.com:8443");
+    fn names_the_service_by_host_and_port_and_the_realm_by_the_url() {
+        let signer = signer(SECRET, None);
+        assert_eq!(signer.service(), "registry.example.com:8443");
+        assert_eq!(signer.realm(), "https://registry.example.com:8443/token");
         let url = Url::parse("https://registry.example.com").unwrap();
         let signer = Signer::new(&auth(SECRET, None), &url);
         assert_eq!(signer.service(), "registry.example.com");
+        assert_eq!(signer.realm(), "https://registry.example.com/token");
     }
 
     #[test]

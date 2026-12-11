@@ -188,7 +188,8 @@ Notes:
   and every delete of a tag appends a row (`tag.push`, `tag.delete`), so
   the history of a tag is complete, and a manifest pushed by digest alone
   appends none. A manifest or a blob deleted through the API appends one
-  too (`manifest.delete`, `blob.delete`).
+  too (`manifest.delete`, `blob.delete`). The actor is the name of the
+  principal whose token allowed the change.
 
 ## 4. Distribution API
 
@@ -298,15 +299,18 @@ Details that clients actually depend on:
   `UNSUPPORTED`.
 
 CI holds shelter to this in two ways. The distribution-spec conformance
-suite runs for version 1.1 of the spec with all that shelter has: sha512
+suite runs with the credentials of a global admin, for version 1.1 of the
+spec with all that shelter has: sha512
 digests, referrers, deleting tags, manifests and blobs, canceling an
 upload, and `Docker-Content-Digest` on every manifest and blob response.
 Three of its tests stay off, each for something shelter leaves out on
 purpose: a mount that names no source (§5.2), `?tag=` on a push by digest,
 and an index pushed without its manifests. And a script pushes and pulls
-with docker, podman, skopeo, crane, oras and helm: images with OCI and with
-Docker schema2 manifests, an index of two platforms, a layer of several
-parts, an empty blob, an artifact with a `subject`, and a chart.
+with docker, podman, skopeo, crane, oras and helm, each logged in:
+images with OCI and with Docker schema2 manifests, an index of two
+platforms, a layer of several parts, an empty blob, an artifact with a
+`subject`, and a chart. Then each pulls from a public namespace without
+credentials, and is refused a push there and a pull from a private one.
 
 ## 5. Uploads
 
@@ -343,11 +347,15 @@ one.
      finished in the same request and answered with `201`. It runs as a
      session that no client learns of, and a request that fails takes its
      session with it.
-   - With `?mount=&from=`, if the caller can pull the source repo and it has
-     the blob, it inserts `repo_blobs` and returns `201` with no data
-     transfer. Otherwise it opens an ordinary session. That includes a
-     request without `from`: knowing a digest is not access to its blob
-     (§3), so shelter doesn't go looking for one.
+   - With `?mount=&from=`, if the token allows pulling from the source repo
+     and it has the blob, it inserts `repo_blobs` and returns `201` with no
+     data transfer. A token that doesn't, of a principal that may pull from
+     the source, gets `401` with a challenge for both repos, as the
+     reference implementation answers: a client that keeps one token per
+     repository, such as the conformance suite, comes back with one that
+     allows the mount. Otherwise it opens an ordinary session. That
+     includes a request without `from`: knowing a digest is not access to
+     its blob (§3), so shelter doesn't go looking for one.
    - `?digest-algorithm=sha512`, from the spec's next revision, selects the
      session's hash. The default is the algorithm of the digest to mount,
      and `sha256` when there is none.
@@ -584,7 +592,14 @@ This follows the Docker token authentication spec:
    repository name is left out rather than refused, and scopes of the same
    resource are merged. A request may name at most 100 resources.
 4. `/v2/` handlers verify the token locally and check the action against its
-   `access` claims. They don't touch the database for it.
+   `access` claims. They don't touch the database for it. Every request
+   needs a valid token, `/v2/` too, which is how a client learns where to
+   get one; an anonymous client's token will do there. Each endpoint takes
+   one action: reading is `pull`, uploading and pushing `push`, and
+   deleting `delete`, while `*` allows all three. A challenge to a request
+   that sent a token says why it failed, with `error="invalid_token"` or
+   `error="insufficient_scope"` (RFC 6750). A request that can't be right
+   (§4) is refused before its token is looked at.
 
 The token is a JWT signed with HMAC-SHA256 under a key derived from the
 configured secret, which has at least 32 bytes, and it lives 5 minutes. It
@@ -597,7 +612,10 @@ verify-only secret keeps a rotation invisible while several instances are
 restarted one by one.
 
 `registry:catalog:*` gates `_catalog`, which is further filtered per
-repository, so it is granted to everyone who asks, anonymous included.
+repository, so it is granted to everyone who asks, anonymous included. The
+catalog lists the repositories of public namespaces, those of namespaces
+where the principal of the token has a grant that allows pulling, and all
+of them for a global admin. A disabled principal has no grants there.
 
 Requests that send Basic auth straight to `/v2/` without the token round trip
 aren't accepted. All mainstream clients do the bearer flow.

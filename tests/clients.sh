@@ -8,12 +8,18 @@
 #
 # The registry is 127.0.0.1:5000 unless named. It is spoken to over plain
 # HTTP, which docker only does with a registry on the loopback interface.
-# It needs a namespace that takes the names under clients/, where the
-# repositories of a run stay.
+#
+# The clients log in as SHELTER_USER with SHELTER_PASSWORD, the global
+# admin of dev/config.toml unless they are set. The registry needs a
+# namespace that takes the names under clients/, and a public namespace
+# public/, where the repositories of a run stay. The clients then pull
+# from public/ without credentials, and are refused everything else.
 
 set -euo pipefail
 
 registry=${1:-127.0.0.1:5000}
+user=${SHELTER_USER:-dev-admin}
+password=${SHELTER_PASSWORD:-dev-admin-password}
 
 fail() {
   echo "FAILED: $*" >&2
@@ -39,6 +45,7 @@ for client in docker podman skopeo crane oras helm jq; do
 done
 
 docker_image=$registry/clients/docker:v1
+public_image=$registry/public/clients/docker:v1
 podman_image=$registry/clients/podman:v1
 index=$registry/clients/podman:multi
 platforms=(amd64 arm64)
@@ -47,12 +54,31 @@ work=$(mktemp -d)
 
 cleanup() {
   rm -rf "$work"
-  docker image rm --force "$docker_image" > /dev/null 2>&1 || true
+  docker image rm --force "$docker_image" "$public_image" > /dev/null 2>&1 || true
   podman manifest rm "$index" > /dev/null 2>&1 || true
   podman image rm --force "$podman_image" "$index" \
     "${platforms[@]/#/$index-}" > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
+
+# Each client keeps its credentials in a directory of the run, and the
+# anonymous client in another one, which stays empty. docker finds its
+# plugins, such as buildx, in its configuration directory.
+plugins=${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins
+for config in "$work/logged-in" "$work/anonymous"; do
+  mkdir "$config"
+  if [ -d "$plugins" ]; then
+    ln -s "$plugins" "$config/cli-plugins"
+  fi
+done
+export DOCKER_CONFIG=$work/logged-in
+export REGISTRY_AUTH_FILE=$work/logged-in/auth.json
+export HELM_REGISTRY_CONFIG=$work/logged-in/helm.json
+
+anonymously() {
+  DOCKER_CONFIG=$work/anonymous REGISTRY_AUTH_FILE=$work/anonymous/auth.json \
+    HELM_REGISTRY_CONFIG=$work/anonymous/helm.json "$@"
+}
 
 step "versions"
 docker version --format 'docker {{.Client.Version}}, daemon {{.Server.Version}}'
@@ -61,6 +87,19 @@ skopeo --version
 echo "crane $(crane version)"
 oras version | sed --quiet 's/^Version: */oras /p'
 echo "helm $(helm version --short)"
+
+step "log in with every client"
+refused docker login --username "$user" --password-stdin "$registry" <<< wrong
+docker login --username "$user" --password-stdin "$registry" <<< "$password"
+podman login --tls-verify=false --username "$user" --password-stdin \
+  "$registry" <<< "$password"
+skopeo login --tls-verify=false --username "$user" --password-stdin \
+  "$registry" <<< "$password"
+crane auth login --username "$user" --password-stdin "$registry" <<< "$password"
+oras login --plain-http --username "$user" --password-stdin \
+  "$registry" <<< "$password"
+helm registry login --plain-http --username "$user" --password-stdin \
+  "$registry" <<< "$password"
 
 # The large file doesn't compress, so its layer takes several parts of the
 # default part size.
@@ -179,5 +218,46 @@ helm pull --plain-http "oci://$registry/clients/helm/app" --version 0.1.0 \
   --destination "$work/charts"
 cmp "$work/app-0.1.0.tgz" "$work/charts/app-0.1.0.tgz" ||
   fail "the chart helm pulled differs"
+
+step "anonymously: pull from the public namespace and nothing else"
+docker tag "$docker_image" "$public_image"
+docker push --quiet "$public_image"
+id=$(docker image inspect --format '{{.Id}}' "$public_image")
+docker image rm "$public_image" > /dev/null
+helm push --plain-http "$work/app-0.1.0.tgz" "oci://$registry/public/clients/helm"
+mkdir "$work/public-charts"
+
+anonymously docker pull --quiet "$public_image"
+same "the image docker pulled anonymously" \
+  "$(docker image inspect --format '{{.Id}}' "$public_image")" "$id"
+docker tag "$public_image" "$registry/public/clients/docker:anonymous"
+refused anonymously docker push "$registry/public/clients/docker:anonymous"
+docker image rm "$registry/public/clients/docker:anonymous" > /dev/null
+refused anonymously docker pull "$docker_image"
+anonymously podman pull --quiet --tls-verify=false "$public_image" > /dev/null
+podman image rm "$public_image" > /dev/null
+refused anonymously podman pull --tls-verify=false "$docker_image"
+anonymously skopeo inspect --raw --tls-verify=false "docker://$public_image" \
+  > /dev/null
+refused anonymously skopeo inspect --raw --tls-verify=false \
+  "docker://$docker_image"
+same "the digest crane read anonymously" \
+  "$(anonymously crane digest --insecure "$public_image")" \
+  "$(crane digest --insecure "$docker_image")"
+refused anonymously crane digest --insecure "$docker_image"
+catalog=$(anonymously crane catalog --insecure "$registry")
+grep --quiet --line-regexp public/clients/docker <<< "$catalog" ||
+  fail "the catalog crane read anonymously lacks public/clients/docker"
+if grep --quiet --invert-match '^public/' <<< "$catalog"; then
+  fail "the catalog crane read anonymously lists private repositories"
+fi
+anonymously oras manifest fetch --plain-http "$public_image" > /dev/null
+refused anonymously oras manifest fetch --plain-http "$docker_image"
+anonymously helm pull --plain-http "oci://$registry/public/clients/helm/app" \
+  --version 0.1.0 --destination "$work/public-charts"
+cmp "$work/app-0.1.0.tgz" "$work/public-charts/app-0.1.0.tgz" ||
+  fail "the chart helm pulled anonymously differs"
+refused anonymously helm push --plain-http "$work/app-0.1.0.tgz" \
+  "oci://$registry/clients/helm"
 
 printf '\nEvery client pushed and pulled.\n'

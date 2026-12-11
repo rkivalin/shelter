@@ -15,7 +15,7 @@ use futures_util::TryStreamExt;
 use sqlx::PgPool;
 use tracing::error;
 
-use super::{Code, DOCKER_CONTENT_DIGEST, Error};
+use super::{Action, Caller, Code, DOCKER_CONTENT_DIGEST, Error};
 use crate::events::{self, Kind};
 use crate::name::{Digest, RepoName};
 use crate::server::AppState;
@@ -27,6 +27,10 @@ use crate::storage::Key;
 /// may keep one.
 const CACHE_POLICY: &str = "private, max-age=31536000, immutable";
 
+/// What a cache may do with a blob of a public namespace, which everyone
+/// may read: any cache may keep it.
+const PUBLIC_CACHE_POLICY: &str = "public, max-age=31536000, immutable";
+
 /// `GET /v2/<name>/blobs/<digest>` sends the blob, and `HEAD` its headers
 /// alone, which takes nothing from the object store.
 ///
@@ -36,10 +40,12 @@ const CACHE_POLICY: &str = "private, max-age=31536000, immutable";
 /// malformed. A request for several ranges, or for a range in another unit,
 /// gets the whole blob.
 ///
-/// A `HEAD` tells that the blob is in use: it clears the mark that garbage
-/// collection has put on a blob that no manifest of the repository uses.
+/// A `HEAD` with a token that allows pushing tells that the blob is in use:
+/// it clears the mark that garbage collection has put on a blob that no
+/// manifest of the repository uses.
 pub async fn read(
     state: &AppState,
+    caller: &Caller,
     name: &RepoName,
     digest: &Digest,
     request: Request,
@@ -55,10 +61,15 @@ pub async fn read(
         HeaderValue::from_str(digest.as_str())?,
     );
     headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    headers.insert(CACHE_CONTROL, HeaderValue::from_static(CACHE_POLICY));
+    let policy = if blob.public {
+        PUBLIC_CACHE_POLICY
+    } else {
+        CACHE_POLICY
+    };
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static(policy));
 
     if request.method() == Method::HEAD {
-        if blob.marked {
+        if blob.marked && caller.may(name, Action::Push) {
             unmark(&state.db, name, digest).await?;
         }
         headers.insert(CONTENT_LENGTH, HeaderValue::from(blob.size));
@@ -108,7 +119,12 @@ pub async fn read(
 /// they are missing it. The bytes stay in the object store for as long as
 /// another repository has the blob, and until garbage collection after
 /// that.
-pub async fn delete(state: &AppState, name: &RepoName, digest: &Digest) -> Result<Response, Error> {
+pub async fn delete(
+    state: &AppState,
+    caller: &Caller,
+    name: &RepoName,
+    digest: &Digest,
+) -> Result<Response, Error> {
     let mut tx = state.db.begin().await?;
     // The lock settles the order with a manifest push that refers to the
     // blob: either its reference is in before the references are removed,
@@ -138,7 +154,15 @@ pub async fn delete(state: &AppState, name: &RepoName, digest: &Digest) -> Resul
     )
     .execute(&mut *tx)
     .await?;
-    events::record(&mut *tx, Kind::BlobDelete, name, None, digest).await?;
+    events::record(
+        &mut *tx,
+        caller.name(),
+        Kind::BlobDelete,
+        name,
+        None,
+        digest,
+    )
+    .await?;
     tx.commit().await?;
 
     let headers = [(
@@ -155,6 +179,8 @@ struct Blob {
     /// Whether garbage collection has found the blob unused in the
     /// repository, and will take it out unless it is used again.
     marked: bool,
+    /// Whether the repository is in a public namespace.
+    public: bool,
 }
 
 impl Blob {
@@ -163,8 +189,10 @@ impl Blob {
     async fn find(db: &PgPool, name: &RepoName, digest: &Digest) -> Result<Self, Error> {
         let row = sqlx::query!(
             r#"SELECT blobs.size, blobs.storage_key,
-                      repo_blobs.orphaned_at IS NOT NULL AS "marked!"
+                      repo_blobs.orphaned_at IS NOT NULL AS "marked!",
+                      namespaces.visibility = 'public' AS "public!"
                FROM repos
+               JOIN namespaces ON namespaces.id = repos.namespace_id
                JOIN repo_blobs ON repo_blobs.repo_id = repos.id
                JOIN blobs ON blobs.digest = repo_blobs.digest
                WHERE repos.name = $1 AND repo_blobs.digest = $2"#,
@@ -180,6 +208,7 @@ impl Blob {
             size: u64::try_from(row.size)?,
             key,
             marked: row.marked,
+            public: row.public,
         })
     }
 }

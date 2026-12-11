@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use url::form_urlencoded;
 
-use super::{Code, Error};
+use super::{Caller, Code, Error};
 use crate::name::{RepoName, Tag};
 use crate::server::AppState;
 
@@ -65,10 +65,19 @@ pub async fn tags(state: &AppState, name: &RepoName, request: Request) -> Result
     Ok((next, Json(Tags { name, tags })).into_response())
 }
 
-/// `GET /v2/_catalog` lists the repositories of the registry in the order
-/// of their bytes, as `{"repositories": [...]}`. It takes `n` and `last`
-/// and links to the next page as the list of tags does.
-pub async fn catalog(state: &AppState, request: Request) -> Result<Response, Error> {
+/// `GET /v2/_catalog` lists the repositories of the registry that the
+/// caller may pull from, in the order of their bytes, as
+/// `{"repositories": [...]}`. It takes `n` and `last` and links to the
+/// next page as the list of tags does.
+///
+/// A caller may pull from the repositories of a public namespace, and from
+/// those of a namespace where it has a grant. A global admin may pull from
+/// every repository. A principal that is disabled has no grants here.
+pub async fn catalog(
+    state: &AppState,
+    caller: &Caller,
+    request: Request,
+) -> Result<Response, Error> {
     let page = Page::parse(request.uri().query())?;
     let last = page.last.as_deref();
     if last.is_some_and(|last| RepoName::parse(last).is_none()) {
@@ -76,9 +85,24 @@ pub async fn catalog(state: &AppState, request: Request) -> Result<Response, Err
         return Err(Error::new(Code::NameInvalid, message));
     }
     let mut repositories = sqlx::query_scalar!(
-        "SELECT name FROM repos WHERE name > $1 ORDER BY name LIMIT $2",
+        r#"WITH caller AS (
+               SELECT id, admin FROM principals WHERE name = $3 AND NOT disabled
+           )
+           SELECT repos.name
+           FROM repos JOIN namespaces ON namespaces.id = repos.namespace_id
+           WHERE repos.name > $1
+             AND (namespaces.visibility = 'public'
+                  OR EXISTS (SELECT FROM caller WHERE caller.admin)
+                  OR EXISTS (
+                      SELECT FROM grants JOIN caller ON caller.id = grants.principal_id
+                      WHERE grants.namespace_id = namespaces.id
+                        AND grants.perms && ARRAY['pull', 'push', 'admin']
+                  ))
+           ORDER BY repos.name
+           LIMIT $2"#,
         page.after(),
-        page.limit()
+        page.limit(),
+        caller.name()
     )
     .fetch_all(&state.db)
     .await?;

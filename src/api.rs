@@ -1,6 +1,7 @@
 //! The Distribution API: everything under `/v2/`.
 
 mod blobs;
+mod caller;
 mod endpoint;
 mod error;
 mod lists;
@@ -18,7 +19,8 @@ use axum::routing::any;
 use sqlx::PgPool;
 use tracing::Instrument;
 
-pub use self::endpoint::Endpoint;
+pub use self::caller::{Caller, Needs, authorize};
+pub use self::endpoint::{Action, Endpoint};
 pub use self::error::{Code, Error};
 use crate::access::namespaces;
 use crate::name::RepoName;
@@ -35,6 +37,11 @@ const DOCKER_CONTENT_DIGEST: HeaderName = HeaderName::from_static("docker-conten
 
 /// Builds the routes of the Distribution API. A repository name has slashes
 /// of its own, so one handler takes every path and finds its [`Endpoint`].
+///
+/// A request needs a bearer token that allows what it does: see
+/// [`authorize`]. A request that can't be right, because its path names
+/// no endpoint, has a malformed name, reference or digest, or a method that
+/// the endpoint doesn't take, is refused before its token is looked at.
 ///
 /// A request is handled in a task of its own, which goes on to its end when
 /// the client goes away: what a handler has written to the object store, it
@@ -99,9 +106,19 @@ async fn respond(state: AppState, request: Request) -> Result<Response, Error> {
                 .with_header(ALLOW, HeaderValue::from_str(&allow.join(", "))?),
         );
     }
+    let source = match &endpoint {
+        Endpoint::Uploads { .. } => uploads::mount_source(&request),
+        _ => None,
+    };
+    let needs = Needs {
+        action: endpoint.action(request.method()),
+        optional_pull: source.as_ref(),
+        catalog: endpoint == Endpoint::Catalog,
+    };
+    let caller = authorize(&state.signer, request.headers(), &needs)?;
     match (endpoint, request.method()) {
         (Endpoint::Base, _) => Ok(([(CONTENT_TYPE, "application/json")], "{}").into_response()),
-        (Endpoint::Uploads { name }, _) => uploads::start(&state, &name, request).await,
+        (Endpoint::Uploads { name }, _) => uploads::start(&state, &caller, &name, request).await,
         (Endpoint::Upload { name, id }, &Method::PATCH) => {
             uploads::append(&state, &name, &id, request).await
         }
@@ -113,14 +130,16 @@ async fn respond(state: AppState, request: Request) -> Result<Response, Error> {
         }
         (Endpoint::Upload { name, id }, _) => uploads::status(&state, &name, &id).await,
         (Endpoint::Blob { name, digest }, &Method::DELETE) => {
-            blobs::delete(&state, &name, &digest).await
+            blobs::delete(&state, &caller, &name, &digest).await
         }
-        (Endpoint::Blob { name, digest }, _) => blobs::read(&state, &name, &digest, request).await,
+        (Endpoint::Blob { name, digest }, _) => {
+            blobs::read(&state, &caller, &name, &digest, request).await
+        }
         (Endpoint::Manifest { name, reference }, &Method::PUT) => {
-            manifests::push(&state, &name, &reference, request).await
+            manifests::push(&state, &caller, &name, &reference, request).await
         }
         (Endpoint::Manifest { name, reference }, &Method::DELETE) => {
-            manifests::delete(&state, &name, &reference).await
+            manifests::delete(&state, &caller, &name, &reference).await
         }
         (Endpoint::Manifest { name, reference }, _) => {
             manifests::read(&state, &name, &reference, request).await
@@ -129,6 +148,6 @@ async fn respond(state: AppState, request: Request) -> Result<Response, Error> {
         (Endpoint::Referrers { name, digest }, _) => {
             referrers::list(&state, &name, &digest, request).await
         }
-        (Endpoint::Catalog, _) => lists::catalog(&state, request).await,
+        (Endpoint::Catalog, _) => lists::catalog(&state, &caller, request).await,
     }
 }

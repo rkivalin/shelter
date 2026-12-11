@@ -7,10 +7,14 @@ per-namespace permissions and anonymous pull, and a web UI to manage them.
 Status: early development. The server starts, reads its configuration,
 creates its database schema, answers health checks and serves the registry
 API: it takes, serves and deletes blobs, manifests and tags, and lists
-tags, referrers and repositories. It passes the conformance suite of the
+tags, referrers and repositories. It issues bearer tokens to robots that
+log in with an access token or with a password from a principals file, and
+the registry API takes only what a token allows: a pull from a public
+namespace needs no credentials. It passes the conformance suite of the
 OCI Distribution Spec, and docker, podman, skopeo, crane, oras and helm
 push to it and pull from it, once a namespace takes the repository name.
-It has no authentication, garbage collection or UI yet.
+It has no garbage collection or UI yet, and nothing but SQL creates
+namespaces, robots and grants.
 See [doc/design.md](doc/design.md) for the design and the milestones, and
 [AGENTS.md](AGENTS.md) for the layout and the build and test commands.
 

@@ -8,7 +8,7 @@ use sqlx::PgPool;
 use url::form_urlencoded;
 
 use crate::common::{
-    OCI_CONFIG, OCI_INDEX, OCI_MANIFEST, TestServer, absent, client, content, descriptor, failure,
+    OCI_CONFIG, OCI_INDEX, OCI_MANIFEST, TestServer, absent, content, descriptor, failure,
     image_in, index, next_page, push, put, sha256, sha512, sweep, with,
 };
 
@@ -22,7 +22,7 @@ const MAX_SIZE: usize = 4 * 1024 * 1024;
 
 async fn get(server: &TestServer, path: &str) -> Response {
     let url = format!("{}{path}", server.url);
-    client().get(url).send().await.unwrap()
+    server.client().get(url).send().await.unwrap()
 }
 
 /// A page of a list of referrers.
@@ -154,18 +154,18 @@ async fn lists_the_manifests_that_name_a_subject(db: PgPool) {
     assert!(referrers(&server, REPO, &sbom_digest).await.is_empty());
 
     let url = format!("{}/v2/{REPO}/referrers/{subject_digest}", server.url);
-    let response = client().head(url).send().await.unwrap();
+    let response = server.client().head(url).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[CONTENT_TYPE], OCI_INDEX);
     assert_eq!(response.text().await.unwrap(), "");
 
     let url = format!("{}/v2/{REPO}/manifests/sbom", server.url);
-    let response = client().delete(url).send().await.unwrap();
+    let response = server.client().delete(url).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     assert_eq!(referrers(&server, REPO, &subject_digest).await.len(), 4);
 
     let url = format!("{}/v2/{REPO}/manifests/{sbom_digest}", server.url);
-    let response = client().delete(url).send().await.unwrap();
+    let response = server.client().delete(url).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     assert_eq!(
         referrers(&server, REPO, &subject_digest).await,
@@ -177,7 +177,7 @@ async fn lists_the_manifests_that_name_a_subject(db: PgPool) {
     );
 
     let url = format!("{}/v2/{REPO}/manifests/{subject_digest}", server.url);
-    let response = client().delete(url).send().await.unwrap();
+    let response = server.client().delete(url).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     assert_eq!(referrers(&server, REPO, &subject_digest).await.len(), 3);
 

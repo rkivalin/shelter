@@ -16,7 +16,7 @@ use sqlx::error::ErrorKind;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
-use super::{Code, DOCKER_CONTENT_DIGEST, Error, no_namespace};
+use super::{Caller, Code, DOCKER_CONTENT_DIGEST, Error, no_namespace};
 use crate::access::namespaces;
 use crate::events::{self, Kind as Event};
 use crate::hash::Hasher;
@@ -84,6 +84,7 @@ const FOREIGN_LAYERS: [&str; 4] = [
 /// that the deletion of a blob or of a listed manifest took from it.
 pub async fn push(
     state: &AppState,
+    caller: &Caller,
     name: &RepoName,
     reference: &Reference,
     request: Request,
@@ -120,7 +121,8 @@ pub async fn push(
         Reference::Tag(tag) => Some(tag),
     };
     let manifest = manifest?;
-    store(&state.db, name, tag, &digest, &manifest, &raw).await?;
+    let actor = caller.name();
+    store(&state.db, actor, name, tag, &digest, &manifest, &raw).await?;
 
     let location = format!("/v2/{}/manifests/{}", name.as_str(), digest.as_str());
     let mut headers = HeaderMap::new();
@@ -174,13 +176,15 @@ pub async fn read(
 /// for garbage collection to remove.
 pub async fn delete(
     state: &AppState,
+    caller: &Caller,
     name: &RepoName,
     reference: &Reference,
 ) -> Result<Response, Error> {
+    let actor = caller.name();
     let digest = match reference {
-        Reference::Tag(tag) => untag(&state.db, name, tag).await?,
+        Reference::Tag(tag) => untag(&state.db, actor, name, tag).await?,
         Reference::Digest(digest) => {
-            remove(&state.db, name, digest).await?;
+            remove(&state.db, actor, name, digest).await?;
             digest.as_str().to_owned()
         }
     };
@@ -361,12 +365,13 @@ impl Manifest {
 }
 
 /// Records a manifest of repository `name` with what it refers to, and
-/// `tag` as a name for it. Nothing is recorded if the repository is missing
+/// `tag` as a name for it, as pushed by `actor`. Nothing is recorded if the repository is missing
 /// something that the manifest needs: the error is `MANIFEST_BLOB_UNKNOWN`.
 /// Nor is it if the repository is new and no namespace takes its name: the
 /// error is `DENIED`.
 async fn store(
     db: &PgPool,
+    actor: Option<&str>,
     name: &RepoName,
     tag: Option<&Tag>,
     digest: &Digest,
@@ -477,7 +482,7 @@ async fn store(
         )
         .execute(&mut *tx)
         .await?;
-        events::record(&mut *tx, Event::TagPush, name, Some(tag), digest).await?;
+        events::record(&mut *tx, actor, Event::TagPush, name, Some(tag), digest).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -620,31 +625,42 @@ fn accepts(headers: &HeaderMap, media_type: &str) -> bool {
     verdicts.max().is_some_and(|(_, taken)| taken)
 }
 
-/// Deletes `tag` of repository `name` and returns the digest of the
-/// manifest that it named.
-async fn untag(db: &PgPool, name: &RepoName, tag: &Tag) -> Result<String, Error> {
+/// Deletes `tag` of repository `name` for `actor` and returns the digest
+/// of the manifest that it named.
+async fn untag(
+    db: &PgPool,
+    actor: Option<&str>,
+    name: &RepoName,
+    tag: &Tag,
+) -> Result<String, Error> {
     let manifest = sqlx::query_scalar!(
         r#"WITH removed AS (
                DELETE FROM tags USING repos
                WHERE repos.id = tags.repo_id AND repos.name = $1 AND tags.name = $2
                RETURNING tags.manifest
            ), recorded AS (
-               INSERT INTO events (kind, repo, tag, digest)
-               SELECT $3, $1, $2, manifest FROM removed
+               INSERT INTO events (actor, kind, repo, tag, digest)
+               SELECT $4, $3, $1, $2, manifest FROM removed
            )
            SELECT manifest AS "manifest!" FROM removed"#,
         name.as_str(),
         tag.as_str(),
-        Event::TagDelete.as_str()
+        Event::TagDelete.as_str(),
+        actor
     )
     .fetch_optional(db)
     .await?;
     manifest.ok_or_else(unknown_tag)
 }
 
-/// Deletes manifest `digest` of repository `name`, with the tags that name
-/// it and its place in the indexes that list it.
-async fn remove(db: &PgPool, name: &RepoName, digest: &Digest) -> Result<(), Error> {
+/// Deletes manifest `digest` of repository `name` for `actor`, with the
+/// tags that name it and its place in the indexes that list it.
+async fn remove(
+    db: &PgPool,
+    actor: Option<&str>,
+    name: &RepoName,
+    digest: &Digest,
+) -> Result<(), Error> {
     let mut tx = db.begin().await?;
     // The lock settles the order with a push that refers to the manifest,
     // by a tag or from an index: either its reference is in before the
@@ -664,12 +680,13 @@ async fn remove(db: &PgPool, name: &RepoName, digest: &Digest) -> Result<(), Err
         "WITH removed AS (
              DELETE FROM tags WHERE repo_id = $1 AND manifest = $2 RETURNING name
          )
-         INSERT INTO events (kind, repo, tag, digest)
-         SELECT $3, $4, name, $2 FROM removed",
+         INSERT INTO events (actor, kind, repo, tag, digest)
+         SELECT $5, $3, $4, name, $2 FROM removed",
         repo_id,
         digest.as_str(),
         Event::TagDelete.as_str(),
-        name.as_str()
+        name.as_str(),
+        actor
     )
     .execute(&mut *tx)
     .await?;
@@ -687,7 +704,7 @@ async fn remove(db: &PgPool, name: &RepoName, digest: &Digest) -> Result<(), Err
     )
     .execute(&mut *tx)
     .await?;
-    events::record(&mut *tx, Event::ManifestDelete, name, None, digest).await?;
+    events::record(&mut *tx, actor, Event::ManifestDelete, name, None, digest).await?;
     tx.commit().await?;
     Ok(())
 }

@@ -5,13 +5,13 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::common::{TestServer, client, failure, image_in, next_page, push, sweep};
+use crate::common::{TestServer, failure, image_in, next_page, push, sweep};
 
 const REPO: &str = "library/app";
 
 async fn get(server: &TestServer, path: &str) -> Response {
     let url = format!("{}{path}", server.url);
-    client().get(url).send().await.unwrap()
+    server.client().get(url).send().await.unwrap()
 }
 
 /// The list that the registry serves at `path`, and the path of the page
@@ -57,7 +57,7 @@ async fn lists_the_tags_of_a_repository_in_the_order_of_their_bytes(db: PgPool) 
     push(&server, "library/other", "elsewhere", &other).await;
 
     let url = format!("{}/v2/{REPO}/tags/list", server.url);
-    let response = client().get(&url).send().await.unwrap();
+    let response = server.client().get(&url).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[CONTENT_TYPE], "application/json");
     assert!(!response.headers().contains_key(LINK));
@@ -66,13 +66,13 @@ async fn lists_the_tags_of_a_repository_in_the_order_of_their_bytes(db: PgPool) 
         r#"{"name":"library/app","tags":["1","10","9","B","_x","a","a-b","a.b","a_b","aa","b"]}"#
     );
 
-    let response = client().head(&url).send().await.unwrap();
+    let response = server.client().head(&url).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[CONTENT_TYPE], "application/json");
     assert_eq!(response.text().await.unwrap(), "");
 
     let url = format!("{}/v2/{REPO}/manifests/a.b", server.url);
-    let response = client().delete(url).send().await.unwrap();
+    let response = server.client().delete(url).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     let (listed, _) = tags(&server, "").await;
     assert_eq!(
@@ -180,11 +180,11 @@ async fn lists_no_tags_for_a_repository_that_does_not_exist(db: PgPool) {
         assert_eq!(failure(response).await, unknown, "{query}");
     }
     let url = format!("{}/v2/{REPO}/tags/list", server.url);
-    let response = client().head(url).send().await.unwrap();
+    let response = server.client().head(url).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     let url = format!("{}/v2/{REPO}/blobs/uploads/", server.url);
-    let response = client().post(url).send().await.unwrap();
+    let response = server.client().post(url).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     assert_eq!(tags(&server, "").await, (json!([]), None));
     let response = get(&server, "/v2/library/tags/list").await;
@@ -194,7 +194,7 @@ async fn lists_no_tags_for_a_repository_that_does_not_exist(db: PgPool) {
     let digest = push(&server, REPO, "latest", &manifest).await;
     assert_eq!(tags(&server, "").await, (json!(["latest"]), None));
     let url = format!("{}/v2/{REPO}/manifests/{digest}", server.url);
-    let response = client().delete(url).send().await.unwrap();
+    let response = server.client().delete(url).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     assert_eq!(tags(&server, "").await, (json!([]), None));
     assert_eq!(tags(&server, "?n=0").await, (json!([]), None));
@@ -251,7 +251,8 @@ async fn refuses_a_page_that_no_list_has(db: PgPool) {
         );
     }
 
-    let response = client()
+    let response = server
+        .client()
         .request(Method::POST, format!("{}/v2/_catalog", server.url))
         .send()
         .await
@@ -265,7 +266,7 @@ async fn refuses_a_page_that_no_list_has(db: PgPool) {
 async fn lists_the_repositories_in_the_order_of_their_bytes(db: PgPool) {
     let server = TestServer::start(&db).await;
     let catalog_url = format!("{}/v2/_catalog", server.url);
-    let response = client().get(&catalog_url).send().await.unwrap();
+    let response = server.client().get(&catalog_url).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[CONTENT_TYPE], "application/json");
     assert_eq!(response.text().await.unwrap(), r#"{"repositories":[]}"#);
@@ -283,7 +284,7 @@ async fn lists_the_repositories_in_the_order_of_their_bytes(db: PgPool) {
         push(&server, name, "latest", &manifest).await;
     }
     let url = format!("{}/v2/uploads/only/blobs/uploads/", server.url);
-    let response = client().post(url).send().await.unwrap();
+    let response = server.client().post(url).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);
 
     let all = json!([
@@ -295,11 +296,11 @@ async fn lists_the_repositories_in_the_order_of_their_bytes(db: PgPool) {
         "library0",
         "uploads/only"
     ]);
-    let response = client().get(&catalog_url).send().await.unwrap();
+    let response = server.client().get(&catalog_url).send().await.unwrap();
     assert!(!response.headers().contains_key(LINK));
     let body: Value = serde_json::from_str(&response.text().await.unwrap()).unwrap();
     assert_eq!(body, json!({"repositories": all}));
-    let response = client().head(&catalog_url).send().await.unwrap();
+    let response = server.client().head(&catalog_url).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.text().await.unwrap(), "");
 

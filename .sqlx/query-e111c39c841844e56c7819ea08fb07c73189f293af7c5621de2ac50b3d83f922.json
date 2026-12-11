@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE principals SET disabled = true WHERE name = 'puller'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "e111c39c841844e56c7819ea08fb07c73189f293af7c5621de2ac50b3d83f922"
+}
