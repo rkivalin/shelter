@@ -16,7 +16,8 @@ use sqlx::error::ErrorKind;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
-use super::{Code, DOCKER_CONTENT_DIGEST, Error};
+use super::{Code, DOCKER_CONTENT_DIGEST, Error, no_namespace};
+use crate::access::namespaces;
 use crate::events::{self, Kind as Event};
 use crate::hash::Hasher;
 use crate::name::{Algorithm, Digest, Reference, RepoName, Tag};
@@ -362,6 +363,8 @@ impl Manifest {
 /// Records a manifest of repository `name` with what it refers to, and
 /// `tag` as a name for it. Nothing is recorded if the repository is missing
 /// something that the manifest needs: the error is `MANIFEST_BLOB_UNKNOWN`.
+/// Nor is it if the repository is new and no namespace takes its name: the
+/// error is `DENIED`.
 async fn store(
     db: &PgPool,
     name: &RepoName,
@@ -373,14 +376,20 @@ async fn store(
     let mut tx = db.begin().await?;
     // The update holds the row of the repository until the commit, so the
     // pushes of manifests to one repository take turns.
-    let repo_id = sqlx::query_scalar!(
-        "INSERT INTO repos (name) VALUES ($1)
-         ON CONFLICT (name) DO UPDATE SET last_push_at = now()
-         RETURNING id",
-        name.as_str()
-    )
-    .fetch_one(&mut *tx)
-    .await?;
+    let repo_id = loop {
+        let repo_id = sqlx::query_scalar!(
+            "UPDATE repos SET last_push_at = now() WHERE name = $1 RETURNING id",
+            name.as_str()
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(repo_id) = repo_id {
+            break repo_id;
+        }
+        if !namespaces::create_repo(&mut tx, name).await? {
+            return Err(no_namespace());
+        }
+    };
     sqlx::query!(
         "INSERT INTO manifests (repo_id, digest, media_type, artifact_type, subject, raw)
          VALUES ($1, $2, $3, $4, $5, $6)

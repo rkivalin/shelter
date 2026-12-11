@@ -13,6 +13,40 @@ async fn creates_the_schema_in_an_empty_database(db: PgPool) {
         .await
         .unwrap();
     assert_eq!(repos, 0);
+    let namespaces = sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM namespaces"#)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(namespaces, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn puts_the_repositories_of_an_older_schema_in_the_root_namespace(db: PgPool) {
+    let content: Vec<Migration> = MIGRATOR.iter().take(1).cloned().collect();
+    Migrator::with_migrations(content).run(&db).await.unwrap();
+    sqlx::raw_sql("INSERT INTO repos (name) VALUES ('library/app'), ('app')")
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let pool = connect(&dev_config(&db).database).await.unwrap();
+
+    let repos = sqlx::query!(
+        "SELECT repos.name, namespaces.prefix, namespaces.visibility
+         FROM repos JOIN namespaces ON namespaces.id = repos.namespace_id
+         ORDER BY repos.name"
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let repos: Vec<_> = repos
+        .iter()
+        .map(|repo| (&*repo.name, &*repo.prefix, &*repo.visibility))
+        .collect();
+    assert_eq!(
+        repos,
+        [("app", "", "private"), ("library/app", "", "private")]
+    );
 }
 
 #[sqlx::test(migrations = false)]

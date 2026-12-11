@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO namespaces (prefix) VALUES ('') ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "3e55cbbff7ae6d600015203b6ba62945b909a6bfab0eee48c6670c306205feea"
+}

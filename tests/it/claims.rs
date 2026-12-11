@@ -11,6 +11,8 @@ use sqlx::PgPool;
 use tokio::time::sleep;
 use uuid::Uuid;
 
+use crate::common::root_namespace;
+
 const NEVER: Duration = Duration::from_secs(3600);
 
 fn repo() -> RepoName {
@@ -20,9 +22,11 @@ fn repo() -> RepoName {
 /// Opens a session in the repository and returns its id.
 async fn session(db: &PgPool) -> Uuid {
     let repo = repo();
+    let root = root_namespace(&mut db.acquire().await.unwrap()).await;
     sqlx::query!(
-        "INSERT INTO repos (name) VALUES ($1) ON CONFLICT DO NOTHING",
-        repo.as_str()
+        "INSERT INTO repos (name, namespace_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        repo.as_str(),
+        root
     )
     .execute(db)
     .await

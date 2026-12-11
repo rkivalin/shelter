@@ -22,10 +22,12 @@ it in the same commit when a decision changes.
   the server, routes requests and shuts it down. `api.rs` serves the
   Distribution API under `/v2/`, with its endpoints and its errors in
   `api/`, and `name.rs` has the grammar of repository names, tags and
-  digests. `hash.rs` computes a digest over several requests. `storage.rs`
-  reads and writes the objects in the bucket, and `deletions.rs` has the
-  queue of objects to delete and the worker that drains it. `events.rs`
-  appends to the history of what was pushed and deleted.
+  digests. `access.rs` has the principals and what their grants allow them
+  in a repository, with namespaces and access tokens in `access/`.
+  `hash.rs` computes a digest over several requests. `storage.rs` reads
+  and writes the objects in the bucket, and `deletions.rs` has the queue
+  of objects to delete and the worker that drains it. `events.rs` appends
+  to the history of what was pushed and deleted.
 - `migrations/` holds the database schema as sqlx migrations. They are
   embedded in the binary and applied when shelter starts.
 - `tests/it/` holds the integration tests, built as one binary. Its
@@ -54,6 +56,10 @@ cargo run -- --config dev/config.toml   # serves http://localhost:5000
   environment to the address its ports are reached at: Compose, sqlx and
   the tests follow it. `dev/config.toml` doesn't, so run shelter from an
   edited copy there.
+- A new database has no namespace, and a push to a name that no namespace
+  takes is denied. Nothing but SQL creates one so far:
+  `docker compose exec postgres psql -U shelter -c "INSERT INTO namespaces (prefix) VALUES ('')"`
+  gives a running shelter the root namespace, which takes every name.
 - SQL goes through sqlx's checked macros (`query!` and its relatives). A
   build checks them against the metadata in `.sqlx`, never against a
   database. After changing a query or a migration, run

@@ -15,10 +15,13 @@ use axum::http::header::{ALLOW, CONNECTION, CONTENT_TYPE};
 use axum::http::{HeaderName, HeaderValue, Method, Version};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
+use sqlx::PgPool;
 use tracing::Instrument;
 
 pub use self::endpoint::Endpoint;
 pub use self::error::{Code, Error};
+use crate::access::namespaces;
+use crate::name::RepoName;
 use crate::server::AppState;
 
 /// The header that names the API version. The spec doesn't ask for it:
@@ -46,6 +49,26 @@ pub fn router() -> Router<AppState> {
         .route("/v2", any(serve))
         .route("/v2/", any(serve))
         .route("/v2/{*path}", any(serve))
+}
+
+/// Creates repository `name` in its namespace, unless the registry has the
+/// repository already. A name that no namespace takes gets `DENIED`.
+async fn create_repo(db: &PgPool, name: &RepoName) -> Result<(), Error> {
+    let mut tx = db.begin().await?;
+    if !namespaces::create_repo(&mut tx, name).await? {
+        return Err(no_namespace());
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The answer to a push to a repository that can't exist, because its name
+/// is in no namespace.
+fn no_namespace() -> Error {
+    Error::new(
+        Code::Denied,
+        "the registry has no namespace for this repository name",
+    )
 }
 
 async fn serve(State(state): State<AppState>, request: Request) -> Response {

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO namespaces (prefix, visibility) VALUES ('', 'internal')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "01f0c7df928e0173f3b3eddaebdcde2a997274a01273c6ce95396cf70abb945c"
+}

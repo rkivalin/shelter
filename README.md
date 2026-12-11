@@ -9,8 +9,8 @@ creates its database schema, answers health checks and serves the registry
 API: it takes, serves and deletes blobs, manifests and tags, and lists
 tags, referrers and repositories. It passes the conformance suite of the
 OCI Distribution Spec, and docker, podman, skopeo, crane, oras and helm
-push to it and pull from it. It has no authentication, garbage collection
-or UI yet.
+push to it and pull from it, once a namespace takes the repository name.
+It has no authentication, garbage collection or UI yet.
 See [doc/design.md](doc/design.md) for the design and the milestones, and
 [AGENTS.md](AGENTS.md) for the layout and the build and test commands.
 

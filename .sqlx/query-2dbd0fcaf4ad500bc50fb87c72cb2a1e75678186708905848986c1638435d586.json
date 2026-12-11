@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT namespaces.visibility, grants.perms AS \"perms?\"\n           FROM namespaces\n           LEFT JOIN grants ON grants.namespace_id = namespaces.id AND grants.principal_id = $2\n           WHERE namespaces.prefix = ANY($1)\n           ORDER BY length(namespaces.prefix) DESC\n           LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "visibility",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "namespaces",
+            "name": "visibility"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "perms?",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "grants",
+            "name": "perms"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "2dbd0fcaf4ad500bc50fb87c72cb2a1e75678186708905848986c1638435d586"
+}

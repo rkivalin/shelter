@@ -13,7 +13,7 @@ use sha2::{Digest as _, Sha256, Sha512};
 use shelter::config::{Config, Secret, Storage};
 use shelter::server::Server;
 use shelter::storage::{Key, Store};
-use sqlx::{ConnectOptions, PgPool};
+use sqlx::{ConnectOptions, Connection, PgConnection, PgPool};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
@@ -87,11 +87,17 @@ impl TestServer {
         Self::start_with(dev_config(db)).await
     }
 
-    /// Starts a server that is configured as `config` says.
+    /// Starts a server that is configured as `config` says. Its registry
+    /// has the root namespace, so every repository name can be pushed to.
     pub async fn start_with(config: Config) -> Self {
         let server = Server::start(&config)
             .await
             .expect("shelter should start on the dev stack (`docker compose up -d --wait`)");
+        let mut db = PgConnection::connect(config.database.url.expose())
+            .await
+            .unwrap();
+        root_namespace(&mut db).await;
+        db.close().await.unwrap();
         let url = format!("http://{}", server.local_addr().unwrap());
         let (stop, stopped) = oneshot::channel::<()>();
         let server = tokio::spawn(server.run(async move {
@@ -105,6 +111,19 @@ impl TestServer {
         self.stop.send(()).unwrap();
         self.server.await.unwrap().unwrap();
     }
+}
+
+/// Returns the id of the root namespace, which it creates if the registry
+/// has none.
+pub async fn root_namespace(db: &mut PgConnection) -> i64 {
+    sqlx::query!("INSERT INTO namespaces (prefix) VALUES ('') ON CONFLICT DO NOTHING")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    sqlx::query_scalar!("SELECT id FROM namespaces WHERE prefix = ''")
+        .fetch_one(&mut *db)
+        .await
+        .unwrap()
 }
 
 /// `size` bytes that look random, so that a piece of them out of place

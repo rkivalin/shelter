@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH namespace AS (\n               SELECT id FROM namespaces WHERE prefix = ANY($2)\n               ORDER BY length(prefix) DESC\n               LIMIT 1\n           ), created AS (\n               INSERT INTO repos (name, namespace_id)\n               SELECT $1, id FROM namespace\n               ON CONFLICT (name) DO NOTHING\n           )\n           SELECT EXISTS (SELECT FROM namespace) AS \"found!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "found!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a02a62a883d3ebd38bbddfec5aff2ac86364679d149d4fc26983d9dca1da9ef9"
+}

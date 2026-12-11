@@ -1879,9 +1879,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "bytes",
  "clap",
  "futures-util",
+ "getrandom 0.4.4",
  "object_store",
  "percent-encoding",
  "reqwest",

@@ -15,7 +15,7 @@ use tracing::warn;
 use uuid::Uuid;
 
 use super::claim::unknown;
-use crate::api::{Code, Error};
+use crate::api::{Code, Error, create_repo};
 use crate::deletions;
 use crate::hash::Hasher;
 use crate::name::{Algorithm, Digest, RepoName};
@@ -69,8 +69,9 @@ impl Tail {
 
 impl Session {
     /// Opens a session in repository `name`, which it creates if the
-    /// registry doesn't have it. The blob will be hashed with `algorithm`.
-    /// Nothing is written to the object store yet.
+    /// registry doesn't have it and a namespace takes the name: without
+    /// one, the error is `DENIED`. The blob will be hashed with
+    /// `algorithm`. Nothing is written to the object store yet.
     pub async fn open(db: &PgPool, name: &RepoName, algorithm: Algorithm) -> Result<Uuid, Error> {
         let state = Hasher::new(algorithm).state();
         loop {
@@ -87,12 +88,7 @@ impl Session {
             if let Some(id) = id {
                 return Ok(id);
             }
-            sqlx::query!(
-                "INSERT INTO repos (name) VALUES ($1) ON CONFLICT (name) DO NOTHING",
-                name.as_str()
-            )
-            .execute(db)
-            .await?;
+            create_repo(db, name).await?;
         }
     }
 

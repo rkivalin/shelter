@@ -108,12 +108,16 @@ tags           (repo_id, name, manifest, pushed_at,
                 (repo_id, manifest) REFERENCES manifests)
 
 -- access
-namespaces     (id PK, prefix UNIQUE, visibility)   -- 'private' | 'public'
+namespaces     (id PK, prefix UNIQUE, visibility,   -- 'private' | 'public'
+                created_at)
 principals     (id PK, kind, name UNIQUE, oidc_sub UNIQUE NULL,
-                admin, disabled, managed)           -- kind: 'user' | 'robot'
+                admin, disabled, managed,           -- kind: 'user' | 'robot'
+                created_at)
 tokens         (id PK, principal_id, name, hash UNIQUE, created_at,
-                expires_at NULL, last_used_at NULL)
-grants         (namespace_id, principal_id, perms,  -- pull|push|delete|admin
+                expires_at NULL, last_used_at NULL,
+                UNIQUE (principal_id, name))
+grants         (namespace_id, principal_id,
+                perms TEXT[],                       -- pull|push|delete|admin
                 PRIMARY KEY (namespace_id, principal_id))
 retention      (namespace_id PK, rules JSONB)
 sessions       (hash PK, principal_id, created_at, expires_at)  -- UI sign-ins
@@ -163,6 +167,10 @@ Notes:
   something that is still needed: the delete fails. Only an explicit API
   delete removes the references first. The `CASCADE` in the schema runs the
   other way: a manifest's own reference rows go with it.
+- **A repository keeps its namespace.** `repos.namespace_id` is a
+  reference of the same kind: a namespace can't go while a repository
+  names it (§7.2). What belongs to a namespace or a principal goes with
+  it: a namespace's grants, and a principal's tokens and grants.
 - **Names sort by bytes.** `repos.name` and `tags.name` use the `C`
   collation. Byte order is what the reference implementation produces for
   tag lists and one of the two orders the spec allows, and it makes
@@ -481,14 +489,16 @@ S3 endpoint reachable by clients.
   and the cookie (`HttpOnly; Secure; SameSite=Lax`) carries a random id that
   is stored hashed.
 - `docker login` can't do OIDC, so users create **access tokens** in the UI
-  and log in with their name plus the token.
+  and log in with their name plus the token. A principal's tokens are told
+  apart by the names it gives them.
 - **Robots** are principals with no OIDC identity. They authenticate the same
   way, with name plus token.
 - A token is `shelter_` followed by 32 random bytes in base64url, shown once.
   The prefix lets secret scanners recognize a leaked one. Tokens are stored as
   SHA-256 hashes and found by that hash. With 256 bits of entropy there is
   nothing for a slow password hash to protect, and a lookup is one indexed
-  read with no cache in front of it.
+  read with no cache in front of it. A token may have an expiry time, after
+  which it finds nobody.
 - A token also signs in to the UI and authenticates `/api` requests as
   `Authorization: Bearer`. A registry without OIDC is run entirely this way.
 - **Managed principals** come from an optional file, read at startup and on
@@ -513,18 +523,24 @@ S3 endpoint reachable by clients.
 A namespace is a repository-name prefix that ends in `/`, such as `team/`,
 or an exact repository name, such as `tools`. The empty prefix is the root
 namespace and matches every name. A repository belongs to the longest
-matching namespace. A push to a name with no namespace is denied; admins
-create namespaces in the UI. A registry that doesn't want the distinction
-creates the root namespace and nothing else.
+matching namespace. A name with no namespace allows nothing, to a global
+admin too: a push to it is denied, and admins create namespaces in the UI.
+A registry that doesn't want the distinction creates the root namespace and
+nothing else.
 
 Creating or deleting a namespace moves the repositories whose longest match
 changed, in the same transaction. A namespace can't be deleted while that
-would leave a repository without one.
+would leave a repository without one. A repository that is created
+meanwhile waits for the change, and the change for it, so
+`repos.namespace_id` always names the longest match.
 
 Permissions are a set: `pull`, `push` (includes `pull`, and creating repos
 and tags), `delete` (manifests, tags, blobs) and `admin` (everything, plus
 editing the namespace's grants, visibility and retention). Global admins are
-a principal flag.
+a principal flag. A grant holds what was granted, so `push` alone is a
+grant to pull and push. Only the grants of a repository's own namespace
+count for it: one on `team/` says nothing about `team/sub/app` once
+`team/sub/` is a namespace.
 
 `public` visibility grants `pull` to everyone, anonymous included.
 

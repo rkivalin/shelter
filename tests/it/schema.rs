@@ -1,13 +1,20 @@
 //! What the schema guarantees by itself, whatever the code above it does.
 
 use sqlx::PgPool;
-use sqlx::error::ErrorKind::{self, CheckViolation, ForeignKeyViolation};
+use sqlx::error::ErrorKind::{self, CheckViolation, ForeignKeyViolation, UniqueViolation};
 use sqlx::postgres::PgQueryResult;
+
+use crate::common::root_namespace;
 
 type Outcome = sqlx::Result<PgQueryResult>;
 
 fn digest(n: u8) -> String {
     format!("sha256:{n:064x}")
+}
+
+/// The outcome of a statement whose result doesn't matter.
+fn done() -> PgQueryResult {
+    PgQueryResult::default()
 }
 
 #[track_caller]
@@ -21,9 +28,19 @@ fn assert_violates(outcome: Outcome, kind: ErrorKind, constraint: &str) {
 }
 
 async fn insert_repo(db: &PgPool, name: &str) -> sqlx::Result<i64> {
-    sqlx::query_scalar!("INSERT INTO repos (name) VALUES ($1) RETURNING id", name)
-        .fetch_one(db)
-        .await
+    let mut connection = db.acquire().await?;
+    let root = root_namespace(&mut connection).await;
+    insert_repo_in(db, root, name).await
+}
+
+async fn insert_repo_in(db: &PgPool, namespace: i64, name: &str) -> sqlx::Result<i64> {
+    sqlx::query_scalar!(
+        "INSERT INTO repos (name, namespace_id) VALUES ($1, $2) RETURNING id",
+        name,
+        namespace
+    )
+    .fetch_one(db)
+    .await
 }
 
 async fn insert_blob(db: &PgPool, digest: &str) -> Outcome {
@@ -395,5 +412,246 @@ async fn has_an_index_for_every_foreign_key(db: PgPool) -> sqlx::Result<()> {
         unindexed.is_empty(),
         "deleting a row they reference scans the referencing table: {unindexed:?}"
     );
+    Ok(())
+}
+
+async fn insert_namespace(db: &PgPool, prefix: &str) -> sqlx::Result<i64> {
+    sqlx::query_scalar!(
+        "INSERT INTO namespaces (prefix) VALUES ($1) RETURNING id",
+        prefix
+    )
+    .fetch_one(db)
+    .await
+}
+
+async fn insert_principal(
+    db: &PgPool,
+    kind: &str,
+    name: &str,
+    oidc_sub: Option<&str>,
+    managed: bool,
+) -> sqlx::Result<i64> {
+    sqlx::query_scalar!(
+        "INSERT INTO principals (kind, name, oidc_sub, managed) VALUES ($1, $2, $3, $4)
+         RETURNING id",
+        kind,
+        name,
+        oidc_sub,
+        managed
+    )
+    .fetch_one(db)
+    .await
+}
+
+async fn insert_robot(db: &PgPool, name: &str) -> sqlx::Result<i64> {
+    insert_principal(db, "robot", name, None, false).await
+}
+
+async fn insert_token(db: &PgPool, principal: i64, name: &str, hash: &[u8]) -> Outcome {
+    sqlx::query!(
+        "INSERT INTO tokens (principal_id, name, hash) VALUES ($1, $2, $3)",
+        principal,
+        name,
+        hash
+    )
+    .execute(db)
+    .await
+}
+
+async fn insert_grant(db: &PgPool, namespace: i64, principal: i64, perms: &[&str]) -> Outcome {
+    let perms: Vec<String> = perms.iter().map(|&name| name.to_owned()).collect();
+    sqlx::query!(
+        "INSERT INTO grants (namespace_id, principal_id, perms) VALUES ($1, $2, $3)",
+        namespace,
+        principal,
+        &perms
+    )
+    .execute(db)
+    .await
+}
+
+async fn delete_namespace(db: &PgPool, namespace: i64) -> Outcome {
+    sqlx::query!("DELETE FROM namespaces WHERE id = $1", namespace)
+        .execute(db)
+        .await
+}
+
+/// The numbers of tokens and of grants that the database has.
+async fn credentials(db: &PgPool) -> sqlx::Result<(i64, i64)> {
+    let row = sqlx::query!(
+        r#"SELECT (SELECT count(*) FROM tokens) AS "tokens!",
+                  (SELECT count(*) FROM grants) AS "grants!""#
+    )
+    .fetch_one(db)
+    .await?;
+    Ok((row.tokens, row.grants))
+}
+
+#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
+async fn refuses_a_repository_without_a_namespace(db: PgPool) -> sqlx::Result<()> {
+    let outcome = sqlx::query!("INSERT INTO repos (name) VALUES ('library/app')")
+        .execute(&db)
+        .await;
+    match outcome {
+        Err(sqlx::Error::Database(err)) => assert_eq!(err.kind(), ErrorKind::NotNullViolation),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert_violates(
+        insert_repo_in(&db, 1, "library/app").await.map(|_| done()),
+        ForeignKeyViolation,
+        "repos_namespace_id_fkey",
+    );
+    Ok(())
+}
+
+#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
+async fn refuses_to_delete_a_namespace_that_has_a_repository(db: PgPool) -> sqlx::Result<()> {
+    let namespace = insert_namespace(&db, "library/").await?;
+    let other = insert_namespace(&db, "").await?;
+    let repo = insert_repo_in(&db, namespace, "library/app").await?;
+
+    assert_violates(
+        delete_namespace(&db, namespace).await,
+        ForeignKeyViolation,
+        "repos_namespace_id_fkey",
+    );
+
+    sqlx::query!(
+        "UPDATE repos SET namespace_id = $2 WHERE id = $1",
+        repo,
+        other
+    )
+    .execute(&db)
+    .await?;
+    delete_namespace(&db, namespace).await?;
+    Ok(())
+}
+
+#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
+async fn refuses_a_second_namespace_of_a_prefix(db: PgPool) -> sqlx::Result<()> {
+    insert_namespace(&db, "library/").await?;
+    insert_namespace(&db, "library").await?;
+
+    assert_violates(
+        insert_namespace(&db, "library/").await.map(|_| done()),
+        UniqueViolation,
+        "namespaces_prefix_key",
+    );
+    let outcome =
+        sqlx::query!("INSERT INTO namespaces (prefix, visibility) VALUES ('', 'internal')")
+            .execute(&db)
+            .await;
+    assert_violates(outcome, CheckViolation, "namespaces_visibility_check");
+    Ok(())
+}
+
+#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
+async fn refuses_a_principal_whose_kind_and_identity_disagree(db: PgPool) -> sqlx::Result<()> {
+    insert_principal(&db, "user", "user@example.com", Some("sub-1"), false).await?;
+    insert_principal(&db, "robot", "ci", None, false).await?;
+    insert_principal(&db, "robot", "deploy", None, true).await?;
+
+    for (kind, oidc_sub, managed, constraint) in [
+        ("user", None, false, "principals_oidc_sub_check"),
+        ("robot", Some("sub-2"), false, "principals_oidc_sub_check"),
+        ("user", Some("sub-2"), true, "principals_managed_check"),
+        ("group", None, false, "principals_kind_check"),
+    ] {
+        let outcome = insert_principal(&db, kind, "other", oidc_sub, managed).await;
+        assert_violates(outcome.map(|_| done()), CheckViolation, constraint);
+    }
+    let outcome = insert_principal(&db, "robot", "ci", None, false).await;
+    assert_violates(
+        outcome.map(|_| done()),
+        UniqueViolation,
+        "principals_name_key",
+    );
+    let outcome = insert_principal(&db, "user", "other@example.com", Some("sub-1"), false).await;
+    assert_violates(
+        outcome.map(|_| done()),
+        UniqueViolation,
+        "principals_oidc_sub_key",
+    );
+    Ok(())
+}
+
+#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
+async fn refuses_a_token_hash_that_is_no_sha256_or_is_taken(db: PgPool) -> sqlx::Result<()> {
+    let robot = insert_robot(&db, "ci").await?;
+    let other = insert_robot(&db, "deploy").await?;
+    insert_token(&db, robot, "laptop", &[1; 32]).await?;
+    insert_token(&db, other, "laptop", &[2; 32]).await?;
+
+    for hash in [&[3; 31][..], &[3; 33], &[]] {
+        assert_violates(
+            insert_token(&db, robot, "short", hash).await,
+            CheckViolation,
+            "tokens_hash_check",
+        );
+    }
+    assert_violates(
+        insert_token(&db, other, "copy", &[1; 32]).await,
+        UniqueViolation,
+        "tokens_hash_key",
+    );
+    assert_violates(
+        insert_token(&db, robot, "laptop", &[3; 32]).await,
+        UniqueViolation,
+        "tokens_principal_id_name_key",
+    );
+    Ok(())
+}
+
+#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
+async fn refuses_a_grant_of_nothing_or_of_an_unknown_permission(db: PgPool) -> sqlx::Result<()> {
+    let namespace = insert_namespace(&db, "").await?;
+    let robot = insert_robot(&db, "ci").await?;
+    let other = insert_robot(&db, "deploy").await?;
+    insert_grant(&db, namespace, robot, &["pull", "push", "delete", "admin"]).await?;
+
+    for perms in [&[][..], &["read"], &["pull", "write"], &["Pull"], &[""]] {
+        assert_violates(
+            insert_grant(&db, namespace, other, perms).await,
+            CheckViolation,
+            "grants_perms_check",
+        );
+    }
+    assert_violates(
+        insert_grant(&db, namespace, robot, &["pull"]).await,
+        UniqueViolation,
+        "grants_pkey",
+    );
+    insert_grant(&db, namespace, other, &["push"]).await?;
+    Ok(())
+}
+
+#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
+async fn deletes_tokens_and_grants_with_their_principal(db: PgPool) -> sqlx::Result<()> {
+    let namespace = insert_namespace(&db, "").await?;
+    let robot = insert_robot(&db, "ci").await?;
+    let other = insert_robot(&db, "deploy").await?;
+    for (principal, hash) in [(robot, [1; 32]), (other, [2; 32])] {
+        insert_token(&db, principal, "laptop", &hash).await?;
+        insert_grant(&db, namespace, principal, &["pull"]).await?;
+    }
+
+    sqlx::query!("DELETE FROM principals WHERE id = $1", robot)
+        .execute(&db)
+        .await?;
+    assert_eq!(credentials(&db).await?, (1, 1));
+    Ok(())
+}
+
+#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
+async fn deletes_grants_with_their_namespace(db: PgPool) -> sqlx::Result<()> {
+    let namespace = insert_namespace(&db, "library/").await?;
+    let other = insert_namespace(&db, "").await?;
+    let robot = insert_robot(&db, "ci").await?;
+    insert_token(&db, robot, "laptop", &[1; 32]).await?;
+    insert_grant(&db, namespace, robot, &["pull"]).await?;
+    insert_grant(&db, other, robot, &["pull"]).await?;
+
+    delete_namespace(&db, namespace).await?;
+    assert_eq!(credentials(&db).await?, (1, 1));
     Ok(())
 }

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO repos (name) VALUES ('library/app')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b44e034d04f42c386aceaa79fa3980f37b2603b561a57524de431067efe99364"
+}

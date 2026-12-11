@@ -22,7 +22,7 @@ use uuid::Uuid;
 use self::claim::Claim;
 use self::session::Session;
 use super::endpoint::parse_digest;
-use super::{Code, DOCKER_CONTENT_DIGEST, Error};
+use super::{Code, DOCKER_CONTENT_DIGEST, Error, create_repo};
 use crate::name::{Algorithm, Digest, RepoName};
 use crate::server::AppState;
 use crate::storage::MIN_PART_SIZE;
@@ -113,7 +113,8 @@ async fn push(
 
 /// Gives repository `name` the blob `digest` if repository `from` has it,
 /// and returns whether it did. Nothing is copied: the repositories share
-/// the object.
+/// the object. A repository that has to be created for it needs a
+/// namespace, or the error is `DENIED`.
 async fn link(
     db: &PgPool,
     name: &RepoName,
@@ -156,12 +157,7 @@ async fn link(
         if !linked.found || linked.has_repo {
             return Ok(linked.found);
         }
-        sqlx::query!(
-            "INSERT INTO repos (name) VALUES ($1) ON CONFLICT (name) DO NOTHING",
-            name.as_str()
-        )
-        .execute(db)
-        .await?;
+        create_repo(db, name).await?;
     }
 }
 

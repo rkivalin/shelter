@@ -1,5 +1,6 @@
 //! shelter, a self-hosted OCI container registry.
 
+pub mod access;
 pub mod api;
 pub mod config;
 pub mod db;

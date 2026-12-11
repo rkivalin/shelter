@@ -8,7 +8,8 @@
 #
 # The registry is 127.0.0.1:5000 unless named. It is spoken to over plain
 # HTTP, which docker only does with a registry on the loopback interface.
-# The repositories of a run, all under clients/, stay in the registry.
+# It needs a namespace that takes the names under clients/, where the
+# repositories of a run stay.
 
 set -euo pipefail
 

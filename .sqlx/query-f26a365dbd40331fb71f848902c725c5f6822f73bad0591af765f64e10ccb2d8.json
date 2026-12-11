@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE repos SET namespace_id = $1\n         FROM namespaces AS former\n         WHERE former.id = repos.namespace_id\n           AND length(former.prefix) < length($2)\n           AND (repos.name = $2 OR ($3 AND starts_with(repos.name, $2)))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f26a365dbd40331fb71f848902c725c5f6822f73bad0591af765f64e10ccb2d8"
+}
