@@ -256,7 +256,10 @@ S3 shapes the rest. Every part of a multipart upload except the last must be
 at least 5 MiB, a multipart upload can't be completed with no parts, and a
 part can't be read back. Hence the rules below: bytes become a part only when
 there are at least 5 MiB of them, a shorter tail waits in the rest object,
-and a small blob is never a multipart upload at all.
+and a small blob is never a multipart upload at all. Not every store holds
+its clients to S3's limits, so shelter checks them itself before it
+completes an upload: a mistake shows on every store, not only on a strict
+one.
 
 ### 5.2 Flow
 
@@ -515,8 +518,12 @@ any more. It works in the database first and touches the object store last:
 3. **Delete blobs.** `blobs` rows with no link left are deleted the same
    two-step way, and in that transaction their `storage_key` goes into
    `deletions`.
-4. **Delete objects.** A worker drains `deletions` and deletes the objects. A
-   failed delete stays queued.
+4. **Delete objects.** A worker in every instance drains `deletions` once a
+   minute and deletes the objects. It takes its entries with
+   `FOR UPDATE SKIP LOCKED`, so instances don't repeat each other's work. A
+   failed delete stays queued. An object whose key a `blobs` row still has
+   is never deleted, whatever put it in the queue: the entry is dropped and
+   the mistake is logged.
 
 GC also removes repositories that are empty (no manifests, no blob links, no
 upload sessions) and haven't been pushed to for `gc_grace`.

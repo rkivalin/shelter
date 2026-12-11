@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO blobs (digest, size, storage_key) VALUES ($1, 7, $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a1abe41a6f06f5a96b06796862b24a6376f35b556de079c7db8c7f4804f73f57"
+}

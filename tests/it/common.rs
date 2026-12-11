@@ -1,26 +1,52 @@
 use std::env;
+use std::ops::Range;
 use std::path::Path;
 
 use anyhow::Result;
-use shelter::config::{Config, Secret};
+use bytes::Bytes;
+use futures_util::TryStreamExt;
+use shelter::config::{Config, Secret, Storage};
 use shelter::server::Server;
+use shelter::storage::{Key, Store};
 use sqlx::{ConnectOptions, PgPool};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-/// The configuration of the dev stack, `dev/config.toml`, with the database
-/// of `db` in place of the stack's own and a free port to listen on.
-/// `SHELTER_DEV_HOST` replaces the address the object store is reached at,
-/// as it does for Docker Compose.
-pub fn dev_config(db: &PgPool) -> Config {
+/// The configuration of the dev stack, `dev/config.toml`. `SHELTER_DEV_HOST`
+/// replaces the address the object store is reached at, as it does for
+/// Docker Compose.
+fn dev_stack() -> Config {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("dev/config.toml");
     let mut config = Config::load(&path).unwrap();
-    config.listen = "127.0.0.1:0".parse().unwrap();
-    config.database.url = Secret::new(db.connect_options().to_url_lossy());
     if let Ok(host) = env::var("SHELTER_DEV_HOST") {
         config.storage.endpoint.set_host(Some(&host)).unwrap();
     }
     config
+}
+
+/// The configuration of the dev stack, with the database of `db` in place
+/// of the stack's own and a free port to listen on.
+pub fn dev_config(db: &PgPool) -> Config {
+    let mut config = dev_stack();
+    config.listen = "127.0.0.1:0".parse().unwrap();
+    config.database.url = Secret::new(db.connect_options().to_url_lossy());
+    config
+}
+
+/// The `[storage]` section of the dev stack's configuration.
+pub fn dev_storage() -> Storage {
+    dev_stack().storage
+}
+
+/// The bucket of the dev stack.
+pub fn dev_store() -> Store {
+    Store::new(&dev_storage()).unwrap()
+}
+
+/// The bytes of an object, or of a range of it.
+pub async fn read(store: &Store, key: &Key, range: Option<Range<u64>>) -> Result<Vec<u8>> {
+    let pieces: Vec<Bytes> = store.get(key, range).await?.try_collect().await?;
+    Ok(pieces.concat())
 }
 
 /// An HTTP client that goes straight to the server, whatever proxy the

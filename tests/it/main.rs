@@ -3,5 +3,7 @@
 mod api;
 mod common;
 mod db;
+mod deletions;
 mod schema;
 mod server;
+mod storage;

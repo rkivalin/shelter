@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO deletions (storage_key) VALUES ('backups/database.sql')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "e58816a5cb97833051da5f413adad5bd37858bcd18fc50bf594913fa3a17001f"
+}

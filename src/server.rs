@@ -11,6 +11,7 @@ use axum::routing::get;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio::task::JoinSet;
 use tokio::time::sleep;
 use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
 use tracing::{Level, info, warn};
@@ -18,7 +19,9 @@ use tracing::{Level, info, warn};
 use crate::api;
 use crate::config::Config;
 use crate::db;
+use crate::deletions;
 use crate::name::RepoName;
+use crate::storage::Store;
 
 /// How long requests in flight get to finish once the server is told to stop.
 pub const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
@@ -28,6 +31,8 @@ pub const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
 pub struct AppState {
     /// The connection pool of the database.
     pub db: PgPool,
+    /// The bucket that holds the blobs.
+    pub store: Store,
     /// The most characters a repository name has: see [`RepoName::max_len`].
     pub max_name_len: usize,
 }
@@ -36,14 +41,17 @@ pub struct AppState {
 pub struct Server {
     listener: TcpListener,
     router: Router,
+    state: AppState,
 }
 
 impl Server {
     /// Connects to the database, brings its schema up to date and binds the
     /// listen address.
     pub async fn start(config: &Config) -> Result<Self> {
+        let store = Store::new(&config.storage)?;
         let state = AppState {
             db: db::connect(&config.database).await?,
+            store,
             max_name_len: RepoName::max_len(&config.external_url),
         };
 
@@ -53,7 +61,8 @@ impl Server {
         info!(address = %listener.local_addr()?, "listening");
         Ok(Self {
             listener,
-            router: router(state),
+            router: router(state.clone()),
+            state,
         })
     }
 
@@ -64,8 +73,12 @@ impl Server {
 
     /// Serves requests until `shutdown` completes. Then it stops accepting
     /// connections and returns once the requests in flight have finished, or
-    /// after [`SHUTDOWN_DEADLINE`] if they haven't.
+    /// after [`SHUTDOWN_DEADLINE`] if they haven't. Until it returns, it
+    /// also deletes the objects that the deletion queue names.
     pub async fn run(self, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<()> {
+        let AppState { db, store, .. } = self.state;
+        let mut jobs = JoinSet::new();
+        jobs.spawn(deletions::run(db, store, deletions::INTERVAL));
         serve(self.listener, self.router, shutdown, SHUTDOWN_DEADLINE).await
     }
 }

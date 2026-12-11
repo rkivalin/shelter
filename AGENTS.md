@@ -22,7 +22,9 @@ it in the same commit when a decision changes.
   the server, routes requests and shuts it down. `api.rs` serves the
   Distribution API under `/v2/`, with its endpoints and its errors in
   `api/`, and `name.rs` has the grammar of repository names, tags and
-  digests.
+  digests. `storage.rs` reads and writes the objects in the bucket, and
+  `deletions.rs` has the queue of objects to delete and the worker that
+  drains it.
 - `migrations/` holds the database schema as sqlx migrations. They are
   embedded in the binary and applied when shelter starts.
 - `tests/it/` holds the integration tests, built as one binary. Its

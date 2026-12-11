@@ -3,5 +3,7 @@
 pub mod api;
 pub mod config;
 pub mod db;
+pub mod deletions;
 pub mod name;
 pub mod server;
+pub mod storage;

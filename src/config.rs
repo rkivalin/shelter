@@ -9,10 +9,9 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Deserializer, de};
 use url::Url;
 
-const DEFAULT_PART_SIZE: u64 = 16 * 1024 * 1024;
+use crate::storage::MIN_PART_SIZE;
 
-/// The smallest part S3 takes in a multipart upload, except as the last one.
-const MIN_PART_SIZE: u64 = 5 * 1024 * 1024;
+const DEFAULT_PART_SIZE: u64 = 16 * 1024 * 1024;
 
 /// The largest `part_size`. S3 takes parts of up to 5 GiB, and the last part
 /// of a blob can be almost `MIN_PART_SIZE` larger than `part_size`.
