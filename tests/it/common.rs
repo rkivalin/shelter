@@ -10,6 +10,8 @@ use reqwest::header::{CONTENT_TYPE, LINK};
 use reqwest::{Body, Response, StatusCode};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256, Sha512};
+use shelter::access::Principal;
+use shelter::access::tokens::AccessToken;
 use shelter::config::{Config, Secret, Storage};
 use shelter::server::Server;
 use shelter::storage::{Key, Store};
@@ -324,4 +326,66 @@ pub async fn sweep(db: &PgPool) {
             store.abort_multipart(&key, &upload.id).await.ok();
         }
     }
+}
+
+/// Creates a namespace with `prefix` and `visibility`, and returns its
+/// id.
+pub async fn namespace(db: &PgPool, prefix: &str, visibility: &str) -> i64 {
+    sqlx::query_scalar!(
+        "INSERT INTO namespaces (prefix, visibility) VALUES ($1, $2) RETURNING id",
+        prefix,
+        visibility
+    )
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+/// Creates a robot named `name`.
+pub async fn robot(db: &PgPool, name: &str, admin: bool) -> Principal {
+    let id = sqlx::query_scalar!(
+        "INSERT INTO principals (kind, name, admin) VALUES ('robot', $1, $2) RETURNING id",
+        name,
+        admin
+    )
+    .fetch_one(db)
+    .await
+    .unwrap();
+    Principal {
+        id,
+        name: name.to_owned(),
+        admin,
+    }
+}
+
+/// Grants `perms` in `namespace` to `principal`.
+pub async fn grant(db: &PgPool, namespace: i64, principal: &Principal, perms: &[&str]) {
+    let perms: Vec<String> = perms.iter().map(|&name| name.to_owned()).collect();
+    sqlx::query!(
+        "INSERT INTO grants (namespace_id, principal_id, perms) VALUES ($1, $2, $3)",
+        namespace,
+        principal.id,
+        &perms
+    )
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+/// Stores a token of `principal` that expires after `lifetime`, an
+/// interval as PostgreSQL reads it, or never.
+pub async fn token(db: &PgPool, principal: &Principal, lifetime: Option<&str>) -> AccessToken {
+    let token = AccessToken::generate().unwrap();
+    sqlx::query!(
+        "INSERT INTO tokens (principal_id, name, hash, expires_at)
+         VALUES ($1, $2, $3, now() + $4::text::interval)",
+        principal.id,
+        token.expose(),
+        &token.hash(),
+        lifetime
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    token
 }

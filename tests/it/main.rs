@@ -14,4 +14,5 @@ mod referrers;
 mod schema;
 mod server;
 mod storage;
+mod token;
 mod uploads;

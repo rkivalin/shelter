@@ -13,3 +13,6 @@ endpoint = "http://127.0.0.1:13900"
 region = "garage"
 bucket = "shelter"
 credentials_file = "s3-credentials"
+
+[auth]
+secret_file = "secret"

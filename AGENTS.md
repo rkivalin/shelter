@@ -23,7 +23,9 @@ it in the same commit when a decision changes.
   Distribution API under `/v2/`, with its endpoints and its errors in
   `api/`, and `name.rs` has the grammar of repository names, tags and
   digests. `access.rs` has the principals and what their grants allow them
-  in a repository, with namespaces and access tokens in `access/`.
+  in a repository, with namespaces, access tokens and the bearer tokens of
+  the token service in `access/`. `token.rs` serves that token service at
+  `/token`.
   `hash.rs` computes a digest over several requests. `storage.rs` reads
   and writes the objects in the bucket, and `deletions.rs` has the queue
   of objects to delete and the worker that drains it. `events.rs` appends

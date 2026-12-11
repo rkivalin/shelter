@@ -1,6 +1,7 @@
 //! Who may do what: principals, the permissions that grants give them in
 //! a namespace, and what follows from them for a repository.
 
+pub mod bearer;
 pub mod namespaces;
 pub mod tokens;
 

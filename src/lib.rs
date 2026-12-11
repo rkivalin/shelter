@@ -10,3 +10,4 @@ pub mod hash;
 pub mod name;
 pub mod server;
 pub mod storage;
+pub mod token;

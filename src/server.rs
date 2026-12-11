@@ -20,12 +20,14 @@ use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
 use tracing::{Level, info, warn};
 
 use self::linger::Lingering;
+use crate::access::bearer::Signer;
 use crate::api;
 use crate::config::Config;
 use crate::db;
 use crate::deletions;
 use crate::name::RepoName;
 use crate::storage::Store;
+use crate::token;
 
 /// How long requests in flight get to finish once the server is told to stop.
 pub const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
@@ -44,6 +46,8 @@ pub struct AppState {
     /// A permit for each request that may bring the bytes of a blob at a
     /// time.
     pub uploads: Arc<Semaphore>,
+    /// What issues bearer tokens and checks them.
+    pub signer: Arc<Signer>,
 }
 
 /// A server that has migrated its database and bound its listen address.
@@ -64,6 +68,7 @@ impl Server {
             max_name_len: RepoName::max_len(&config.external_url),
             part_size: config.storage.part_size,
             uploads: Arc::new(Semaphore::new(config.max_concurrent_uploads)),
+            signer: Arc::new(Signer::new(&config.auth, &config.external_url)),
         };
 
         let listener = TcpListener::bind(config.listen)
@@ -102,6 +107,7 @@ pub fn router(state: AppState) -> Router {
         .on_response(DefaultOnResponse::new().level(Level::INFO));
     Router::new()
         .merge(api::router())
+        .merge(token::router())
         .layer(log)
         .route("/healthz", get(healthz))
         .with_state(state)

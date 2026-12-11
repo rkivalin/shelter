@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM namespaces",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "2469971ef340238b161a3911feb5b77ddb43e5d7c07caeeb47f167545dd640c4"
+}

@@ -563,11 +563,17 @@ This follows the Docker token authentication spec:
    It then issues a token with `access` claims for whatever survived, even
    if that's nothing, which is what the spec requires. The response carries
    it as both `token` and `access_token`, with `expires_in` and `issued_at`.
+   The actions are `pull`, `push` and `delete`, and `*` for `admin`. A
+   scope of another type, an unknown action or a name that isn't a valid
+   repository name is left out rather than refused, and scopes of the same
+   resource are merged. A request may name at most 100 resources.
 4. `/v2/` handlers verify the token locally and check the action against its
    `access` claims. They don't touch the database for it.
 
 The token is a JWT signed with HMAC-SHA256 under a key derived from the
-configured secret, and it lives 5 minutes. The party that issues it is the
+configured secret, which has at least 32 bytes, and it lives 5 minutes. It
+is issued by and for the service named by the host and port of
+`external_url`; the `service` parameter of a request is not checked. The party that issues it is the
 party that checks it, so there is no public key to distribute, and the format
 is private: clients treat tokens as opaque. Changing the secret invalidates
 outstanding tokens, which clients replace on their next `401`. A second,
@@ -575,7 +581,7 @@ verify-only secret keeps a rotation invisible while several instances are
 restarted one by one.
 
 `registry:catalog:*` gates `_catalog`, which is further filtered per
-repository.
+repository, so it is granted to everyone who asks, anonymous included.
 
 Requests that send Basic auth straight to `/v2/` without the token round trip
 aren't accepted. All mainstream clients do the bearer flow.
@@ -733,6 +739,7 @@ part_size = "16MiB"
 
 [auth]
 secret_file = "/etc/shelter/secret"
+previous_secret_file = "/etc/shelter/secret.previous"   # optional, §7.3
 principals_file = "/etc/shelter/principals.toml"   # optional, §7.1
 
 [auth.oidc]                                        # optional

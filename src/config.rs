@@ -14,6 +14,9 @@ use crate::storage::MIN_PART_SIZE;
 
 const DEFAULT_PART_SIZE: u64 = 16 * 1024 * 1024;
 
+/// The fewest bytes a secret that tokens are signed with has.
+const MIN_SECRET_LEN: usize = 32;
+
 const DEFAULT_MAX_CONCURRENT_UPLOADS: NonZeroU32 = NonZeroU32::new(16).unwrap();
 
 /// The largest `part_size`. S3 takes parts of up to 5 GiB, and the last part
@@ -35,6 +38,8 @@ pub struct Config {
     pub database: Database,
     /// The object store that holds the blobs.
     pub storage: Storage,
+    /// How clients authenticate.
+    pub auth: Auth,
 }
 
 /// The `[database]` section.
@@ -57,6 +62,17 @@ pub struct Storage {
     pub credentials: Credentials,
     /// The size in bytes of the parts a large blob is uploaded in.
     pub part_size: u64,
+}
+
+/// The `[auth]` section.
+#[derive(Debug)]
+pub struct Auth {
+    /// What the registry signs its tokens with, read from `secret_file`.
+    pub secret: Secret,
+    /// The secret the registry signed its tokens with before, read from
+    /// `previous_secret_file`. Tokens signed with it stay valid, so that
+    /// instances can move to a new secret one by one.
+    pub previous_secret: Option<Secret>,
 }
 
 /// An S3 access key.
@@ -107,6 +123,27 @@ impl Config {
         let credentials = Credentials::parse(&read(&credentials_file)?)
             .with_context(|| format!("parsing {}", credentials_file.display()))?;
 
+        let secret = |path: &Path| -> Result<Secret> {
+            let path = dir.join(path);
+            let secret = read(&path)?;
+            let secret = secret.trim();
+            ensure!(
+                secret.len() >= MIN_SECRET_LEN,
+                "{} has fewer than {MIN_SECRET_LEN} bytes",
+                path.display()
+            );
+            Ok(Secret::new(secret))
+        };
+        let auth = Auth {
+            secret: secret(&file.auth.secret_file)?,
+            previous_secret: file
+                .auth
+                .previous_secret_file
+                .as_deref()
+                .map(secret)
+                .transpose()?,
+        };
+
         Ok(Self {
             listen: file.listen,
             external_url: file.external_url,
@@ -121,6 +158,7 @@ impl Config {
                 credentials,
                 part_size: file.storage.part_size,
             },
+            auth,
         })
     }
 }
@@ -176,6 +214,7 @@ struct ConfigFile {
     max_concurrent_uploads: NonZeroU32,
     database: DatabaseSection,
     storage: StorageSection,
+    auth: AuthSection,
 }
 
 #[derive(Deserialize)]
@@ -196,6 +235,13 @@ struct StorageSection {
     credentials_file: PathBuf,
     #[serde(default = "default_part_size", deserialize_with = "part_size")]
     part_size: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuthSection {
+    secret_file: PathBuf,
+    previous_secret_file: Option<PathBuf>,
 }
 
 fn default_part_size() -> u64 {
@@ -287,9 +333,14 @@ mod tests {
         region = "us-east-1"
         bucket = "shelter"
         credentials_file = "s3-credentials"
+
+        [auth]
+        secret_file = "secret"
     "#;
 
     const DATABASE_URL: &str = "postgres://user:db-secret@db.example.com/shelter";
+
+    const SECRET: &str = "0123456789abcdef0123456789abcdef";
 
     const CREDENTIALS: &str =
         "[default]\naws_access_key_id = key-id\naws_secret_access_key = s3-secret\n";
@@ -299,6 +350,7 @@ mod tests {
         fs::write(dir.path().join("config.toml"), config).unwrap();
         fs::write(dir.path().join("database-url"), format!("{DATABASE_URL}\n")).unwrap();
         fs::write(dir.path().join("s3-credentials"), CREDENTIALS).unwrap();
+        fs::write(dir.path().join("secret"), format!("{SECRET}\n")).unwrap();
         dir
     }
 
@@ -327,6 +379,8 @@ mod tests {
         assert_eq!(credentials.secret_access_key.expose(), "s3-secret");
         assert_eq!(config.storage.part_size, 16 * 1024 * 1024);
         assert_eq!(config.max_concurrent_uploads, 16);
+        assert_eq!(config.auth.secret.expose(), SECRET);
+        assert!(config.auth.previous_secret.is_none());
     }
 
     #[test]
@@ -344,6 +398,7 @@ mod tests {
         assert!(output.contains("key-id"), "{output}");
         assert!(!output.contains("db-secret"), "{output}");
         assert!(!output.contains("s3-secret"), "{output}");
+        assert!(!output.contains(SECRET), "{output}");
     }
 
     #[test]
@@ -362,8 +417,8 @@ mod tests {
     fn rejects_an_unknown_key() {
         let config = CONFIG.replace("listen =", "listne =");
         assert!(error(&config).contains("unknown field `listne`"));
-        let config = format!("{CONFIG}\n[auth]\nsecret_file = \"secret\"\n");
-        assert!(error(&config).contains("unknown field `auth`"));
+        let config = format!("{CONFIG}\nsecret_fiel = \"secret\"\n");
+        assert!(error(&config).contains("unknown field `secret_fiel`"));
     }
 
     #[test]
@@ -396,7 +451,9 @@ mod tests {
     #[test]
     fn reads_the_part_size() {
         let part_size = |value: &str| {
-            let config = format!("{CONFIG}\npart_size = \"{value}\"\n");
+            let part_size =
+                format!("credentials_file = \"s3-credentials\"\npart_size = \"{value}\"");
+            let config = CONFIG.replace("credentials_file = \"s3-credentials\"", &part_size);
             load(&dir(&config)).map(|config| config.storage.part_size)
         };
         assert_eq!(part_size("5MiB").unwrap(), 5 * 1024 * 1024);
@@ -407,6 +464,26 @@ mod tests {
         for value in ["5MB", "5GiB", "16", "16mib", "1.5GiB", "-16MiB", ""] {
             assert!(part_size(value).is_err(), "{value}");
         }
+    }
+
+    #[test]
+    fn reads_the_previous_secret() {
+        let dir = dir(&format!("{CONFIG}previous_secret_file = \"previous\"\n"));
+        let previous = "fedcba9876543210fedcba9876543210";
+        fs::write(dir.path().join("previous"), previous).unwrap();
+        let auth = load(&dir).unwrap().auth;
+        assert_eq!(auth.secret.expose(), SECRET);
+        assert_eq!(auth.previous_secret.unwrap().expose(), previous);
+        fs::remove_file(dir.path().join("previous")).unwrap();
+        assert!(format!("{:#}", load(&dir).unwrap_err()).contains("previous"));
+    }
+
+    #[test]
+    fn rejects_a_short_secret() {
+        let dir = dir(CONFIG);
+        fs::write(dir.path().join("secret"), format!("{}\n", &SECRET[1..])).unwrap();
+        let error = format!("{:#}", load(&dir).unwrap_err());
+        assert!(error.contains("secret has fewer than 32 bytes"), "{error}");
     }
 
     #[test]

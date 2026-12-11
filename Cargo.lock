@@ -1884,6 +1884,8 @@ dependencies = [
  "clap",
  "futures-util",
  "getrandom 0.4.4",
+ "hmac",
+ "humantime",
  "object_store",
  "percent-encoding",
  "reqwest",
