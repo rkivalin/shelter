@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tags (repo_id, name, manifest) VALUES ($1, $2, $3)\n             ON CONFLICT (repo_id, name) DO UPDATE\n             SET manifest = EXCLUDED.manifest, pushed_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f8e04e644be6a257a94e03e99d135012002a2777b13be0d9b9f5ab3675cdca9e"
+}

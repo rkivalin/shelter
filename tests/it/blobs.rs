@@ -5,23 +5,17 @@ use reqwest::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE,
 };
 use reqwest::{Method, Response, StatusCode};
+use serde_json::json;
 use shelter::storage::{Key, MIN_PART_SIZE};
 use sqlx::{PgConnection, PgPool};
 
 use crate::common::{
-    TestServer, client, content, dev_config, dev_store, failure, held_up, sha256, sha512, sweep,
+    TestServer, client, content, dev_config, dev_store, events, failure, held_up,
+    push_blob as push, sha256, sha512, sweep,
 };
 
 const REPO: &str = "library/app";
 const OTHER: &str = "library/other";
-
-/// Pushes `data` to repository `repo` as the blob `digest`.
-async fn push(server: &TestServer, repo: &str, digest: &str, data: &[u8]) {
-    let url = format!("{}/v2/{repo}/blobs/uploads/?digest={digest}", server.url);
-    let request = client().post(url).body(data.to_vec());
-    let response = request.send().await.unwrap();
-    assert_eq!(response.status(), StatusCode::CREATED);
-}
 
 async fn request(server: &TestServer, method: Method, repo: &str, digest: &str) -> Response {
     let url = format!("{}/v2/{repo}/blobs/{digest}", server.url);
@@ -50,8 +44,25 @@ async fn marked(db: &PgPool, repo: &str, digest: &str) -> Option<bool> {
     .unwrap()
 }
 
+/// Pushes an image manifest of blobs `config` and `layer` to repository
+/// `repo`.
+async fn push_image(server: &TestServer, repo: &str, config: &str, layer: &str) {
+    let media_type = "application/vnd.oci.image.manifest.v1+json";
+    let manifest = json!({
+        "schemaVersion": 2,
+        "mediaType": media_type,
+        "config": {"digest": config},
+        "layers": [{"digest": layer}],
+    });
+    let url = format!("{}/v2/{repo}/manifests/latest", server.url);
+    let request = client().put(url).header(CONTENT_TYPE, media_type);
+    let response = request.body(manifest.to_string()).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+}
+
 /// Records a manifest of repository `repo` that uses `blobs`, the way a
-/// push of the manifest does.
+/// push of the manifest does, on a connection that the test can keep from
+/// committing.
 async fn use_blobs(db: &mut PgConnection, repo: &str, blobs: &[&str]) {
     let manifest = sha256(b"manifest");
     sqlx::query!(
@@ -343,6 +354,9 @@ async fn takes_a_blob_out_of_a_repository(db: PgPool) {
     }
     let response = request(&server, Method::HEAD, REPO, &digest).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let deleted = [("blob.delete".to_owned(), None, Some(digest.clone()))];
+    assert_eq!(events(&db, REPO).await, deleted);
+    assert!(events(&db, OTHER).await.is_empty());
 
     assert_eq!(marked(&db, OTHER, &digest).await, Some(false));
     let response = request(&server, Method::GET, OTHER, &digest).await;
@@ -354,6 +368,7 @@ async fn takes_a_blob_out_of_a_repository(db: PgPool) {
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     assert_eq!(marked(&db, OTHER, &digest).await, None);
     assert_eq!(counts(&db).await, before);
+    assert_eq!(events(&db, OTHER).await, deleted);
     sweep(&db).await;
 }
 
@@ -365,9 +380,9 @@ async fn takes_a_blob_from_the_manifests_that_use_it(db: PgPool) {
     push(&server, REPO, &layer_digest, &layer).await;
     push(&server, REPO, &config_digest, &config).await;
     push(&server, OTHER, &layer_digest, &layer).await;
-    let mut connection = db.acquire().await.unwrap();
-    use_blobs(&mut connection, REPO, &[&layer_digest, &config_digest]).await;
-    use_blobs(&mut connection, OTHER, &[&layer_digest]).await;
+    push(&server, OTHER, &config_digest, &config).await;
+    push_image(&server, REPO, &config_digest, &layer_digest).await;
+    push_image(&server, OTHER, &config_digest, &layer_digest).await;
     let before = counts(&db).await;
 
     let response = request(&server, Method::DELETE, REPO, &layer_digest).await;
@@ -375,7 +390,7 @@ async fn takes_a_blob_from_the_manifests_that_use_it(db: PgPool) {
 
     assert_eq!(marked(&db, REPO, &layer_digest).await, None);
     assert_eq!(used(&db, REPO).await, [config_digest.as_str()]);
-    assert_eq!(used(&db, OTHER).await, [layer_digest.as_str()]);
+    assert_eq!(used(&db, OTHER).await.len(), 2);
     assert_eq!(counts(&db).await, before);
     sweep(&db).await;
 }

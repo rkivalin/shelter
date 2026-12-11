@@ -16,6 +16,7 @@ use sqlx::PgPool;
 use tracing::error;
 
 use super::{Code, DOCKER_CONTENT_DIGEST, Error};
+use crate::events::{self, Kind};
 use crate::name::{Digest, RepoName};
 use crate::server::AppState;
 use crate::storage::Key;
@@ -137,6 +138,7 @@ pub async fn delete(state: &AppState, name: &RepoName, digest: &Digest) -> Resul
     )
     .execute(&mut *tx)
     .await?;
+    events::record(&mut *tx, Kind::BlobDelete, name, None, digest).await?;
     tx.commit().await?;
 
     let headers = [(

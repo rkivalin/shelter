@@ -3,6 +3,7 @@
 mod blobs;
 mod endpoint;
 mod error;
+mod manifests;
 pub mod uploads;
 
 use axum::Router;
@@ -90,6 +91,15 @@ async fn respond(state: AppState, request: Request) -> Result<Response, Error> {
             blobs::delete(&state, &name, &digest).await
         }
         (Endpoint::Blob { name, digest }, _) => blobs::read(&state, &name, &digest, request).await,
+        (Endpoint::Manifest { name, reference }, &Method::PUT) => {
+            manifests::push(&state, &name, &reference, request).await
+        }
+        (Endpoint::Manifest { name, reference }, &Method::DELETE) => {
+            manifests::delete(&state, &name, &reference).await
+        }
+        (Endpoint::Manifest { name, reference }, _) => {
+            manifests::read(&state, &name, &reference, request).await
+        }
         _ => Err(
             Error::new(Code::Unsupported, "shelter doesn't have this endpoint yet")
                 .with_status(StatusCode::NOT_IMPLEMENTED),

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tags (repo_id, name, manifest)\n         SELECT repo_id, 'v1', digest FROM manifests WHERE digest = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4604127d544376ec384a565c576933da1123355e8b44cb0ad9d8d72276fbb28a"
+}

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (extract(epoch FROM pushed_at) * 1000000)::bigint AS \"pushed_at!\"\n               FROM manifests WHERE digest = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pushed_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4252b5fd8e7d29b0cd76fe1bcc73f7fe81fc8b4fbd6f07acf559a24970396261"
+}

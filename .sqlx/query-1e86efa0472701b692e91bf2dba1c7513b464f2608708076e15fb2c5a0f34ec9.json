@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO manifests (repo_id, digest, media_type, artifact_type, subject, raw)\n         VALUES ($1, $2, $3, $4, $5, $6)\n         ON CONFLICT (repo_id, digest) DO UPDATE\n         SET media_type = EXCLUDED.media_type, pushed_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1e86efa0472701b692e91bf2dba1c7513b464f2608708076e15fb2c5a0f34ec9"
+}

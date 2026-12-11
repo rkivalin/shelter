@@ -77,8 +77,8 @@ configured, so it is never exposed by accident.
 
 Crates: `axum`, `sqlx` (PostgreSQL, compile-time-checked queries),
 `object_store` (S3, through its `MultipartStore` interface), `sha2`,
-`jsonwebtoken`, `oci-spec` (manifest and index types), `openidconnect`,
-`rust-embed`, and `argon2` and `bcrypt` for managed credentials (§7.1).
+`jsonwebtoken`, `openidconnect`, `rust-embed`, and `argon2` and `bcrypt`
+for managed credentials (§7.1).
 
 ## 3. Data model
 
@@ -148,8 +148,12 @@ Notes:
 - **Manifests are stored as raw bytes.** Their digest is over exactly what the
   client sent, so they're never re-serialized, and fields shelter doesn't know
   survive. Indexed fields (`media_type`, `artifact_type`, `subject`,
-  references) are extracted at push time. Manifests are capped at 4 MiB, the
-  size the spec asks registries to accept, and a larger one gets `413`.
+  references) are extracted at push time, and they are all that shelter
+  reads of a manifest: it has no model of the image spec for a manifest to
+  fall short of. `artifact_type` is the type the Referrers API reports: the
+  manifest's `artifactType`, or else the media type of an image manifest's
+  config. Manifests are capped at 4 MiB, the size the spec asks registries
+  to accept, and a larger one gets `413`.
 - **Foreign keys carry the invariants.** The three things that keep content
   alive are references the database enforces: a tag points at a manifest, an
   index lists a child manifest, and a manifest uses a blob linked in its
@@ -171,7 +175,11 @@ Notes:
 - **`events` is the history.** Pushes, deletes, retention runs and
   administrative changes append a row in the transaction that makes the
   change. The UI's activity page reads it, and it is the outbox that webhooks
-  will later be delivered from.
+  will later be delivered from. A push is recorded by its tag: every push
+  and every delete of a tag appends a row (`tag.push`, `tag.delete`), so
+  the history of a tag is complete, and a manifest pushed by digest alone
+  appends none. A manifest or a blob deleted through the API appends one
+  too (`manifest.delete`, `blob.delete`).
 
 ## 4. Distribution API
 
@@ -196,22 +204,38 @@ Details that clients actually depend on:
 - Manifest `GET` negotiates on `Accept`. A manifest is stored in one media type
   and only ever served as that type; there's no conversion. Return
   `MANIFEST_UNKNOWN` (404) when the stored type isn't acceptable. A request
-  with no `Accept`, or with `*/*`, accepts any type.
+  with no `Accept`, or with `*/*` or `application/*`, accepts any type, and
+  a type listed with `q=0` is not acceptable.
 - Manifest `PUT` takes OCI image manifests and indexes and Docker schema2
   manifests and manifest lists. The `Content-Type` must agree with the
-  manifest's `mediaType` when it has one. Every `layer`/`config` blob and
-  every index child manifest must be in the repo, or the answer is
-  `MANIFEST_BLOB_UNKNOWN`. The exceptions are layers with non-distributable
-  media types and `urls`, which are recorded only when present, and
-  `subject`, which may name a manifest that doesn't exist yet. If the
-  manifest has a `subject`, the response carries `OCI-Subject`.
-- Deleting a manifest by digest also deletes the tags that point at it.
-  Deleting by tag deletes only the tag. Deleting a blob removes it from the
-  repository, along with the reference rows of manifests that used it. All
-  three take effect at once. The bytes of a deleted blob are left to garbage
-  collection, which removes them once no repository has the blob (§8.2).
-- A blob that the repository doesn't have is `BLOB_UNKNOWN`, whether or not
-  anything was ever pushed under the repository's name.
+  manifest's `mediaType` when it has one, and names the type when it has
+  none. Every `layer`/`config` blob and every index child manifest must be
+  in the repo, or the answer is `MANIFEST_BLOB_UNKNOWN`. The exceptions are
+  layers with non-distributable media types and `urls`, which are recorded
+  only when present, and `subject`, which may name a manifest that doesn't
+  exist yet. If the manifest has a `subject`, the response carries
+  `OCI-Subject`.
+- A manifest must have the shape of its type, or it is `MANIFEST_INVALID`:
+  an image manifest lists no `manifests`, and an index has no `config` and
+  no `layers`. Otherwise one document could be an image to one client and
+  an index to another.
+- A push by tag stores the manifest under its SHA-256 digest. A push by
+  digest hashes with the algorithm of that digest, and the body must match
+  it. Either way the `Location` names the manifest by digest. The spec's
+  optional `?tag=` parameters on a push by digest are ignored: the response
+  has no `OCI-Tag`, so the client pushes its tags one by one.
+- Deleting a manifest by digest also deletes the tags that point at it, and
+  the reference rows of the indexes that list it. Deleting by tag deletes
+  only the tag. Deleting a blob removes it from the repository, along with
+  the reference rows of manifests that used it. All three take effect at
+  once. An index that lost a manifest, and a manifest that lost a blob, are
+  still served, and get their references back when they are pushed again.
+  The blobs of a deleted manifest stay in the repository, and the bytes of
+  a deleted blob in the store: garbage collection removes both once
+  nothing uses them (§8.2).
+- A blob that the repository doesn't have is `BLOB_UNKNOWN`, and a manifest
+  or a tag is `MANIFEST_UNKNOWN`, whether or not anything was ever pushed
+  under the repository's name.
 - Tag lists are in byte order, paginate with `n` and `last`, and carry a
   `Link` header with `rel="next"` when there is more.
 - Referrers are per repository. The response is an image index of descriptors
@@ -575,7 +599,9 @@ any more. It works in the database first and touches the object store last:
    the mistake is logged.
 
 GC also removes repositories that are empty (no manifests, no blob links, no
-upload sessions) and haven't been pushed to for `gc_grace`.
+upload sessions) and haven't been pushed to for `gc_grace`. The push that
+counts is that of a manifest: `last_push_at` is the time of the last one,
+or of the repository's creation.
 
 The grace period runs from the moment a link was seen unused, not from the
 blob's age. And a pusher that finds a blob already present resets it: a

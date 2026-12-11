@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (extract(epoch FROM repos.last_push_at) * 1000000)::bigint AS \"repo!\",\n                      (extract(epoch FROM tags.pushed_at) * 1000000)::bigint AS \"tag?\"\n               FROM repos LEFT JOIN tags ON tags.repo_id = repos.id AND tags.name = 'latest'\n               WHERE repos.name = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "repo!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "tag?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "a19b288d7fee6dc97ebd847252515727e3f18a0221067f864b3a7a3548453a46"
+}

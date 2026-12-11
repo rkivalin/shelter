@@ -6,6 +6,7 @@ mod claims;
 mod common;
 mod db;
 mod deletions;
+mod manifests;
 mod schema;
 mod server;
 mod storage;

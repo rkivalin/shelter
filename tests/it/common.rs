@@ -128,6 +128,30 @@ pub fn sha512(data: &[u8]) -> String {
     format!("sha512:{}", hex(&Sha512::digest(data)))
 }
 
+/// Pushes `data` to repository `repo` as the blob `digest`.
+pub async fn push_blob(server: &TestServer, repo: &str, digest: &str, data: &[u8]) {
+    let url = format!("{}/v2/{repo}/blobs/uploads/?digest={digest}", server.url);
+    let request = client().post(url).body(data.to_vec());
+    let response = request.send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+}
+
+/// The events about repository `repo`, oldest first: the kind, the tag and
+/// the digest of each.
+pub async fn events(db: &PgPool, repo: &str) -> Vec<(String, Option<String>, Option<String>)> {
+    let events = sqlx::query!(
+        "SELECT kind, tag, digest FROM events WHERE repo = $1 ORDER BY id",
+        repo
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let events = events.into_iter();
+    events
+        .map(|event| (event.kind, event.tag, event.digest))
+        .collect()
+}
+
 /// The status of a response and the code of the error in it.
 pub async fn failure(response: Response) -> (StatusCode, String) {
     let status = response.status();

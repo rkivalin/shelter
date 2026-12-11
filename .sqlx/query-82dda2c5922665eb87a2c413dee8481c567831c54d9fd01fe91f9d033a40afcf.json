@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO manifest_children (repo_id, parent, child)\n         SELECT repo_id, $2, digest FROM manifests WHERE digest = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "82dda2c5922665eb87a2c413dee8481c567831c54d9fd01fe91f9d033a40afcf"
+}

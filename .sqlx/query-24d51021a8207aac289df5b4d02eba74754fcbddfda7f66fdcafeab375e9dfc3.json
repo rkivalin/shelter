@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH required AS (\n                   SELECT DISTINCT blob FROM UNNEST($3::text[]) AS named (blob)\n               ), used AS (\n                   SELECT blob FROM required\n                   UNION SELECT blob FROM UNNEST($4::text[]) AS named (blob)\n               ), recorded AS (\n                   INSERT INTO manifest_blobs (repo_id, manifest, blob)\n                   SELECT $1, $2, used.blob\n                   FROM used\n                   JOIN repo_blobs ON repo_blobs.repo_id = $1 AND repo_blobs.digest = used.blob\n                   ON CONFLICT DO NOTHING\n               )\n               SELECT blob AS \"blob!\" FROM required\n               WHERE NOT EXISTS (\n                   SELECT FROM repo_blobs\n                   WHERE repo_blobs.repo_id = $1 AND repo_blobs.digest = required.blob\n               )\n               ORDER BY blob",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "blob!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "24d51021a8207aac289df5b4d02eba74754fcbddfda7f66fdcafeab375e9dfc3"
+}

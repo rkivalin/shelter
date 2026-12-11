@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT manifests.repo_id\n         FROM manifests JOIN repos ON repos.id = manifests.repo_id\n         WHERE repos.name = $1 AND manifests.digest = $2\n         FOR UPDATE OF manifests",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "repo_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "manifests",
+            "name": "repo_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3f9d79fab0e2a9c7f888df9f0e23b3104d5c295c10ae42d861361a889638ebbc"
+}

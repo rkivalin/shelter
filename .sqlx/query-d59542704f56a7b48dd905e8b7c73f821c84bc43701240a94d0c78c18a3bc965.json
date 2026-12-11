@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH listed AS (\n                   SELECT DISTINCT child FROM UNNEST($3::text[]) AS named (child)\n               ), recorded AS (\n                   INSERT INTO manifest_children (repo_id, parent, child)\n                   SELECT $1, $2, listed.child\n                   FROM listed\n                   JOIN manifests ON manifests.repo_id = $1 AND manifests.digest = listed.child\n                   ON CONFLICT DO NOTHING\n               )\n               SELECT child AS \"child!\" FROM listed\n               WHERE NOT EXISTS (\n                   SELECT FROM manifests\n                   WHERE manifests.repo_id = $1 AND manifests.digest = listed.child\n               )\n               ORDER BY child",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "child!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d59542704f56a7b48dd905e8b7c73f821c84bc43701240a94d0c78c18a3bc965"
+}

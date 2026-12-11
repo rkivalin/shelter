@@ -24,7 +24,8 @@ it in the same commit when a decision changes.
   `api/`, and `name.rs` has the grammar of repository names, tags and
   digests. `hash.rs` computes a digest over several requests. `storage.rs`
   reads and writes the objects in the bucket, and `deletions.rs` has the
-  queue of objects to delete and the worker that drains it.
+  queue of objects to delete and the worker that drains it. `events.rs`
+  appends to the history of what was pushed and deleted.
 - `migrations/` holds the database schema as sqlx migrations. They are
   embedded in the binary and applied when shelter starts.
 - `tests/it/` holds the integration tests, built as one binary. Its

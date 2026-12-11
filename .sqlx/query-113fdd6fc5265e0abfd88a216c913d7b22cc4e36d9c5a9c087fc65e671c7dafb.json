@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT manifest_blobs.blob\n         FROM manifest_blobs JOIN repos ON repos.id = manifest_blobs.repo_id\n         WHERE repos.name = $1 AND manifest_blobs.manifest = $2\n         ORDER BY manifest_blobs.blob",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "blob",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "manifest_blobs",
+            "name": "blob"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "113fdd6fc5265e0abfd88a216c913d7b22cc4e36d9c5a9c087fc65e671c7dafb"
+}
