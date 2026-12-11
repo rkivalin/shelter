@@ -3,14 +3,16 @@
 mod blobs;
 mod endpoint;
 mod error;
+mod lists;
 mod manifests;
+mod referrers;
 pub mod uploads;
 
 use axum::Router;
 use axum::body::HttpBody;
 use axum::extract::{Request, State};
 use axum::http::header::{ALLOW, CONNECTION, CONTENT_TYPE};
-use axum::http::{HeaderName, HeaderValue, Method, StatusCode, Version};
+use axum::http::{HeaderName, HeaderValue, Method, Version};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use tracing::Instrument;
@@ -100,9 +102,10 @@ async fn respond(state: AppState, request: Request) -> Result<Response, Error> {
         (Endpoint::Manifest { name, reference }, _) => {
             manifests::read(&state, &name, &reference, request).await
         }
-        _ => Err(
-            Error::new(Code::Unsupported, "shelter doesn't have this endpoint yet")
-                .with_status(StatusCode::NOT_IMPLEMENTED),
-        ),
+        (Endpoint::Tags { name }, _) => lists::tags(&state, &name, request).await,
+        (Endpoint::Referrers { name, digest }, _) => {
+            referrers::list(&state, &name, &digest, request).await
+        }
+        (Endpoint::Catalog, _) => lists::catalog(&state, request).await,
     }
 }

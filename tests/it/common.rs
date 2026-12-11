@@ -6,8 +6,9 @@ use std::time::Duration;
 use anyhow::Result;
 use bytes::Bytes;
 use futures_util::TryStreamExt;
-use reqwest::{Response, StatusCode};
-use serde_json::Value;
+use reqwest::header::{CONTENT_TYPE, LINK};
+use reqwest::{Body, Response, StatusCode};
+use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256, Sha512};
 use shelter::config::{Config, Secret, Storage};
 use shelter::server::Server;
@@ -16,6 +17,11 @@ use sqlx::{ConnectOptions, PgPool};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
+
+pub const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
+pub const OCI_INDEX: &str = "application/vnd.oci.image.index.v1+json";
+pub const OCI_CONFIG: &str = "application/vnd.oci.image.config.v1+json";
+pub const OCI_LAYER: &str = "application/vnd.oci.image.layer.v1.tar+gzip";
 
 /// The configuration of the dev stack, `dev/config.toml`. `SHELTER_DEV_HOST`
 /// replaces the address the object store is reached at, as it does for
@@ -136,6 +142,86 @@ pub async fn push_blob(server: &TestServer, repo: &str, digest: &str, data: &[u8
     assert_eq!(response.status(), StatusCode::CREATED);
 }
 
+/// The descriptor of a blob that no test has pushed.
+pub fn absent(media_type: &str, seed: u32) -> Value {
+    let data = content(seed, 500);
+    json!({"mediaType": media_type, "digest": sha256(&data), "size": data.len()})
+}
+
+/// Pushes a blob of its own to repository `repo` and returns its
+/// descriptor.
+pub async fn blob(server: &TestServer, repo: &str, media_type: &str, seed: u32) -> Value {
+    let data = content(seed, 500);
+    push_blob(server, repo, &sha256(&data), &data).await;
+    absent(media_type, seed)
+}
+
+/// An image manifest of the blobs that the descriptors name.
+pub fn image(config: &Value, layers: &[Value]) -> Vec<u8> {
+    let manifest = json!({
+        "schemaVersion": 2,
+        "mediaType": OCI_MANIFEST,
+        "config": config,
+        "layers": layers,
+    });
+    manifest.to_string().into_bytes()
+}
+
+/// Pushes a config and a layer to repository `repo` and returns an image
+/// manifest of them.
+pub async fn image_in(server: &TestServer, repo: &str, seed: u32) -> Vec<u8> {
+    let config = blob(server, repo, OCI_CONFIG, seed).await;
+    let layer = blob(server, repo, OCI_LAYER, seed + 1000).await;
+    image(&config, &[layer])
+}
+
+/// The descriptor of a manifest.
+pub fn descriptor(manifest: &[u8]) -> Value {
+    let media_type = serde_json::from_slice::<Value>(manifest).unwrap()["mediaType"].clone();
+    json!({"mediaType": media_type, "digest": sha256(manifest), "size": manifest.len()})
+}
+
+/// An index of `manifests`.
+pub fn index(manifests: &[&[u8]]) -> Vec<u8> {
+    let manifests: Vec<Value> = manifests.iter().map(|raw| descriptor(raw)).collect();
+    let index = json!({"schemaVersion": 2, "mediaType": OCI_INDEX, "manifests": manifests});
+    index.to_string().into_bytes()
+}
+
+/// `manifest` with `value` at `key`.
+pub fn with(manifest: &[u8], key: &str, value: Value) -> Vec<u8> {
+    let mut manifest: Value = serde_json::from_slice(manifest).unwrap();
+    manifest[key] = value;
+    manifest.to_string().into_bytes()
+}
+
+pub async fn put_as(
+    server: &TestServer,
+    repo: &str,
+    reference: &str,
+    content_type: &str,
+    manifest: impl Into<Body>,
+) -> Response {
+    let url = format!("{}/v2/{repo}/manifests/{reference}", server.url);
+    let request = client().put(url).header(CONTENT_TYPE, content_type);
+    request.body(manifest).send().await.unwrap()
+}
+
+/// Pushes a manifest with the `Content-Type` that its `mediaType` names.
+pub async fn put(server: &TestServer, repo: &str, reference: &str, manifest: &[u8]) -> Response {
+    let media_type = descriptor(manifest)["mediaType"].clone();
+    let media_type = media_type.as_str().unwrap();
+    put_as(server, repo, reference, media_type, manifest.to_vec()).await
+}
+
+/// Pushes a manifest that the registry has to take, and returns its
+/// SHA-256 digest.
+pub async fn push(server: &TestServer, repo: &str, reference: &str, manifest: &[u8]) -> String {
+    let response = put(server, repo, reference, manifest).await;
+    assert_eq!(response.status(), StatusCode::CREATED, "{reference}");
+    sha256(manifest)
+}
+
 /// The events about repository `repo`, oldest first: the kind, the tag and
 /// the digest of each.
 pub async fn events(db: &PgPool, repo: &str) -> Vec<(String, Option<String>, Option<String>)> {
@@ -159,6 +245,16 @@ pub async fn failure(response: Response) -> (StatusCode, String) {
     let errors = body["errors"].as_array().unwrap();
     assert_eq!(errors.len(), 1);
     (status, errors[0]["code"].as_str().unwrap().to_owned())
+}
+
+/// The path and the query that the `Link` header of a response names as
+/// the next page of a list, if it names one.
+pub fn next_page(response: &Response) -> Option<String> {
+    let link = response.headers().get(LINK)?.to_str().unwrap();
+    let target = link.strip_prefix('<').unwrap();
+    let target = target.strip_suffix(">; rel=\"next\"").unwrap();
+    assert!(target.starts_with("/v2/"), "{link}");
+    Some(target.to_owned())
 }
 
 /// Waits until a lock holds a statement of the server up.

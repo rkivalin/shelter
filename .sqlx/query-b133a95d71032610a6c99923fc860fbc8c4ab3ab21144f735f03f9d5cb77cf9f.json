@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tags (repo_id, name, manifest)\n         SELECT repos.id, 't' || lpad(n::text, 5, '0'), $2\n         FROM repos, generate_series(1, 10000) AS n\n         WHERE repos.name = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b133a95d71032610a6c99923fc860fbc8c4ab3ab21144f735f03f9d5cb77cf9f"
+}

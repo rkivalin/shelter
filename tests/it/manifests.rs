@@ -11,104 +11,22 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::common::{
-    TestServer, client, content, events, failure, held_up, push_blob, sha256, sha512, sweep,
+    OCI_CONFIG, OCI_INDEX, OCI_LAYER, OCI_MANIFEST, TestServer, absent, blob, client, descriptor,
+    events, failure, held_up, image, image_in, index, push, put, put_as, sha256, sha512, sweep,
+    with,
 };
 
 const REPO: &str = "library/app";
 const OTHER: &str = "library/other";
 
-const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
-const OCI_INDEX: &str = "application/vnd.oci.image.index.v1+json";
 const DOCKER_MANIFEST: &str = "application/vnd.docker.distribution.manifest.v2+json";
 const DOCKER_LIST: &str = "application/vnd.docker.distribution.manifest.list.v2+json";
-const OCI_CONFIG: &str = "application/vnd.oci.image.config.v1+json";
-const OCI_LAYER: &str = "application/vnd.oci.image.layer.v1.tar+gzip";
 const FOREIGN_LAYER: &str = "application/vnd.oci.image.layer.nondistributable.v1.tar+gzip";
 
 const MAX_SIZE: usize = 4 * 1024 * 1024;
 
-/// The descriptor of a blob that no test has pushed.
-fn absent(media_type: &str, seed: u32) -> Value {
-    let data = content(seed, 500);
-    json!({"mediaType": media_type, "digest": sha256(&data), "size": data.len()})
-}
-
-/// Pushes a blob of its own to repository `repo` and returns its
-/// descriptor.
-async fn blob(server: &TestServer, repo: &str, media_type: &str, seed: u32) -> Value {
-    let data = content(seed, 500);
-    push_blob(server, repo, &sha256(&data), &data).await;
-    absent(media_type, seed)
-}
-
-/// An image manifest of the blobs that the descriptors name.
-fn image(config: &Value, layers: &[Value]) -> Vec<u8> {
-    let manifest = json!({
-        "schemaVersion": 2,
-        "mediaType": OCI_MANIFEST,
-        "config": config,
-        "layers": layers,
-    });
-    manifest.to_string().into_bytes()
-}
-
-/// Pushes a config and a layer to repository `repo` and returns an image
-/// manifest of them.
-async fn image_in(server: &TestServer, repo: &str, seed: u32) -> Vec<u8> {
-    let config = blob(server, repo, OCI_CONFIG, seed).await;
-    let layer = blob(server, repo, OCI_LAYER, seed + 1000).await;
-    image(&config, &[layer])
-}
-
-/// The descriptor of a manifest.
-fn descriptor(manifest: &[u8]) -> Value {
-    let media_type = serde_json::from_slice::<Value>(manifest).unwrap()["mediaType"].clone();
-    json!({"mediaType": media_type, "digest": sha256(manifest), "size": manifest.len()})
-}
-
-/// An index of `manifests`.
-fn index(manifests: &[&[u8]]) -> Vec<u8> {
-    let manifests: Vec<Value> = manifests.iter().map(|raw| descriptor(raw)).collect();
-    let index = json!({"schemaVersion": 2, "mediaType": OCI_INDEX, "manifests": manifests});
-    index.to_string().into_bytes()
-}
-
-/// `manifest` with `value` at `key`.
-fn with(manifest: &[u8], key: &str, value: Value) -> Vec<u8> {
-    let mut manifest: Value = serde_json::from_slice(manifest).unwrap();
-    manifest[key] = value;
-    manifest.to_string().into_bytes()
-}
-
 fn digest_of(descriptor: &Value) -> &str {
     descriptor["digest"].as_str().unwrap()
-}
-
-async fn put_as(
-    server: &TestServer,
-    repo: &str,
-    reference: &str,
-    content_type: &str,
-    manifest: impl Into<Body>,
-) -> Response {
-    let url = format!("{}/v2/{repo}/manifests/{reference}", server.url);
-    let request = client().put(url).header(CONTENT_TYPE, content_type);
-    request.body(manifest).send().await.unwrap()
-}
-
-/// Pushes a manifest with the `Content-Type` that its `mediaType` names.
-async fn put(server: &TestServer, repo: &str, reference: &str, manifest: &[u8]) -> Response {
-    let media_type = descriptor(manifest)["mediaType"].clone();
-    let media_type = media_type.as_str().unwrap();
-    put_as(server, repo, reference, media_type, manifest.to_vec()).await
-}
-
-/// Pushes a manifest that the registry has to take, and returns its
-/// SHA-256 digest.
-async fn push(server: &TestServer, repo: &str, reference: &str, manifest: &[u8]) -> String {
-    let response = put(server, repo, reference, manifest).await;
-    assert_eq!(response.status(), StatusCode::CREATED, "{reference}");
-    sha256(manifest)
 }
 
 async fn request(server: &TestServer, method: Method, repo: &str, reference: &str) -> Response {

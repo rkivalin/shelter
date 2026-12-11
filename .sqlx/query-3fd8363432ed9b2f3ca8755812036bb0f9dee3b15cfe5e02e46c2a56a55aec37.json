@@ -1,0 +1,87 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT digest AS \"digest!\", media_type AS \"media_type!\", artifact_type,\n                  size AS \"size!\", raw AS \"raw!\", matching AS \"matching!\"\n           FROM (\n               SELECT manifests.digest, manifests.media_type, manifests.artifact_type,\n                      manifests.size, manifests.raw,\n                      sum(manifests.size) OVER (ORDER BY manifests.digest) AS total,\n                      count(*) OVER () AS matching\n               FROM manifests JOIN repos ON repos.id = manifests.repo_id\n               WHERE repos.name = $1 AND manifests.subject = $2 AND manifests.digest > $3\n                 AND ($4::text[] IS NULL OR manifests.artifact_type = ANY ($4))\n           ) AS referrers\n           WHERE total <= $5::bigint OR total = size\n           ORDER BY digest",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "digest!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "manifests",
+            "name": "digest"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "media_type!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "manifests",
+            "name": "media_type"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "artifact_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "manifests",
+            "name": "artifact_type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "manifests",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "raw!",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "manifests",
+            "name": "raw"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "matching!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "3fd8363432ed9b2f3ca8755812036bb0f9dee3b15cfe5e02e46c2a56a55aec37"
+}

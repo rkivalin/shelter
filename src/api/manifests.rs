@@ -24,7 +24,7 @@ use crate::server::AppState;
 
 /// The most bytes a manifest has: 4 MiB, the size that the spec asks a
 /// registry to take.
-const MAX_SIZE: usize = 4 * 1024 * 1024;
+pub(super) const MAX_SIZE: usize = 4 * 1024 * 1024;
 
 /// How long a push may send nothing of its manifest before it is given up.
 const IDLE_LIMIT: Duration = Duration::from_secs(60);
@@ -275,7 +275,8 @@ struct Manifest {
 impl Manifest {
     /// Reads a manifest that was pushed with `content_type`. The error is
     /// `MANIFEST_INVALID` for anything but a manifest of a type in
-    /// [`MEDIA_TYPES`] that has the shape of its type.
+    /// [`MEDIA_TYPES`] that has the shape of its type, and for an artifact
+    /// type with a NUL character, which the database has no text for.
     fn parse(raw: &[u8], content_type: Option<&str>) -> Result<Self, Error> {
         let document: Document = serde_json::from_slice(raw)
             .map_err(|err| invalid(format!("the manifest can't be read: {err}")))?;
@@ -349,6 +350,10 @@ impl Manifest {
                     manifest.children.push(child.digest()?);
                 }
             }
+        }
+        let artifact_type = manifest.artifact_type.as_deref();
+        if artifact_type.is_some_and(|kind| kind.contains('\0')) {
+            return Err(invalid("the artifact type has a NUL character"));
         }
         Ok(manifest)
     }
@@ -974,6 +979,22 @@ mod tests {
         let typed = with(referrer, "artifactType", json!(artifact));
         let manifest = parse(&typed, None).unwrap();
         assert_eq!(manifest.artifact_type.as_deref(), Some(artifact));
+    }
+
+    #[test]
+    fn refuses_an_artifact_type_that_it_cannot_store() {
+        let unstorable = "application/vnd.example\0artifact";
+        assert_invalid(&with(image(), "artifactType", json!(unstorable)), None);
+        assert_invalid(&with(index(), "artifactType", json!(unstorable)), None);
+        let config = descriptor(unstorable, 1);
+        assert_invalid(&with(image(), "config", config.clone()), None);
+
+        let typed = with(image(), "artifactType", json!("application/vnd.example"));
+        let manifest = parse(&with(typed, "config", config), None).unwrap();
+        assert_eq!(
+            manifest.artifact_type.as_deref(),
+            Some("application/vnd.example")
+        );
     }
 
     fn headers(accept: &[&str]) -> HeaderMap {

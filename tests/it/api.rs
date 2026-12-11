@@ -120,7 +120,7 @@ async fn fits_a_repository_name_to_the_external_url(db: PgPool) {
 
     assert_eq!(
         failure(&server, &format!("/v2/{longest}/tags/list")).await,
-        (StatusCode::NOT_IMPLEMENTED, "UNSUPPORTED".to_owned())
+        (StatusCode::NOT_FOUND, "NAME_UNKNOWN".to_owned())
     );
     assert_eq!(
         failure(&server, &format!("/v2/{longest}a/tags/list")).await,

@@ -148,12 +148,13 @@ Notes:
 - **Manifests are stored as raw bytes.** Their digest is over exactly what the
   client sent, so they're never re-serialized, and fields shelter doesn't know
   survive. Indexed fields (`media_type`, `artifact_type`, `subject`,
-  references) are extracted at push time, and they are all that shelter
-  reads of a manifest: it has no model of the image spec for a manifest to
-  fall short of. `artifact_type` is the type the Referrers API reports: the
-  manifest's `artifactType`, or else the media type of an image manifest's
-  config. Manifests are capped at 4 MiB, the size the spec asks registries
-  to accept, and a larger one gets `413`.
+  references) are extracted at push time. Beyond them shelter reads only
+  the annotations of a manifest, when it lists it as a referrer: it has no
+  model of the image spec for a manifest to fall short of. `artifact_type`
+  is the type the Referrers API reports: the manifest's `artifactType`, or
+  else the media type of an image manifest's config. Manifests are capped
+  at 4 MiB, the size the spec asks registries to accept, and a larger one
+  gets `413`.
 - **Foreign keys carry the invariants.** The three things that keep content
   alive are references the database enforces: a tag points at a manifest, an
   index lists a child manifest, and a manifest uses a blob linked in its
@@ -218,7 +219,8 @@ Details that clients actually depend on:
 - A manifest must have the shape of its type, or it is `MANIFEST_INVALID`:
   an image manifest lists no `manifests`, and an index has no `config` and
   no `layers`. Otherwise one document could be an image to one client and
-  an index to another.
+  an index to another. An artifact type with a NUL character is refused the
+  same way, because PostgreSQL has no text for it.
 - A push by tag stores the manifest under its SHA-256 digest. A push by
   digest hashes with the algorithm of that digest, and the body must match
   it. Either way the `Location` names the manifest by digest. The spec's
@@ -235,13 +237,31 @@ Details that clients actually depend on:
   nothing uses them (§8.2).
 - A blob that the repository doesn't have is `BLOB_UNKNOWN`, and a manifest
   or a tag is `MANIFEST_UNKNOWN`, whether or not anything was ever pushed
-  under the repository's name.
-- Tag lists are in byte order, paginate with `n` and `last`, and carry a
-  `Link` header with `rel="next"` when there is more.
-- Referrers are per repository. The response is an image index of descriptors
-  that carry the referrer's `artifactType` and annotations. An `artifactType`
-  filter is applied and announced in `OCI-Filters-Applied`. No referrers is an
-  empty index, never a 404.
+  under the repository's name. Only the tag list tells the two apart: it
+  is `NAME_UNKNOWN` for a repository that doesn't exist. A repository
+  exists from the first upload or push to it until garbage collection
+  removes it (§8.2).
+- Tag lists and the catalog are in byte order and paginate with `n` and
+  `last`. A page has at most 10 000 entries, also when the request names
+  no `n`, and carries a `Link` header with `rel="next"` when there is
+  more. skopeo, podman, crane, oras and regclient follow it whether or not
+  they sent an `n`. `last` is a position in the list: it has to be a tag
+  or a repository name, but needn't be one that exists. An `n` that isn't
+  a number gets `PAGINATION_NUMBER_INVALID`, the reference
+  implementation's code, because the spec has none. The catalog lists the
+  repositories that exist, with or without tags.
+- Referrers are per repository. The response is an image index of
+  descriptors, in the order of their digests, that carry the referrer's
+  `artifactType` and annotations. Annotations that aren't an object of
+  strings are left out: a Go client would fail on the whole list. An
+  `artifactType` filter is applied and announced in `OCI-Filters-Applied`,
+  and several of them list the referrers of any of the types. No referrers
+  is an empty index, never a 404, whether or not the repository exists and
+  has the subject.
+- A list of referrers is at most as large as a manifest, 4 MiB, because
+  oras reads no more of it. When the referrers don't fit, a `Link` header
+  names the next page. go-containerregistry, which crane uses, reads the
+  first page only.
 - Upload `Location` headers are absolute paths with the session id. `Range`
   headers report `0-<offset-1>`, and `0-0` for a session with no bytes yet:
   docker refuses a range that ends before it starts. The `POST` response
@@ -263,10 +283,11 @@ Details that clients actually depend on:
   repository. So the name is everything up to the last `/manifests/`,
   `/blobs/`, `/tags/` or `/referrers/`.
 - A request that can't be right is refused before anything is looked up. A
-  name, tag or digest that doesn't follow its grammar gets `400` with
-  `NAME_INVALID`, `MANIFEST_INVALID` or `DIGEST_INVALID`. A path that names
-  no endpoint gets `404`, and a method the endpoint doesn't take gets `405`
-  with `Allow`, both with `UNSUPPORTED`.
+  name, tag or digest that doesn't follow its grammar, in the path or as
+  the `last` of a list, gets `400` with `NAME_INVALID`, `MANIFEST_INVALID`
+  or `DIGEST_INVALID`. A path that names no endpoint gets `404`, and a
+  method the endpoint doesn't take gets `405` with `Allow`, both with
+  `UNSUPPORTED`.
 
 The distribution-spec conformance suite runs in CI from the first commit.
 

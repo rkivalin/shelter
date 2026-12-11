@@ -28,6 +28,10 @@ pub enum Code {
     NameInvalid,
     /// There is no such repository.
     NameUnknown,
+    /// The number of entries that a list is asked for isn't one. The spec
+    /// has no code for that: this is the one the reference implementation
+    /// answers with.
+    PaginationNumberInvalid,
     /// A length isn't the length of the content.
     SizeInvalid,
     /// The request needs a token.
@@ -56,6 +60,7 @@ impl Code {
             Self::ManifestUnknown => "MANIFEST_UNKNOWN",
             Self::NameInvalid => "NAME_INVALID",
             Self::NameUnknown => "NAME_UNKNOWN",
+            Self::PaginationNumberInvalid => "PAGINATION_NUMBER_INVALID",
             Self::SizeInvalid => "SIZE_INVALID",
             Self::Unauthorized => "UNAUTHORIZED",
             Self::Denied => "DENIED",
@@ -74,6 +79,7 @@ impl Code {
             | Self::ManifestBlobUnknown
             | Self::ManifestInvalid
             | Self::NameInvalid
+            | Self::PaginationNumberInvalid
             | Self::SizeInvalid => StatusCode::BAD_REQUEST,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Denied => StatusCode::FORBIDDEN,
