@@ -1,6 +1,8 @@
 //! What a registry names its content by: repository names, tags and
 //! digests, in the grammar of the Distribution Spec.
 
+use std::fmt::Write;
+
 use url::{Position, Url};
 
 /// The name of a repository, such as `library/app`.
@@ -82,31 +84,87 @@ impl Tag {
     }
 }
 
+/// A hash algorithm that a digest can name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Algorithm {
+    /// SHA-256, the algorithm of nearly every digest.
+    Sha256,
+    /// SHA-512.
+    Sha512,
+}
+
+impl Algorithm {
+    /// Takes the name of an algorithm shelter knows.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "sha256" => Some(Self::Sha256),
+            "sha512" => Some(Self::Sha512),
+            _ => None,
+        }
+    }
+
+    /// The name of the algorithm, which a digest starts with.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sha256 => "sha256",
+            Self::Sha512 => "sha512",
+        }
+    }
+
+    /// The number of bytes in a hash of the algorithm.
+    pub fn hash_len(self) -> usize {
+        match self {
+            Self::Sha256 => 32,
+            Self::Sha512 => 64,
+        }
+    }
+}
+
 /// The digest of a blob or a manifest: the algorithm, `sha256` or `sha512`,
 /// a `:` and the hash in lower-case hex.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Digest(String);
+pub struct Digest {
+    algorithm: Algorithm,
+    text: String,
+}
 
 impl Digest {
     /// Takes a digest of an algorithm shelter knows, in the one spelling it
     /// stores.
     pub fn parse(digest: &str) -> Option<Self> {
         let (algorithm, hash) = digest.split_once(':')?;
-        let len = match algorithm {
-            "sha256" => 64,
-            "sha512" => 128,
-            _ => return None,
-        };
-        let valid = hash.len() == len
+        let algorithm = Algorithm::parse(algorithm)?;
+        let valid = hash.len() == 2 * algorithm.hash_len()
             && hash
                 .bytes()
                 .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
-        valid.then(|| Self(digest.to_owned()))
+        valid.then(|| Self {
+            algorithm,
+            text: digest.to_owned(),
+        })
+    }
+
+    /// The digest of the content that `algorithm` hashes to `hash`, or
+    /// nothing if `hash` doesn't have the length of the algorithm's hashes.
+    pub fn from_hash(algorithm: Algorithm, hash: &[u8]) -> Option<Self> {
+        if hash.len() != algorithm.hash_len() {
+            return None;
+        }
+        let mut text = format!("{}:", algorithm.as_str());
+        for byte in hash {
+            write!(text, "{byte:02x}").ok()?;
+        }
+        Some(Self { algorithm, text })
+    }
+
+    /// The algorithm the digest names.
+    pub fn algorithm(&self) -> Algorithm {
+        self.algorithm
     }
 
     /// The digest as text, with its algorithm.
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.text
     }
 }
 
@@ -176,8 +234,10 @@ mod tests {
     fn takes_a_sha256_or_sha512_digest_in_lower_case_hex() {
         let sha256 = format!("sha256:{}", "0123456789abcdef".repeat(4));
         let sha512 = format!("sha512:{}", "0123456789abcdef".repeat(8));
-        for digest in [&sha256, &sha512] {
-            assert_eq!(Digest::parse(digest).unwrap().as_str(), digest);
+        for (digest, algorithm) in [(&sha256, Algorithm::Sha256), (&sha512, Algorithm::Sha512)] {
+            let parsed = Digest::parse(digest).unwrap();
+            assert_eq!(parsed.as_str(), digest);
+            assert_eq!(parsed.algorithm(), algorithm);
         }
         for digest in [
             "",
@@ -196,5 +256,29 @@ mod tests {
         ] {
             assert_eq!(Digest::parse(digest), None, "{digest}");
         }
+    }
+
+    #[test]
+    fn names_the_algorithms_it_knows() {
+        for (name, algorithm) in [("sha256", Algorithm::Sha256), ("sha512", Algorithm::Sha512)] {
+            assert_eq!(Algorithm::parse(name), Some(algorithm));
+            assert_eq!(algorithm.as_str(), name);
+        }
+        for name in ["", "sha384", "SHA256", "sha256:", "md5"] {
+            assert_eq!(Algorithm::parse(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn spells_a_hash_as_a_digest() {
+        let digest = Digest::from_hash(Algorithm::Sha256, &[0xab; 32]).unwrap();
+        assert_eq!(digest.as_str(), format!("sha256:{}", "ab".repeat(32)));
+        assert_eq!(Digest::parse(digest.as_str()), Some(digest));
+
+        let digest = Digest::from_hash(Algorithm::Sha512, &[0x0f; 64]).unwrap();
+        assert_eq!(digest.as_str(), format!("sha512:{}", "0f".repeat(64)));
+
+        assert_eq!(Digest::from_hash(Algorithm::Sha256, &[0; 64]), None);
+        assert_eq!(Digest::from_hash(Algorithm::Sha512, &[0; 32]), None);
     }
 }

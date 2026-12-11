@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT storage_key AS \"key!\" FROM blobs\n           UNION SELECT storage_key FROM deletions\n           UNION SELECT rest_key FROM uploads WHERE rest_key IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1596572bd405578df2eb8e8b61c9ccc176e7c914c033f2dca88fbda886dd7fdb"
+}

@@ -216,8 +216,15 @@ Details that clients actually depend on:
   filter is applied and announced in `OCI-Filters-Applied`. No referrers is an
   empty index, never a 404.
 - Upload `Location` headers are absolute paths with the session id. `Range`
-  headers report `0-<offset-1>`. The `POST` response carries
-  `OCI-Chunk-Min-Length` (§5.2).
+  headers report `0-<offset-1>`, and `0-0` for a session with no bytes yet:
+  docker refuses a range that ends before it starts. The `POST` response
+  carries `OCI-Chunk-Min-Length` (§5.2).
+- A request can be refused while its body is still on its way: a chunk out
+  of order, an upload that doesn't exist. The answer goes out at once, with
+  `Connection: close` on HTTP/1, and the connection then discards what the
+  client still sends for a few seconds before it closes. Closed at once, it
+  would be reset, and Go's HTTP client, which docker, containerd and podman
+  use, reports the write that failed and not the answer.
 - Error bodies use the spec's `{"errors":[{code,message,detail}]}` shape and
   codes (`BLOB_UNKNOWN`, `DIGEST_INVALID`, `NAME_UNKNOWN`, `DENIED`, …). A
   failure of shelter itself is a `500` with `UNKNOWN`, the reference
@@ -263,9 +270,10 @@ one.
 
 ### 5.2 Flow
 
-1. `POST /blobs/uploads/` inserts the row and returns `202` with the
-   `Location` and `OCI-Chunk-Min-Length: 5242880`. Nothing is created in the
-   object store yet.
+1. `POST /blobs/uploads/` inserts the row, and the repository's row before
+   it on the first push to a name, and returns `202` with the `Location` and
+   `OCI-Chunk-Min-Length: 5242880`. Nothing is created in the object store
+   yet.
    - With `?digest=` and a body, it's a monolithic upload, finished in the same
      request.
    - With `?mount=&from=`, if the caller can pull the source repo and it has
@@ -275,7 +283,9 @@ one.
      session's hash. The default is `sha256`.
 2. `PATCH` claims the session (§5.3) and streams the body into a buffer that
    starts with the rest object's bytes, if there is one. Chunks must arrive in
-   order: a `Content-Range` whose start isn't the current offset gets `416`.
+   order: a `Content-Range` whose start isn't the current offset gets `416`
+   with the session's `Location` and `Range`, and the session stays as it
+   was.
 
    When the buffer reaches `part_size` + 5 MiB, a part of `part_size`
    (default 16 MiB) is cut off its front and uploaded, and the row advances.
@@ -287,8 +297,9 @@ one.
    5 MiB, and the new rest object otherwise. The old rest object's key goes
    to `deletions`.
 3. `PUT ?digest=` takes an optional final chunk the same way, and then:
-   - Compare the digest. On mismatch, abort the multipart upload, queue the
-     rest object for deletion and return `DIGEST_INVALID`.
+   - Compare the digest. On mismatch, end the session: abort the multipart
+     upload, queue the rest object for deletion, delete the row and return
+     `DIGEST_INVALID`.
    - Finish the object. If there is a multipart upload, what remains becomes
      its last part and it is completed. If there is none, the blob is a single
      object: the rest object as it stands when the request brought no bytes,
@@ -324,8 +335,15 @@ gets `409`. A claim that stops being renewed expires, so a session whose
 instance died can be continued by another.
 
 The row advances only after the store has acknowledged a write, so its
-offset is always true. After a failed request, `GET` on the session reports
-where to resume. Most clients start the blob over instead, which also works.
+offset is always true. A request doesn't stop where its client goes away:
+what it has written to the store, it still records. After a failed request,
+`GET` on the session reports where to resume. Most clients start the blob
+over instead, which also works.
+
+Whatever became of a claim, a request changes the row only while the offset
+is the one it read. Two requests can't both add to a session: the one that
+finds the offset changed answers `409` and queues what it wrote for
+deletion.
 
 An instance that lost its claim and still finishes a part upload can't
 damage the blob: completion names every part by the id the store returned
@@ -339,7 +357,8 @@ of failing at once, because a client may treat `429` as final. One that waits
 longer than 30 seconds does get `429` with `Retry-After`.
 
 S3 allows 10 000 parts, so the largest blob is about `part_size` × 10 000:
-160 GiB by default. `part_size` can be set from 5 MiB to 5115 MiB: S3 takes
+160 GiB by default, and an upload that needs another part gets `413`.
+`part_size` can be set from 5 MiB to 5115 MiB: S3 takes
 parts of 5 MiB to 5 GiB, and a blob's last part can be almost 5 MiB larger
 than `part_size` (§5.2).
 

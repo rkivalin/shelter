@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE uploads SET multipart_key = $2, multipart_id = 'made-up' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fce1109f0069d69ecf1d4140c9ede44d6977e304da7faaa81ed0401e6eaad1e0"
+}

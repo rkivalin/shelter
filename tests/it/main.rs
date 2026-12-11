@@ -7,3 +7,4 @@ mod deletions;
 mod schema;
 mod server;
 mod storage;
+mod uploads;

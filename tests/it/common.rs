@@ -68,8 +68,17 @@ impl TestServer {
     /// `#[sqlx::test]` hands to a test. With `migrations = false` that
     /// database is empty, and the server creates the schema as it does in
     /// production. It needs the dev stack, like the tests that use it.
+    ///
+    /// The server stops when this is dropped. Its connections to the
+    /// database go with it, and a test's database can't be dropped before
+    /// they do.
     pub async fn start(db: &PgPool) -> Self {
-        let server = Server::start(&dev_config(db))
+        Self::start_with(dev_config(db)).await
+    }
+
+    /// Starts a server that is configured as `config` says.
+    pub async fn start_with(config: Config) -> Self {
+        let server = Server::start(&config)
             .await
             .expect("shelter should start on the dev stack (`docker compose up -d --wait`)");
         let url = format!("http://{}", server.local_addr().unwrap());

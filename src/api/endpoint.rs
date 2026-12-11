@@ -108,7 +108,9 @@ fn not_found() -> Error {
         .with_status(StatusCode::NOT_FOUND)
 }
 
-fn parse_digest(digest: &str) -> Result<Digest, Error> {
+/// Takes a digest in the spelling shelter stores, or answers
+/// `DIGEST_INVALID`.
+pub(super) fn parse_digest(digest: &str) -> Result<Digest, Error> {
     Digest::parse(digest).ok_or_else(|| {
         Error::new(
             Code::DigestInvalid,

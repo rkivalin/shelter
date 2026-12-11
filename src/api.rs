@@ -2,13 +2,16 @@
 
 mod endpoint;
 mod error;
+mod uploads;
 
 use axum::Router;
+use axum::body::HttpBody;
 use axum::extract::{Request, State};
-use axum::http::header::{ALLOW, CONTENT_TYPE};
-use axum::http::{HeaderName, HeaderValue, Method, StatusCode};
+use axum::http::header::{ALLOW, CONNECTION, CONTENT_TYPE};
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode, Version};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
+use tracing::Instrument;
 
 pub use self::endpoint::Endpoint;
 pub use self::error::{Code, Error};
@@ -19,8 +22,21 @@ use crate::server::AppState;
 /// Like the reference implementation, shelter sends it with every response.
 const API_VERSION: HeaderName = HeaderName::from_static("docker-distribution-api-version");
 
+/// The header that carries the digest of the blob or the manifest that a
+/// response is about.
+const DOCKER_CONTENT_DIGEST: HeaderName = HeaderName::from_static("docker-content-digest");
+
 /// Builds the routes of the Distribution API. A repository name has slashes
 /// of its own, so one handler takes every path and finds its [`Endpoint`].
+///
+/// A request is handled in a task of its own, which goes on to its end when
+/// the client goes away: what a handler has written to the object store, it
+/// gets to record in the database.
+///
+/// An error is the last answer on its HTTP/1 connection when the request
+/// had a body. The handler may have left some of the body unread, and
+/// `Connection: close` keeps the client from sending its next request
+/// after it.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/v2", any(serve))
@@ -29,14 +45,24 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn serve(State(state): State<AppState>, request: Request) -> Response {
-    let mut response = respond(&state, &request).unwrap_or_else(Error::into_response);
+    let has_body = request.version() < Version::HTTP_2 && !request.body().is_end_stream();
+    let handled = tokio::spawn(respond(state, request).in_current_span()).await;
+    let mut response = handled
+        .map_err(Error::from)
+        .flatten()
+        .unwrap_or_else(Error::into_response);
+    if has_body && (response.status().is_client_error() || response.status().is_server_error()) {
+        response
+            .headers_mut()
+            .insert(CONNECTION, HeaderValue::from_static("close"));
+    }
     response
         .headers_mut()
         .insert(API_VERSION, HeaderValue::from_static("registry/2.0"));
     response
 }
 
-fn respond(state: &AppState, request: &Request) -> Result<Response, Error> {
+async fn respond(state: AppState, request: Request) -> Result<Response, Error> {
     let endpoint = Endpoint::parse(request.uri().path(), state.max_name_len)?;
     let methods = endpoint.methods();
     if !methods.contains(request.method()) {
@@ -46,8 +72,15 @@ fn respond(state: &AppState, request: &Request) -> Result<Response, Error> {
                 .with_header(ALLOW, HeaderValue::from_str(&allow.join(", "))?),
         );
     }
-    match endpoint {
-        Endpoint::Base => Ok(([(CONTENT_TYPE, "application/json")], "{}").into_response()),
+    match (endpoint, request.method()) {
+        (Endpoint::Base, _) => Ok(([(CONTENT_TYPE, "application/json")], "{}").into_response()),
+        (Endpoint::Uploads { name }, _) => uploads::start(&state, &name, request).await,
+        (Endpoint::Upload { name, id }, &Method::PATCH) => {
+            uploads::append(&state, &name, &id, request).await
+        }
+        (Endpoint::Upload { name, id }, &Method::PUT) => {
+            uploads::finish(&state, &name, &id, request).await
+        }
         _ => Err(
             Error::new(Code::Unsupported, "shelter doesn't have this endpoint yet")
                 .with_status(StatusCode::NOT_IMPLEMENTED),

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO blobs (digest, size, storage_key) VALUES ($1, $2, $3)\n             -- Nothing is updated: this locks the row of a blob that is\n             -- already there, so that it stays until the link below is in.\n             ON CONFLICT (digest) DO UPDATE SET size = blobs.size WHERE false",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d502f63c1ac3f159b97f7ff4f8916dfce0e9b916c3a35e5390ec119ff2f7adfc"
+}

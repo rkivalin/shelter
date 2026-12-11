@@ -1,5 +1,7 @@
 //! The HTTP server.
 
+mod linger;
+
 use std::future::{Future, IntoFuture};
 use std::io;
 use std::net::SocketAddr;
@@ -16,6 +18,7 @@ use tokio::time::sleep;
 use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
 use tracing::{Level, info, warn};
 
+use self::linger::Lingering;
 use crate::api;
 use crate::config::Config;
 use crate::db;
@@ -35,6 +38,8 @@ pub struct AppState {
     pub store: Store,
     /// The most characters a repository name has: see [`RepoName::max_len`].
     pub max_name_len: usize,
+    /// The size in bytes of the parts a large blob is uploaded in.
+    pub part_size: u64,
 }
 
 /// A server that has migrated its database and bound its listen address.
@@ -53,6 +58,7 @@ impl Server {
             db: db::connect(&config.database).await?,
             store,
             max_name_len: RepoName::max_len(&config.external_url),
+            part_size: config.storage.part_size,
         };
 
         let listener = TcpListener::bind(config.listen)
@@ -107,7 +113,7 @@ async fn serve(
     deadline: Duration,
 ) -> Result<()> {
     let (stopping, stopped) = oneshot::channel();
-    let server = axum::serve(listener, router).with_graceful_shutdown(async move {
+    let server = axum::serve(Lingering(listener), router).with_graceful_shutdown(async move {
         shutdown.await;
         info!("shutting down");
         stopping.send(()).ok();
@@ -129,6 +135,10 @@ async fn serve(
 mod tests {
     use std::future::pending;
 
+    use axum::http::StatusCode;
+    use axum::routing::post;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpStream;
     use tokio::sync::mpsc;
     use tokio::time::timeout;
 
@@ -197,5 +207,24 @@ mod tests {
             .expect("the server outlived its deadline")
             .unwrap()
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn answers_a_request_whose_body_it_does_not_read() {
+        let router = Router::new().route("/refused", post(|| async { StatusCode::IM_A_TEAPOT }));
+        let running = run(router, Duration::from_secs(60)).await;
+        let body = vec![0; 32 * 1024 * 1024];
+
+        let address = running.url.strip_prefix("http://").unwrap();
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        let head = format!(
+            "POST /refused HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        stream.write_all(&body).await.unwrap();
+        let mut status = String::new();
+        BufReader::new(stream).read_line(&mut status).await.unwrap();
+        assert_eq!(status, "HTTP/1.1 418 I'm a teapot\r\n");
     }
 }

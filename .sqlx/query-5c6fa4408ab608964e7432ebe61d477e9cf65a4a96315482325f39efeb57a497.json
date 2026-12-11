@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO upload_parts (upload_id, number, part_id, size)\n         SELECT $1, number, 'made-up', 5242880 FROM generate_series(1, 10000) AS number",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5c6fa4408ab608964e7432ebe61d477e9cf65a4a96315482325f39efeb57a497"
+}
