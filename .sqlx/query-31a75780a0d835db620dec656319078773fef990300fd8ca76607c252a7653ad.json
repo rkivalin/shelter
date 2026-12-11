@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM manifest_blobs WHERE repo_id = $1 AND blob = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "31a75780a0d835db620dec656319078773fef990300fd8ca76607c252a7653ad"
+}

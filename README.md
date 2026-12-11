@@ -5,10 +5,10 @@ store, everything else in PostgreSQL, Docker token authentication with
 per-namespace permissions and anonymous pull, and a web UI to manage them.
 
 Status: early development. The server starts, reads its configuration,
-creates its database schema, answers health checks and `/v2/` and takes
-blob uploads, but the rest of the registry API isn't there yet: its
-endpoints answer `501`. See
-[doc/design.md](doc/design.md) for the design and the milestones, and
+creates its database schema, answers health checks and `/v2/`, and takes,
+serves and deletes blobs. The rest of the registry API isn't there yet:
+the endpoints for manifests, tags, referrers and the catalog answer `501`.
+See [doc/design.md](doc/design.md) for the design and the milestones, and
 [AGENTS.md](AGENTS.md) for the layout and the build and test commands.
 
 ## License

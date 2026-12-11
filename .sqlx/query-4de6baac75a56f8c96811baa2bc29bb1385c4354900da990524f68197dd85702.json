@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO manifests (repo_id, digest, media_type, raw)\n         SELECT id, $2, 'application/vnd.oci.image.manifest.v1+json', '{}'\n         FROM repos WHERE name = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4de6baac75a56f8c96811baa2bc29bb1385c4354900da990524f68197dd85702"
+}

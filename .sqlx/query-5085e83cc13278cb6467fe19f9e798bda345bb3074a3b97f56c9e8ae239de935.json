@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE repo_blobs SET orphaned_at = NULL\n         FROM repos\n         WHERE repos.id = repo_blobs.repo_id AND repos.name = $1 AND repo_blobs.digest = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5085e83cc13278cb6467fe19f9e798bda345bb3074a3b97f56c9e8ae239de935"
+}

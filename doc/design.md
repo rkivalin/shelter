@@ -208,7 +208,10 @@ Details that clients actually depend on:
 - Deleting a manifest by digest also deletes the tags that point at it.
   Deleting by tag deletes only the tag. Deleting a blob removes it from the
   repository, along with the reference rows of manifests that used it. All
-  three take effect at once.
+  three take effect at once. The bytes of a deleted blob are left to garbage
+  collection, which removes them once no repository has the blob (§8.2).
+- A blob that the repository doesn't have is `BLOB_UNKNOWN`, whether or not
+  anything was ever pushed under the repository's name.
 - Tag lists are in byte order, paginate with `n` and `last`, and carry a
   `Link` header with `rel="next"` when there is more.
 - Referrers are per repository. The response is an image index of descriptors
@@ -388,15 +391,27 @@ catches those, and should be set wherever the store supports one.
 
 ## 6. Blob serving
 
-shelter streams blobs from the object store, honoring `Range` (a single
-range is enough; clients don't use multipart ranges). `HEAD` is answered from
-the database without touching the store.
+shelter streams blobs from the object store. `HEAD` is answered from the
+database without touching the store.
+
+A `GET` honors a `Range` of one range of bytes, and answers `206` with the
+bytes that the blob has of it:
+
+- A request for several ranges gets the whole blob with `200`, as HTTP
+  allows. A single range is enough: clients don't use multipart ranges.
+- A range that is malformed, or that starts at or after the end of the
+  blob, gets `416` with the size of the blob in `Content-Range`. The spec
+  has no error code for it, so the body says `SIZE_INVALID`.
+- An empty blob is sent whole with `200`, whatever range is asked for. None
+  can be satisfied, and containerd asks for `bytes=0-` of every blob when it
+  downloads in parallel.
 
 Blob responses depend on authorization, so they are marked `private` unless
 the namespace is public. A shared cache in front of shelter may store only
 the public ones, and has to leave the bearer token out of its cache key to
-get any hits. Content addressing means a cached blob is never stale, which
-makes a public-only cache a cheap later win.
+get any hits. Content addressing means a cached blob is never stale: the
+responses are cacheable for a year and `immutable`, and need no validator
+such as `ETag`. That makes a public-only cache a cheap later win.
 
 A later option is to answer `307` to a presigned object store URL with a
 short expiry. That takes blob traffic off shelter, but it needs the store's

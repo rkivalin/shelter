@@ -8,8 +8,6 @@ use bytes::Bytes;
 use futures_util::stream;
 use reqwest::header::{CONNECTION, CONTENT_RANGE, LOCATION, RANGE};
 use reqwest::{Body, Response, StatusCode};
-use serde_json::Value;
-use sha2::{Digest as _, Sha256, Sha512};
 use shelter::config::Config;
 use shelter::storage::{Key, MIN_PART_SIZE};
 use sqlx::PgPool;
@@ -19,35 +17,13 @@ use tokio::sync::mpsc;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::common::{TestServer, client, dev_config, dev_store, read};
+use crate::common::{
+    TestServer, client, content, dev_config, dev_store, failure, held_up, read, sha256, sha512,
+    sweep,
+};
 
 const REPO: &str = "library/app";
 const MIB: usize = 1024 * 1024;
-
-/// `size` bytes that look random, so that a piece of them out of place
-/// shows.
-fn content(seed: u32, size: usize) -> Vec<u8> {
-    let mut state = seed.wrapping_mul(2_654_435_761) | 1;
-    let bytes = std::iter::repeat_with(|| {
-        state ^= state << 13;
-        state ^= state >> 17;
-        state ^= state << 5;
-        (state >> 8) as u8
-    });
-    bytes.take(size).collect()
-}
-
-fn hex(hash: &[u8]) -> String {
-    hash.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn sha256(data: &[u8]) -> String {
-    format!("sha256:{}", hex(&Sha256::digest(data)))
-}
-
-fn sha512(data: &[u8]) -> String {
-    format!("sha512:{}", hex(&Sha512::digest(data)))
-}
 
 /// The dev stack's configuration with the smallest parts there are, so
 /// that a blob of a few megabytes takes several.
@@ -189,15 +165,6 @@ async fn send_then_read(server: &TestServer, head: &str, body: &[u8]) -> io::Res
     Ok(answer)
 }
 
-/// The status of a response and the code of the error in it.
-async fn failure(response: Response) -> (StatusCode, String) {
-    let status = response.status();
-    let body: Value = serde_json::from_str(&response.text().await.unwrap()).unwrap();
-    let errors = body["errors"].as_array().unwrap();
-    assert_eq!(errors.len(), 1);
-    (status, errors[0]["code"].as_str().unwrap().to_owned())
-}
-
 fn id_of(location: &str) -> Uuid {
     Uuid::try_parse(location.rsplit('/').next().unwrap()).unwrap()
 }
@@ -320,56 +287,6 @@ async fn object(key: &str) -> Vec<u8> {
     read(&dev_store(), &Key::parse(key).unwrap(), None)
         .await
         .unwrap()
-}
-
-/// Waits until a lock holds a statement of the server up.
-async fn held_up(db: &PgPool) {
-    let waiting = async {
-        loop {
-            let held_up = sqlx::query_scalar!(
-                r#"SELECT count(*) AS "count!" FROM pg_stat_activity
-                   WHERE datname = current_database() AND wait_event_type = 'Lock'"#
-            )
-            .fetch_one(db)
-            .await
-            .unwrap();
-            if held_up > 0 {
-                break;
-            }
-            sleep(Duration::from_millis(10)).await;
-        }
-    };
-    timeout(Duration::from_secs(10), waiting)
-        .await
-        .expect("no statement was held up by a lock");
-}
-
-/// Deletes from the bucket what the uploads to this database put there.
-async fn sweep(db: &PgPool) {
-    let store = dev_store();
-    let keys = sqlx::query_scalar!(
-        r#"SELECT storage_key AS "key!" FROM blobs
-           UNION SELECT storage_key FROM deletions
-           UNION SELECT rest_key FROM uploads WHERE rest_key IS NOT NULL"#
-    )
-    .fetch_all(db)
-    .await
-    .unwrap();
-    for key in keys.iter().filter_map(|key| Key::parse(key)) {
-        store.delete(&key).await.unwrap();
-    }
-    let uploads = sqlx::query!(
-        r#"SELECT multipart_key AS "key!", multipart_id AS "id!" FROM uploads
-           WHERE multipart_key IS NOT NULL"#
-    )
-    .fetch_all(db)
-    .await
-    .unwrap();
-    for upload in uploads {
-        if let Some(key) = Key::parse(&upload.key) {
-            store.abort_multipart(&key, &upload.id).await.ok();
-        }
-    }
 }
 
 #[sqlx::test(migrations = false)]

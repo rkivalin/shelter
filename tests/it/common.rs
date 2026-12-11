@@ -1,16 +1,21 @@
 use std::env;
 use std::ops::Range;
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::Result;
 use bytes::Bytes;
 use futures_util::TryStreamExt;
+use reqwest::{Response, StatusCode};
+use serde_json::Value;
+use sha2::{Digest as _, Sha256, Sha512};
 use shelter::config::{Config, Secret, Storage};
 use shelter::server::Server;
 use shelter::storage::{Key, Store};
 use sqlx::{ConnectOptions, PgPool};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
+use tokio::time::{sleep, timeout};
 
 /// The configuration of the dev stack, `dev/config.toml`. `SHELTER_DEV_HOST`
 /// replaces the address the object store is reached at, as it does for
@@ -93,5 +98,91 @@ impl TestServer {
     pub async fn stop(self) {
         self.stop.send(()).unwrap();
         self.server.await.unwrap().unwrap();
+    }
+}
+
+/// `size` bytes that look random, so that a piece of them out of place
+/// shows.
+pub fn content(seed: u32, size: usize) -> Vec<u8> {
+    let mut state = seed.wrapping_mul(2_654_435_761) | 1;
+    let bytes = std::iter::repeat_with(|| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        (state >> 8) as u8
+    });
+    bytes.take(size).collect()
+}
+
+fn hex(hash: &[u8]) -> String {
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The SHA-256 digest of `data`, as a client spells it.
+pub fn sha256(data: &[u8]) -> String {
+    format!("sha256:{}", hex(&Sha256::digest(data)))
+}
+
+/// The SHA-512 digest of `data`, as a client spells it.
+pub fn sha512(data: &[u8]) -> String {
+    format!("sha512:{}", hex(&Sha512::digest(data)))
+}
+
+/// The status of a response and the code of the error in it.
+pub async fn failure(response: Response) -> (StatusCode, String) {
+    let status = response.status();
+    let body: Value = serde_json::from_str(&response.text().await.unwrap()).unwrap();
+    let errors = body["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1);
+    (status, errors[0]["code"].as_str().unwrap().to_owned())
+}
+
+/// Waits until a lock holds a statement of the server up.
+pub async fn held_up(db: &PgPool) {
+    let waiting = async {
+        loop {
+            let held_up = sqlx::query_scalar!(
+                r#"SELECT count(*) AS "count!" FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock'"#
+            )
+            .fetch_one(db)
+            .await
+            .unwrap();
+            if held_up > 0 {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(Duration::from_secs(10), waiting)
+        .await
+        .expect("no statement was held up by a lock");
+}
+
+/// Deletes from the bucket what the uploads to this database put there.
+pub async fn sweep(db: &PgPool) {
+    let store = dev_store();
+    let keys = sqlx::query_scalar!(
+        r#"SELECT storage_key AS "key!" FROM blobs
+           UNION SELECT storage_key FROM deletions
+           UNION SELECT rest_key FROM uploads WHERE rest_key IS NOT NULL"#
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    for key in keys.iter().filter_map(|key| Key::parse(key)) {
+        store.delete(&key).await.unwrap();
+    }
+    let uploads = sqlx::query!(
+        r#"SELECT multipart_key AS "key!", multipart_id AS "id!" FROM uploads
+           WHERE multipart_key IS NOT NULL"#
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    for upload in uploads {
+        if let Some(key) = Key::parse(&upload.key) {
+            store.abort_multipart(&key, &upload.id).await.ok();
+        }
     }
 }

@@ -1,5 +1,6 @@
 //! The Distribution API: everything under `/v2/`.
 
+mod blobs;
 mod endpoint;
 mod error;
 pub mod uploads;
@@ -85,6 +86,10 @@ async fn respond(state: AppState, request: Request) -> Result<Response, Error> {
             uploads::cancel(&state, &name, &id).await
         }
         (Endpoint::Upload { name, id }, _) => uploads::status(&state, &name, &id).await,
+        (Endpoint::Blob { name, digest }, &Method::DELETE) => {
+            blobs::delete(&state, &name, &digest).await
+        }
+        (Endpoint::Blob { name, digest }, _) => blobs::read(&state, &name, &digest, request).await,
         _ => Err(
             Error::new(Code::Unsupported, "shelter doesn't have this endpoint yet")
                 .with_status(StatusCode::NOT_IMPLEMENTED),

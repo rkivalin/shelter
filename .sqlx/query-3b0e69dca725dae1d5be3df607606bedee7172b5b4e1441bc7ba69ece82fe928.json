@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO manifest_blobs (repo_id, manifest, blob)\n             SELECT id, $2, $3 FROM repos WHERE name = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3b0e69dca725dae1d5be3df607606bedee7172b5b4e1441bc7ba69ece82fe928"
+}
