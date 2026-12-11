@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE uploads SET claim = NULL, claimed_until = NULL WHERE id = $1 AND claim = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "55e1f060f495e48b6ea0a2ccc24f2715b05d3affdc163ef6570c13ac2346c540"
+}

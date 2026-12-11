@@ -1,6 +1,7 @@
 //! Integration tests. They need the dev stack: `docker compose up -d --wait`.
 
 mod api;
+mod claims;
 mod common;
 mod db;
 mod deletions;

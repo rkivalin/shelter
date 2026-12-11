@@ -274,13 +274,18 @@ one.
    it on the first push to a name, and returns `202` with the `Location` and
    `OCI-Chunk-Min-Length: 5242880`. Nothing is created in the object store
    yet.
-   - With `?digest=` and a body, it's a monolithic upload, finished in the same
-     request.
+   - With `?digest=`, the body is the whole blob: a monolithic upload,
+     finished in the same request and answered with `201`. It runs as a
+     session that no client learns of, and a request that fails takes its
+     session with it.
    - With `?mount=&from=`, if the caller can pull the source repo and it has
      the blob, it inserts `repo_blobs` and returns `201` with no data
-     transfer. Otherwise it opens an ordinary session.
+     transfer. Otherwise it opens an ordinary session. That includes a
+     request without `from`: knowing a digest is not access to its blob
+     (§3), so shelter doesn't go looking for one.
    - `?digest-algorithm=sha512`, from the spec's next revision, selects the
-     session's hash. The default is `sha256`.
+     session's hash. The default is the algorithm of the digest to mount,
+     and `sha256` when there is none.
 2. `PATCH` claims the session (§5.3) and streams the body into a buffer that
    starts with the rest object's bytes, if there is one. Chunks must arrive in
    order: a `Content-Range` whose start isn't the current offset gets `416`
@@ -313,6 +318,9 @@ one.
    closing digest. One that has, and is closed with a digest of the other
    algorithm, can't be checked first: its object is finished, read back and
    hashed again, and deleted on a mismatch.
+4. `GET` on a session answers `204` with its `Location` and `Range`.
+   `DELETE` cancels it: the multipart upload is aborted, the rest object is
+   queued for deletion and the row is deleted.
 
 What this costs the common clients:
 
@@ -329,10 +337,12 @@ What this costs the common clients:
 
 ### 5.3 Claims and failures
 
-A request with a body claims its session with a compare-and-set on the row
-and renews the claim while it runs. A second request for a claimed session
-gets `409`. A claim that stops being renewed expires, so a session whose
-instance died can be continued by another.
+A `PATCH`, a `PUT` and a `DELETE` claim their session with a compare-and-set
+on the row. A claim holds for 30 seconds, is renewed every 10 while its
+request runs, and is given up before the answer goes out. A second request
+for a claimed session gets `409`, and `GET` needs no claim. A claim that
+stops being renewed expires, so a session whose instance died can be
+continued by another.
 
 The row advances only after the store has acknowledged a write, so its
 offset is always true. A request doesn't stop where its client goes away:
@@ -352,9 +362,14 @@ for it, and a part that was overwritten fails the completion instead.
 ### 5.4 Limits
 
 A request with a body buffers at most `part_size` + 5 MiB, plus the part
-being sent. Requests beyond `max_concurrent_uploads` wait for a slot instead
-of failing at once, because a client may treat `429` as final. One that waits
-longer than 30 seconds does get `429` with `Retry-After`.
+being sent. Such requests beyond `max_concurrent_uploads` (default 16) wait
+for a slot instead of failing at once, because a client may treat `429` as
+final. One that waits longer than 30 seconds does get `429` with
+`Retry-After`.
+
+A body that stops arriving for 60 seconds ends its request with `408`. A
+client that vanished without closing its connection would otherwise keep
+its slot and its claim for good.
 
 S3 allows 10 000 parts, so the largest blob is about `part_size` × 10 000:
 160 GiB by default, and an upload that needs another part gets `413`.
@@ -617,6 +632,7 @@ listen = "127.0.0.1:5000"
 external_url = "https://registry.example.com"
 metrics_listen = "127.0.0.1:9090"       # optional: /metrics
 trusted_proxies = ["127.0.0.1/32"]      # whose X-Forwarded-For to believe
+max_concurrent_uploads = 16             # optional, §5.4
 
 [database]
 url_file = "/etc/shelter/database-url"

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE uploads SET claim = gen_random_uuid(), claimed_until = now() + $2::text::interval\n             WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6c60531968b87ab938be76dc82a87c441700e5ac679687eb5410bbd4d9c0c406"
+}

@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE uploads\n             SET size = $3, algorithm = $4, hash_state = $5, rest_key = $6, updated_at = now()\n             WHERE id = $1 AND size = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8",
+        "Text",
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3d37de9c4c3a7221212c1c06f16f98ef12532b9c733c6d670f9edb4e1dfcdd52"
+}

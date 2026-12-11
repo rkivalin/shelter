@@ -44,3 +44,4 @@ uuid = { version = "1", features = ["v4"] }
 reqwest = { version = "0.13", default-features = false, features = ["stream"] }
 serde_json = "1"
 tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }

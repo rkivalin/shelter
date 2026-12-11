@@ -1,16 +1,20 @@
 //! Upload sessions: the rows that say what an upload has taken so far, and
 //! the objects that hold it.
 
+use std::time::Duration;
+
 use anyhow::{Context, anyhow};
-use axum::body::Body;
+use axum::body::{Body, BodyDataStream};
 use axum::http::StatusCode;
 use bytes::{Bytes, BytesMut};
 use futures_util::{StreamExt, TryStreamExt};
 use sqlx::{PgConnection, PgPool};
 use tokio::task::spawn_blocking;
+use tokio::time::timeout;
 use tracing::warn;
 use uuid::Uuid;
 
+use super::claim::unknown;
 use crate::api::{Code, Error};
 use crate::deletions;
 use crate::hash::Hasher;
@@ -18,15 +22,19 @@ use crate::name::{Algorithm, Digest, RepoName};
 use crate::server::AppState;
 use crate::storage::{Key, MAX_PARTS, MIN_PART_SIZE, Part, Store};
 
+/// How long a request may send nothing of its body before it is given up.
+const IDLE_LIMIT: Duration = Duration::from_secs(60);
+
 /// An upload in progress, as its row in `uploads` has it. Every byte it
 /// counts is in the object store: in the parts of a multipart upload, and
 /// after them in the rest object, which holds what is too little for a part.
 /// So the request that goes on with a session needs nothing but the row,
 /// and any instance can serve it.
 ///
-/// Nothing stops two requests from working on a session at a time. Each
-/// change to the row is made only if the row still has the size the request
-/// found, so the one that comes second is refused with `409`.
+/// A request claims a session before it reads it, but a claim can run out
+/// under a request that is still at work. So each change to the row is made
+/// only if the row still has the size the request found, and of two
+/// requests the one that comes second is refused with `409`.
 pub struct Session {
     id: Uuid,
     repo_id: i64,
@@ -88,11 +96,9 @@ impl Session {
         }
     }
 
-    /// Finds the session of repository `name` that a client names `id`.
-    /// Without one, the error is `BLOB_UPLOAD_UNKNOWN`.
-    pub async fn find(db: &PgPool, name: &RepoName, id: &str) -> Result<Self, Error> {
-        let unknown = || Error::new(Code::BlobUploadUnknown, "no such upload");
-        let id = Uuid::try_parse(id).map_err(|_| unknown())?;
+    /// Finds session `id` of repository `name`. Without one, the error is
+    /// `BLOB_UPLOAD_UNKNOWN`.
+    pub async fn find(db: &PgPool, name: &RepoName, id: Uuid) -> Result<Self, Error> {
         let row = sqlx::query!(
             r#"SELECT uploads.repo_id, uploads.algorithm, uploads.size, uploads.hash_state,
                       uploads.multipart_key, uploads.multipart_id, uploads.rest_key,
@@ -165,23 +171,31 @@ impl Session {
     /// here on. If not, the error is `DIGEST_INVALID` and what the session
     /// stored is discarded. After any other failure the session is still
     /// there.
+    ///
+    /// A session with no bytes yet hashes them with the algorithm of
+    /// `digest`. One that has hashed its bytes with the other algorithm
+    /// can't tell before the object is made: it reads the object back and
+    /// hashes it again.
     pub async fn close(
         mut self,
         state: &AppState,
         body: Body,
         digest: &Digest,
     ) -> Result<(), Error> {
+        if self.size == 0 && self.algorithm() != digest.algorithm() {
+            self.hasher = Hasher::new(digest.algorithm());
+        }
         let tail = self.receive(state, body).await?;
         let added = tail.added();
         let size = self.size + added as u64;
         let data = tail.data.freeze();
-        let hasher = hash(self.hasher.clone(), data.slice(tail.stored..)).await?;
-        if hasher.finish() != *digest {
-            self.discard(state).await?;
-            return Err(Error::new(
-                Code::DigestInvalid,
-                "the digest isn't that of the bytes uploaded",
-            ));
+        let hashed = self.algorithm() == digest.algorithm();
+        if hashed {
+            let hasher = hash(self.hasher.clone(), data.slice(tail.stored..)).await?;
+            if hasher.finish() != *digest {
+                self.discard(state).await?;
+                return Err(mismatch());
+            }
         }
 
         let key = match (&self.multipart, &self.rest) {
@@ -214,6 +228,7 @@ impl Session {
         };
         let made_here = self.rest.as_ref() != Some(&key);
         let spare_rest = self.rest.as_ref().filter(|_| made_here);
+        let matches = hashed || digest_of(&state.store, &key, digest.algorithm()).await? == *digest;
 
         let mut tx = state.db.begin().await?;
         let ended = sqlx::query!(
@@ -230,6 +245,14 @@ impl Session {
                 tx.commit().await?;
             }
             return Err(changed());
+        }
+        if !matches {
+            deletions::enqueue(&mut *tx, &key).await?;
+            if let Some(rest) = spare_rest {
+                deletions::enqueue(&mut *tx, rest).await?;
+            }
+            tx.commit().await?;
+            return Err(mismatch());
         }
         let inserted = sqlx::query!(
             "INSERT INTO blobs (digest, size, storage_key) VALUES ($1, $2, $3)
@@ -289,9 +312,7 @@ impl Session {
         let part_size = state.part_size as usize;
         let mut body = body.into_data_stream();
         let mut started = None;
-        while let Some(chunk) = body.next().await {
-            let chunk = chunk
-                .map_err(|_| Error::new(Code::BlobUploadInvalid, "the request body ended early"))?;
+        while let Some(chunk) = next_chunk(&mut body, IDLE_LIMIT).await? {
             if chunk.is_empty() {
                 continue;
             }
@@ -441,11 +462,13 @@ impl Session {
         rest: Option<&Key>,
     ) -> sqlx::Result<bool> {
         let updated = sqlx::query!(
-            "UPDATE uploads SET size = $3, hash_state = $4, rest_key = $5, updated_at = now()
+            "UPDATE uploads
+             SET size = $3, algorithm = $4, hash_state = $5, rest_key = $6, updated_at = now()
              WHERE id = $1 AND size = $2",
             self.id,
             self.size as i64,
             size as i64,
+            hasher.algorithm().as_str(),
             hasher.state(),
             rest.map(Key::as_str)
         )
@@ -487,6 +510,13 @@ impl Session {
     }
 }
 
+fn mismatch() -> Error {
+    Error::new(
+        Code::DigestInvalid,
+        "the digest isn't that of the bytes uploaded",
+    )
+}
+
 fn changed() -> Error {
     Error::new(
         Code::BlobUploadInvalid,
@@ -499,6 +529,24 @@ fn parse_key(key: &str) -> anyhow::Result<Key> {
     Key::parse(key).ok_or_else(|| anyhow!("{key:?} is not the key of an object"))
 }
 
+/// The next bytes of a request body, or nothing at its end. A client that
+/// sends nothing for as long as `patience` is not waited for any longer:
+/// the error is `408`.
+async fn next_chunk(body: &mut BodyDataStream, patience: Duration) -> Result<Option<Bytes>, Error> {
+    match timeout(patience, body.next()).await {
+        Ok(Some(Ok(chunk))) => Ok(Some(chunk)),
+        Ok(Some(Err(_))) => Err(Error::new(
+            Code::BlobUploadInvalid,
+            "the request body ended early",
+        )),
+        Ok(None) => Ok(None),
+        Err(_) => Err(
+            Error::new(Code::BlobUploadInvalid, "the request body stopped arriving")
+                .with_status(StatusCode::REQUEST_TIMEOUT),
+        ),
+    }
+}
+
 /// Reads an object into memory.
 async fn fetch(store: &Store, key: &Key) -> anyhow::Result<BytesMut> {
     let mut object = store.get(key, None).await?;
@@ -509,6 +557,16 @@ async fn fetch(store: &Store, key: &Key) -> anyhow::Result<BytesMut> {
     Ok(data)
 }
 
+/// The digest that `algorithm` gives the object at `key`.
+async fn digest_of(store: &Store, key: &Key, algorithm: Algorithm) -> anyhow::Result<Digest> {
+    let mut object = store.get(key, None).await?;
+    let mut hasher = Hasher::new(algorithm);
+    while let Some(piece) = object.try_next().await? {
+        hasher.update(&piece);
+    }
+    Ok(hasher.finish())
+}
+
 /// Gives `data` to `hasher` on a thread that may block, since a part takes
 /// a while to hash.
 async fn hash(mut hasher: Hasher, data: Bytes) -> anyhow::Result<Hasher> {
@@ -517,4 +575,43 @@ async fn hash(mut hasher: Hasher, data: Bytes) -> anyhow::Result<Hasher> {
         hasher
     });
     hashing.await.context("hashing a chunk")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use futures_util::stream;
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn gives_up_a_body_that_stops_arriving() {
+        let sent = stream::iter([Ok::<_, io::Error>(Bytes::from_static(b"chunk"))]);
+        let mut body = Body::from_stream(sent.chain(stream::pending())).into_data_stream();
+
+        let chunk = next_chunk(&mut body, IDLE_LIMIT).await.unwrap();
+        assert_eq!(chunk.as_deref(), Some(&b"chunk"[..]));
+        let error = next_chunk(&mut body, IDLE_LIMIT).await.unwrap_err();
+        assert_eq!(
+            (error.status(), error.code()),
+            (StatusCode::REQUEST_TIMEOUT, Code::BlobUploadInvalid)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn tells_the_end_of_a_body_from_one_that_was_cut_off() {
+        let whole = stream::iter([Ok::<_, io::Error>(Bytes::from_static(b"chunk"))]);
+        let mut body = Body::from_stream(whole).into_data_stream();
+        assert!(next_chunk(&mut body, IDLE_LIMIT).await.unwrap().is_some());
+        assert!(next_chunk(&mut body, IDLE_LIMIT).await.unwrap().is_none());
+
+        let cut_off = stream::iter([Err::<Bytes, _>(io::Error::other("reset"))]);
+        let mut body = Body::from_stream(cut_off).into_data_stream();
+        let error = next_chunk(&mut body, IDLE_LIMIT).await.unwrap_err();
+        assert_eq!(
+            (error.status(), error.code()),
+            (StatusCode::BAD_REQUEST, Code::BlobUploadInvalid)
+        );
+    }
 }

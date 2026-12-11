@@ -5,6 +5,7 @@ mod linger;
 use std::future::{Future, IntoFuture};
 use std::io;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -12,7 +13,7 @@ use axum::Router;
 use axum::routing::get;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
@@ -40,6 +41,9 @@ pub struct AppState {
     pub max_name_len: usize,
     /// The size in bytes of the parts a large blob is uploaded in.
     pub part_size: u64,
+    /// A permit for each request that may bring the bytes of a blob at a
+    /// time.
+    pub uploads: Arc<Semaphore>,
 }
 
 /// A server that has migrated its database and bound its listen address.
@@ -59,6 +63,7 @@ impl Server {
             store,
             max_name_len: RepoName::max_len(&config.external_url),
             part_size: config.storage.part_size,
+            uploads: Arc::new(Semaphore::new(config.max_concurrent_uploads)),
         };
 
         let listener = TcpListener::bind(config.listen)

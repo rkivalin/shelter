@@ -134,6 +134,44 @@ fn range(first: usize, chunk: &[u8]) -> String {
     format!("{first}-{}", first + chunk.len() - 1)
 }
 
+/// Sends `data` as a whole blob in the `POST` that would open a session.
+async fn post_blob(
+    server: &TestServer,
+    repo: &str,
+    digest: &str,
+    data: impl Into<Body>,
+) -> Response {
+    client()
+        .post(format!(
+            "{}/v2/{repo}/blobs/uploads/?digest={digest}",
+            server.url
+        ))
+        .body(data)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn get(server: &TestServer, location: &str) -> Response {
+    let request = client().get(format!("{}{location}", server.url));
+    request.send().await.unwrap()
+}
+
+async fn delete(server: &TestServer, location: &str) -> Response {
+    let request = client().delete(format!("{}{location}", server.url));
+    request.send().await.unwrap()
+}
+
+/// A body that is sent piece by piece, as the test hands the pieces over.
+/// It ends when the sender is dropped, and is cut off by an error.
+fn fed() -> (mpsc::Sender<io::Result<Bytes>>, Body) {
+    let (pieces, body) = mpsc::channel(1);
+    let body = stream::unfold(body, |mut body| async {
+        body.recv().await.map(|piece| (piece, body))
+    });
+    (pieces, Body::wrap_stream(body))
+}
+
 /// Sends a request the way a client does that reads nothing of the answer
 /// until all of the request is out, and returns the answer up to its body.
 async fn send_then_read(server: &TestServer, head: &str, body: &[u8]) -> io::Result<String> {
@@ -197,6 +235,45 @@ async fn session(db: &PgPool, location: &str) -> Option<Session> {
         parts: parts.into_iter().map(|size| size as usize).collect(),
         rest: row.rest_key,
     })
+}
+
+/// The number of sessions there are.
+async fn sessions(db: &PgPool) -> i64 {
+    sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM uploads"#)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+/// Whether a request has the session to itself.
+async fn is_claimed(db: &PgPool, location: &str) -> bool {
+    sqlx::query_scalar!(
+        r#"SELECT coalesce(claimed_until > now(), false) AS "claimed!" FROM uploads WHERE id = $1"#,
+        id_of(location)
+    )
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+/// Waits until `met` is true of the database.
+async fn eventually(what: &str, met: impl AsyncFn() -> bool) {
+    let waiting = async {
+        while !met().await {
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(Duration::from_secs(60), waiting)
+        .await
+        .unwrap_or_else(|_| panic!("{what}"));
+}
+
+/// Whether the store still takes parts for a multipart upload.
+async fn takes_parts(multipart: &(String, String)) -> bool {
+    let (key, upload) = multipart;
+    let key = Key::parse(key).unwrap();
+    let part = Bytes::from_static(b"more");
+    dev_store().put_part(&key, upload, 2, part).await.is_ok()
 }
 
 /// The size and the object key of a blob.
@@ -594,19 +671,11 @@ async fn discards_an_upload_that_does_not_have_the_digest_it_is_closed_with(db: 
     let data = content(10, 5 * MIB);
     let location = start(&server, REPO).await;
     patch(&server, &location, data).await;
-    let (key, upload) = session(&db, &location).await.unwrap().multipart.unwrap();
+    let multipart = session(&db, &location).await.unwrap().multipart.unwrap();
     let response = put(&server, &location, &wrong_digest, "one more chunk").await;
     assert_eq!(failure(response).await, digest_invalid);
     assert_eq!(session(&db, &location).await, None);
-    let aborted = dev_store()
-        .put_part(
-            &Key::parse(&key).unwrap(),
-            &upload,
-            2,
-            Bytes::from_static(b"more"),
-        )
-        .await;
-    assert!(aborted.is_err());
+    assert!(!takes_parts(&multipart).await);
 
     assert_eq!(blob(&db, &wrong_digest).await, None);
     assert_eq!(queue(&db).await, [rest.as_str()]);
@@ -726,43 +795,308 @@ async fn hashes_a_blob_with_the_algorithm_the_post_names(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn does_not_yet_close_an_upload_with_a_digest_of_the_other_algorithm(db: PgPool) {
-    let server = TestServer::start(&db).await;
-    let data = content(14, 1000);
-    let location = start(&server, REPO).await;
-    patch(&server, &location, data.clone()).await;
+async fn hashes_with_the_algorithm_of_the_digest_that_closes_a_session_with_no_bytes(db: PgPool) {
+    let server = TestServer::start_with(small_parts(&db)).await;
+    let data = content(14, 12 * MIB);
+    let digest = sha512(&data);
 
-    let response = put(&server, &location, &sha512(&data), "").await;
+    let location = start(&server, REPO).await;
+    let response = put(
+        &server,
+        &location,
+        &sha512(&data[..1000]),
+        data[..1000].to_vec(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let response = post(&server, REPO, "?digest-algorithm=sha512").await;
+    let location = location_of(&response);
+    let response = put(
+        &server,
+        &location,
+        &sha256(&data[..1000]),
+        data[..1000].to_vec(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert!(queue(&db).await.is_empty());
+
+    // The row has to say so once a part is counted, for the request that
+    // goes on after this one.
+    let location = start(&server, REPO).await;
+    let (pieces, body) = fed();
+    let request = client()
+        .put(format!("{}{location}?digest={digest}", server.url))
+        .body(body)
+        .send();
+    let cut_off = async {
+        let sent = Bytes::copy_from_slice(&data[..11 * MIB]);
+        pieces.send(Ok(sent)).await.unwrap();
+        eventually("the server never counted the first part", async || {
+            session(&db, &location).await.unwrap().size > 0
+        })
+        .await;
+        pieces.send(Err(io::Error::other("cut off"))).await.unwrap();
+    };
+    let (response, ()) = tokio::join!(request, cut_off);
+    assert!(response.is_err());
+    eventually("the request never let go of the session", async || {
+        !is_claimed(&db, &location).await
+    })
+    .await;
+    let stored = session(&db, &location).await.unwrap();
     assert_eq!(
-        failure(response).await,
-        (StatusCode::NOT_IMPLEMENTED, "UNSUPPORTED".to_owned())
+        (stored.size, stored.algorithm.as_str()),
+        (5 * MIB, "sha512")
     );
 
-    let response = put(&server, &location, &sha256(&data), "").await;
+    let response = put_at(&server, &location, &digest, 5 * MIB, &data[5 * MIB..]).await;
     assert_eq!(response.status(), StatusCode::CREATED);
+    let (size, key) = blob(&db, &digest).await.unwrap();
+    assert_eq!(size, data.len());
+    assert!(object(&key).await == data);
     sweep(&db).await;
 }
 
 #[sqlx::test(migrations = false)]
-async fn opens_a_session_whatever_else_the_post_asks_for(db: PgPool) {
-    let server = TestServer::start(&db).await;
-    let data = content(15, 1000);
-    let digest = sha256(&data);
+async fn reads_a_blob_back_to_check_a_digest_of_the_other_algorithm(db: PgPool) {
+    let server = TestServer::start_with(small_parts(&db)).await;
+    let data = content(15, 5 * MIB + 1500);
 
-    for query in [
-        format!("?digest={digest}"),
-        format!("?mount={digest}&from=library/other"),
+    // The rest object as it is.
+    let whole = &data[..1000];
+    let location = start(&server, REPO).await;
+    patch(&server, &location, whole.to_vec()).await;
+    let rest = session(&db, &location).await.unwrap().rest.unwrap();
+    let response = put(&server, &location, &sha512(whole), "").await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(
+        response.headers()["docker-content-digest"],
+        sha512(whole).as_str()
+    );
+    assert_eq!(blob(&db, &sha512(whole)).await, Some((1000, rest)));
+    assert_eq!(session(&db, &location).await, None);
+    assert!(queue(&db).await.is_empty());
+
+    // The rest object and a last chunk, in a new object.
+    let whole = &data[..1500];
+    let location = start(&server, REPO).await;
+    patch(&server, &location, whole[..1000].to_vec()).await;
+    let rest = session(&db, &location).await.unwrap().rest.unwrap();
+    let response = put(&server, &location, &sha512(whole), whole[1000..].to_vec()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let (size, key) = blob(&db, &sha512(whole)).await.unwrap();
+    assert_eq!(size, 1500);
+    assert_eq!(object(&key).await, whole);
+    assert_eq!(queue(&db).await, [rest.as_str()]);
+
+    // A multipart upload.
+    let location = start(&server, REPO).await;
+    patch(&server, &location, data[..5 * MIB].to_vec()).await;
+    let (multipart_key, _) = session(&db, &location).await.unwrap().multipart.unwrap();
+    let response = put(&server, &location, &sha512(&data), data[5 * MIB..].to_vec()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(
+        blob(&db, &sha512(&data)).await,
+        Some((data.len(), multipart_key.clone()))
+    );
+    assert!(object(&multipart_key).await == data);
+    assert_eq!(queue(&db).await.len(), 1);
+    sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn deletes_the_object_it_read_back_when_the_digest_is_not_its_own(db: PgPool) {
+    let server = TestServer::start_with(small_parts(&db)).await;
+    let data = content(21, 5 * MIB);
+    let wrong_digest = sha512(b"something else");
+    let digest_invalid = (StatusCode::BAD_REQUEST, "DIGEST_INVALID".to_owned());
+
+    let location = start(&server, REPO).await;
+    patch(&server, &location, data[..1000].to_vec()).await;
+    let rest = session(&db, &location).await.unwrap().rest.unwrap();
+    let response = put(&server, &location, &wrong_digest, "").await;
+    assert_eq!(failure(response).await, digest_invalid);
+    assert_eq!(session(&db, &location).await, None);
+    assert_eq!(queue(&db).await, [rest.as_str()]);
+
+    let location = start(&server, REPO).await;
+    patch(&server, &location, data[..1000].to_vec()).await;
+    let second_rest = session(&db, &location).await.unwrap().rest.unwrap();
+    let response = put(&server, &location, &wrong_digest, "a last chunk").await;
+    assert_eq!(failure(response).await, digest_invalid);
+    assert_eq!(session(&db, &location).await, None);
+    let queued = queue(&db).await;
+    assert_eq!(queued.len(), 3);
+    assert!(queued.contains(&second_rest));
+
+    let location = start(&server, REPO).await;
+    patch(&server, &location, data.clone()).await;
+    let (multipart_key, _) = session(&db, &location).await.unwrap().multipart.unwrap();
+    let response = put(&server, &location, &wrong_digest, "").await;
+    assert_eq!(failure(response).await, digest_invalid);
+    assert_eq!(session(&db, &location).await, None);
+    assert!(queue(&db).await.contains(&multipart_key));
+    assert!(object(&multipart_key).await == data);
+
+    assert_eq!(blob(&db, &wrong_digest).await, None);
+    sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn takes_a_blob_in_the_post_alone(db: PgPool) {
+    let server = TestServer::start_with(small_parts(&db)).await;
+
+    for (data, digest) in [
+        (content(22, 100_000), sha256(&content(22, 100_000))),
+        (content(23, 1000), sha512(&content(23, 1000))),
+        (content(24, 11 * MIB), sha256(&content(24, 11 * MIB))),
+        (vec![], sha256(b"")),
     ] {
-        let response = client()
-            .post(format!("{}/v2/{REPO}/blobs/uploads/{query}", server.url))
-            .body(data.clone())
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::ACCEPTED, "{query}");
-        assert_eq!(session(&db, &location_of(&response)).await.unwrap().size, 0);
+        let response = post_blob(&server, REPO, &digest, streamed(&data)).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert_eq!(
+            response.headers()[LOCATION],
+            format!("/v2/library/app/blobs/{digest}").as_str()
+        );
+        assert_eq!(response.headers()["docker-content-digest"], digest.as_str());
+        assert_eq!(response.text().await.unwrap(), "");
+
+        let (size, key) = blob(&db, &digest).await.unwrap();
+        assert_eq!(size, data.len());
+        assert!(object(&key).await == data);
+        assert!(is_linked(&db, REPO, &digest).await);
     }
-    assert_eq!(blob(&db, &digest).await, None);
+    assert_eq!(sessions(&db).await, 0);
+    assert!(queue(&db).await.is_empty());
+    sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn leaves_no_session_behind_a_post_that_fails_to_bring_its_blob(db: PgPool) {
+    let server = TestServer::start_with(small_parts(&db)).await;
+    let data = content(25, 11 * MIB);
+    let digest_invalid = (StatusCode::BAD_REQUEST, "DIGEST_INVALID".to_owned());
+
+    let response = post_blob(&server, REPO, &sha256(b"something else"), "a blob").await;
+    assert_eq!(failure(response).await, digest_invalid);
+    let response = post_blob(&server, REPO, "sha256:0123", "a blob").await;
+    assert_eq!(failure(response).await, digest_invalid);
+    let response = post_blob(&server, REPO, &sha256(b"a blob"), "").await;
+    assert_eq!(failure(response).await, digest_invalid);
+    assert_eq!(sessions(&db).await, 0);
+
+    let (pieces, body) = fed();
+    let request = client()
+        .post(format!(
+            "{}/v2/{REPO}/blobs/uploads/?digest={}",
+            server.url,
+            sha256(&data)
+        ))
+        .body(body)
+        .send();
+    let cut_off = async {
+        pieces.send(Ok(data.clone().into())).await.unwrap();
+        eventually("the server never counted the first part", async || {
+            sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM upload_parts"#)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+                > 0
+        })
+        .await;
+        let multipart =
+            sqlx::query!(r#"SELECT multipart_key AS "key!", multipart_id AS "id!" FROM uploads"#)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        pieces.send(Err(io::Error::other("cut off"))).await.unwrap();
+        (multipart.key, multipart.id)
+    };
+    let (response, multipart) = tokio::join!(request, cut_off);
+    assert!(response.is_err());
+    eventually("the session of the request was never ended", async || {
+        sessions(&db).await == 0
+    })
+    .await;
+    assert!(!takes_parts(&multipart).await);
+
+    assert_eq!(blob(&db, &sha256(&data)).await, None);
+    assert!(queue(&db).await.is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn mounts_a_blob_that_another_repository_has(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let data = content(26, 1000);
+    let digest = sha512(&data);
+    let response = post_blob(&server, "library/other", &digest, data).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let stored = blob(&db, &digest).await.unwrap();
+
+    for target in [REPO, "library/new", REPO, "library/other"] {
+        let query = format!("?mount={digest}&from=library/other");
+        let response = post(&server, target, &query).await;
+        assert_eq!(response.status(), StatusCode::CREATED, "{target}");
+        assert_eq!(
+            response.headers()[LOCATION],
+            format!("/v2/{target}/blobs/{digest}").as_str()
+        );
+        assert_eq!(response.headers()["docker-content-digest"], digest.as_str());
+        assert_eq!(response.text().await.unwrap(), "");
+        assert!(is_linked(&db, target, &digest).await, "{target}");
+    }
+    assert_eq!(blob(&db, &digest).await.unwrap(), stored);
+    assert_eq!(sessions(&db).await, 0);
+
+    // A mount tells that the blob is in use, as a push of it does.
+    sqlx::query!("UPDATE repo_blobs SET orphaned_at = now()")
+        .execute(&db)
+        .await
+        .unwrap();
+    let query = format!("?mount={digest}&from=library/other");
+    let response = post(&server, REPO, &query).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert!(is_linked(&db, REPO, &digest).await);
+    assert!(!is_linked(&db, "library/other", &digest).await);
+    assert!(queue(&db).await.is_empty());
+    sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn opens_a_session_for_a_blob_it_can_not_mount(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let data = content(27, 1000);
+    let digest = sha512(&data);
+    let response = post_blob(&server, "library/other", &digest, data.clone()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    for (query, algorithm) in [
+        (format!("?mount={digest}&from=library/empty"), "sha512"),
+        (format!("?mount={digest}&from=Library/Other"), "sha512"),
+        (format!("?mount={digest}"), "sha512"),
+        (
+            format!("?mount={}&from=library/other", sha256(&data)),
+            "sha256",
+        ),
+        (
+            format!("?mount={digest}&from=library/empty&digest-algorithm=sha256"),
+            "sha256",
+        ),
+    ] {
+        let response = post(&server, REPO, &query).await;
+        assert_eq!(response.status(), StatusCode::ACCEPTED, "{query}");
+        assert_eq!(response.headers()["oci-chunk-min-length"], "5242880");
+        let stored = session(&db, &location_of(&response)).await.unwrap();
+        assert_eq!((stored.size, stored.algorithm.as_str()), (0, algorithm));
+    }
+    assert!(!is_linked(&db, REPO, &digest).await);
+
+    let response = post(&server, REPO, "?mount=sha256:0123&from=library/other").await;
+    assert_eq!(
+        failure(response).await,
+        (StatusCode::BAD_REQUEST, "DIGEST_INVALID".to_owned())
+    );
 
     let response = client()
         .post(format!("{}/v2/{REPO}/blobs/uploads", server.url))
@@ -770,6 +1104,245 @@ async fn opens_a_session_whatever_else_the_post_asks_for(db: PgPool) {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);
+    sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn opens_a_session_when_the_blob_to_mount_is_deleted_meanwhile(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let data = content(28, 1000);
+    let digest = sha256(&data);
+    let response = post_blob(&server, "library/other", &digest, data).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let (_, key) = blob(&db, &digest).await.unwrap();
+    start(&server, REPO).await;
+
+    let mut collector = db.begin().await.unwrap();
+    sqlx::query!("SELECT FROM blobs WHERE digest = $1 FOR UPDATE", digest)
+        .execute(&mut *collector)
+        .await
+        .unwrap();
+    let collect = async {
+        held_up(&db).await;
+        sqlx::query!("DELETE FROM repo_blobs WHERE digest = $1", digest)
+            .execute(&mut *collector)
+            .await
+            .unwrap();
+        sqlx::query!("DELETE FROM blobs WHERE digest = $1", digest)
+            .execute(&mut *collector)
+            .await
+            .unwrap();
+        collector.commit().await.unwrap();
+    };
+    let query = format!("?mount={digest}&from=library/other");
+    let (response, ()) = tokio::join!(post(&server, REPO, &query), collect);
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+
+    assert_eq!(session(&db, &location_of(&response)).await.unwrap().size, 0);
+    assert!(!is_linked(&db, REPO, &digest).await);
+    dev_store()
+        .delete(&Key::parse(&key).unwrap())
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+async fn tells_how_many_bytes_a_session_has(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let location = start(&server, REPO).await;
+
+    let response = get(&server, &location).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(response.headers()[LOCATION], location.as_str());
+    assert_eq!(response.headers()[RANGE], "0-0");
+    assert_eq!(response.text().await.unwrap(), "");
+
+    patch(&server, &location, content(29, 1000)).await;
+    let response = get(&server, &location).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(response.headers()[RANGE], "0-999");
+    let request = client().head(format!("{}{location}", server.url));
+    let response = request.send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(response.headers()[LOCATION], location.as_str());
+    assert_eq!(response.headers()[RANGE], "0-999");
+
+    for location in [
+        format!("/v2/{REPO}/blobs/uploads/{}", Uuid::new_v4()),
+        format!("/v2/{REPO}/blobs/uploads/not-an-id"),
+        location.replace(REPO, "library/other"),
+    ] {
+        assert_eq!(
+            failure(get(&server, &location).await).await,
+            (StatusCode::NOT_FOUND, "BLOB_UPLOAD_UNKNOWN".to_owned()),
+            "{location}"
+        );
+    }
+    sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn discards_what_a_canceled_upload_has_taken(db: PgPool) {
+    let server = TestServer::start_with(small_parts(&db)).await;
+    let data = content(30, 5 * MIB + 1000);
+    let unknown = (StatusCode::NOT_FOUND, "BLOB_UPLOAD_UNKNOWN".to_owned());
+
+    let location = start(&server, REPO).await;
+    let response = delete(&server, &location).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(response.text().await.unwrap(), "");
+    assert_eq!(session(&db, &location).await, None);
+
+    let location = start(&server, REPO).await;
+    patch(&server, &location, data[..5 * MIB].to_vec()).await;
+    patch(&server, &location, data[5 * MIB..].to_vec()).await;
+    let stored = session(&db, &location).await.unwrap();
+    assert_eq!(stored.parts, [5 * MIB]);
+    let response = delete(&server, &location).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(session(&db, &location).await, None);
+    assert_eq!(queue(&db).await, [stored.rest.unwrap()]);
+    assert!(!takes_parts(&stored.multipart.unwrap()).await);
+
+    assert_eq!(failure(delete(&server, &location).await).await, unknown);
+    assert_eq!(failure(get(&server, &location).await).await, unknown);
+    let response = patch(&server, &location, data[..1000].to_vec()).await;
+    assert_eq!(failure(response).await, unknown);
+    for location in [
+        format!("/v2/{REPO}/blobs/uploads/{}", Uuid::new_v4()),
+        format!("/v2/{REPO}/blobs/uploads/not-an-id"),
+    ] {
+        assert_eq!(failure(delete(&server, &location).await).await, unknown);
+    }
+
+    let location = start(&server, REPO).await;
+    let response = delete(&server, &location.replace(REPO, "library/other")).await;
+    assert_eq!(failure(response).await, unknown);
+    assert_eq!(session(&db, &location).await.unwrap().size, 0);
+    sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn keeps_a_session_to_one_request_at_a_time(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let data = content(31, 1000);
+    let digest = sha256(&data);
+    let claimed = (StatusCode::CONFLICT, "BLOB_UPLOAD_INVALID".to_owned());
+    let location = start(&server, REPO).await;
+
+    let (pieces, body) = fed();
+    let request = client()
+        .patch(format!("{}{location}", server.url))
+        .body(body)
+        .send();
+    let meanwhile = async {
+        pieces.send(Ok(data[..500].to_vec().into())).await.unwrap();
+        eventually("the request never claimed the session", async || {
+            is_claimed(&db, &location).await
+        })
+        .await;
+
+        let response = patch(&server, &location, data.clone()).await;
+        assert_eq!(failure(response).await, claimed);
+        let response = put(&server, &location, &digest, "").await;
+        assert_eq!(failure(response).await, claimed);
+        assert_eq!(failure(delete(&server, &location).await).await, claimed);
+        let response = get(&server, &location).await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_eq!(response.headers()[RANGE], "0-0");
+
+        pieces.send(Ok(data[500..].to_vec().into())).await.unwrap();
+        drop(pieces);
+    };
+    let (response, ()) = tokio::join!(request, meanwhile);
+    let response = response.unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    assert_eq!(response.headers()[RANGE], "0-999");
+    assert!(!is_claimed(&db, &location).await);
+
+    let response = put(&server, &location, &digest, "").await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let (_, key) = blob(&db, &digest).await.unwrap();
+    assert_eq!(object(&key).await, data);
+    sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn goes_on_with_a_session_whose_claim_has_run_out(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let data = content(32, 1000);
+    let location = start(&server, REPO).await;
+    let claim = async |until: &str| {
+        sqlx::query!(
+            "UPDATE uploads SET claim = gen_random_uuid(), claimed_until = now() + $2::text::interval
+             WHERE id = $1",
+            id_of(&location),
+            until
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+    };
+
+    claim("1 minute").await;
+    let response = patch(&server, &location, data.clone()).await;
+    assert_eq!(
+        failure(response).await,
+        (StatusCode::CONFLICT, "BLOB_UPLOAD_INVALID".to_owned())
+    );
+    assert_eq!(session(&db, &location).await.unwrap().size, 0);
+
+    claim("-1 second").await;
+    let response = patch(&server, &location, data.clone()).await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    assert!(!is_claimed(&db, &location).await);
+    let response = put(&server, &location, &sha256(&data), "").await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn makes_an_upload_wait_while_as_many_run_as_it_takes_at_a_time(db: PgPool) {
+    let mut config = dev_config(&db);
+    config.max_concurrent_uploads = 1;
+    let server = TestServer::start_with(config).await;
+    let (running, waiting, other) = (
+        start(&server, REPO).await,
+        start(&server, REPO).await,
+        start(&server, REPO).await,
+    );
+
+    let (pieces, body) = fed();
+    let first = client()
+        .patch(format!("{}{running}", server.url))
+        .body(body)
+        .send();
+    let rest = async {
+        pieces.send(Ok(Bytes::from_static(b"one"))).await.unwrap();
+        eventually("the first request never claimed its session", async || {
+            is_claimed(&db, &running).await
+        })
+        .await;
+
+        let mut second = Box::pin(patch(&server, &waiting, "two"));
+        let held_up = timeout(Duration::from_millis(300), &mut second).await;
+        assert!(held_up.is_err());
+        assert_eq!(session(&db, &waiting).await.unwrap().size, 0);
+
+        // A request that brings no bytes needs no turn.
+        let response = get(&server, &waiting).await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let response = put(&server, &other, &sha256(b""), "").await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+
+        drop(pieces);
+        second.await
+    };
+    let (first, second) = tokio::join!(first, rest);
+    assert_eq!(first.unwrap().status(), StatusCode::ACCEPTED);
+    assert_eq!(second.status(), StatusCode::ACCEPTED);
+    assert_eq!(session(&db, &waiting).await.unwrap().size, 3);
+    sweep(&db).await;
 }
 
 #[sqlx::test(migrations = false)]
@@ -856,25 +1429,26 @@ async fn goes_on_after_a_request_that_was_cut_off(db: PgPool) {
     let digest = sha256(&data);
     let location = start(&server, REPO).await;
 
-    let (pieces, body) = mpsc::channel::<io::Result<Bytes>>(1);
-    let body = stream::unfold(body, |mut body| async {
-        body.recv().await.map(|piece| (piece, body))
-    });
+    let (pieces, body) = fed();
     let request = client()
         .patch(format!("{}{location}", server.url))
-        .body(Body::wrap_stream(body))
+        .body(body)
         .send();
     let cut_off = async {
         let sent = Bytes::copy_from_slice(&data[..11 * MIB]);
         pieces.send(Ok(sent)).await.unwrap();
-        while session(&db, &location).await.unwrap().size == 0 {
-            sleep(Duration::from_millis(10)).await;
-        }
+        eventually("the server never counted the first part", async || {
+            session(&db, &location).await.unwrap().size > 0
+        })
+        .await;
         pieces.send(Err(io::Error::other("cut off"))).await.unwrap();
     };
-    let (response, cut) = tokio::join!(request, timeout(Duration::from_secs(60), cut_off));
-    cut.expect("the server never counted the first part");
+    let (response, ()) = tokio::join!(request, cut_off);
     assert!(response.is_err());
+    eventually("the request never let go of the session", async || {
+        !is_claimed(&db, &location).await
+    })
+    .await;
     let stored = session(&db, &location).await.unwrap();
     assert_eq!((stored.size, &stored.parts), (5 * MIB, &vec![5 * MIB]));
 
@@ -904,30 +1478,37 @@ async fn refuses_a_request_that_another_one_got_ahead_of(db: PgPool) {
 
     for closing in [false, true] {
         let location = start(&server, REPO).await;
-        let mut other = db.begin().await.unwrap();
-        sqlx::query!(
-            "UPDATE uploads SET size = 1 WHERE id = $1",
-            id_of(&location)
-        )
-        .execute(&mut *other)
-        .await
-        .unwrap();
-        let request = async {
-            if closing {
-                put(&server, &location, &digest, data.clone()).await
-            } else {
-                patch(&server, &location, data.clone()).await
-            }
+        let (pieces, body) = fed();
+        let request = match closing {
+            false => client().patch(format!("{}{location}", server.url)),
+            true => client().put(format!("{}{location}?digest={digest}", server.url)),
         };
+        let request = request.body(body).send();
         let get_ahead = async {
-            held_up(&db).await;
-            other.commit().await.unwrap();
+            eventually("the request never claimed the session", async || {
+                is_claimed(&db, &location).await
+            })
+            .await;
+            sqlx::query!(
+                "UPDATE uploads SET size = 1 WHERE id = $1",
+                id_of(&location)
+            )
+            .execute(&db)
+            .await
+            .unwrap();
+            pieces.send(Ok(data.clone().into())).await.unwrap();
+            drop(pieces);
         };
         let (response, ()) = tokio::join!(request, get_ahead);
-        assert_eq!(failure(response).await, conflict, "closing: {closing}");
+        assert_eq!(
+            failure(response.unwrap()).await,
+            conflict,
+            "closing: {closing}"
+        );
 
         let stored = session(&db, &location).await.unwrap();
         assert_eq!((stored.size, stored.rest), (1, None));
+        assert!(!is_claimed(&db, &location).await);
     }
     assert_eq!(blob(&db, &digest).await, None);
     let spare = queue(&db).await;

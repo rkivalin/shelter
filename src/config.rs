@@ -3,6 +3,7 @@
 use std::fmt;
 use std::fs;
 use std::net::SocketAddr;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -12,6 +13,8 @@ use url::Url;
 use crate::storage::MIN_PART_SIZE;
 
 const DEFAULT_PART_SIZE: u64 = 16 * 1024 * 1024;
+
+const DEFAULT_MAX_CONCURRENT_UPLOADS: NonZeroU32 = NonZeroU32::new(16).unwrap();
 
 /// The largest `part_size`. S3 takes parts of up to 5 GiB, and the last part
 /// of a blob can be almost `MIN_PART_SIZE` larger than `part_size`.
@@ -25,6 +28,9 @@ pub struct Config {
     pub listen: SocketAddr,
     /// The URL clients reach the registry at. It has no path.
     pub external_url: Url,
+    /// The most requests that bring the bytes of a blob at a time. Each of
+    /// them holds up to a part of the blob in memory.
+    pub max_concurrent_uploads: usize,
     /// The PostgreSQL database.
     pub database: Database,
     /// The object store that holds the blobs.
@@ -104,6 +110,7 @@ impl Config {
         Ok(Self {
             listen: file.listen,
             external_url: file.external_url,
+            max_concurrent_uploads: file.max_concurrent_uploads.get() as usize,
             database: Database {
                 url: Secret::new(url),
             },
@@ -165,6 +172,8 @@ struct ConfigFile {
     listen: SocketAddr,
     #[serde(deserialize_with = "bare_url")]
     external_url: Url,
+    #[serde(default = "default_max_concurrent_uploads")]
+    max_concurrent_uploads: NonZeroU32,
     database: DatabaseSection,
     storage: StorageSection,
 }
@@ -191,6 +200,10 @@ struct StorageSection {
 
 fn default_part_size() -> u64 {
     DEFAULT_PART_SIZE
+}
+
+fn default_max_concurrent_uploads() -> NonZeroU32 {
+    DEFAULT_MAX_CONCURRENT_UPLOADS
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -313,6 +326,7 @@ mod tests {
         assert_eq!(credentials.access_key_id, "key-id");
         assert_eq!(credentials.secret_access_key.expose(), "s3-secret");
         assert_eq!(config.storage.part_size, 16 * 1024 * 1024);
+        assert_eq!(config.max_concurrent_uploads, 16);
     }
 
     #[test]
@@ -363,6 +377,19 @@ mod tests {
         ] {
             let config = CONFIG.replace("https://registry.example.com", url);
             assert!(load(&dir(&config)).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn reads_the_number_of_uploads_at_a_time() {
+        let uploads = |value: &str| {
+            let config = format!("max_concurrent_uploads = {value}\n{CONFIG}");
+            load(&dir(&config)).map(|config| config.max_concurrent_uploads)
+        };
+        assert_eq!(uploads("1").unwrap(), 1);
+        assert_eq!(uploads("64").unwrap(), 64);
+        for value in ["0", "-1", "1.5", "\"16\"", "4294967296"] {
+            assert!(uploads(value).is_err(), "{value}");
         }
     }
 

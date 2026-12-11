@@ -2,7 +2,7 @@
 
 mod endpoint;
 mod error;
-mod uploads;
+pub mod uploads;
 
 use axum::Router;
 use axum::body::HttpBody;
@@ -81,6 +81,10 @@ async fn respond(state: AppState, request: Request) -> Result<Response, Error> {
         (Endpoint::Upload { name, id }, &Method::PUT) => {
             uploads::finish(&state, &name, &id, request).await
         }
+        (Endpoint::Upload { name, id }, &Method::DELETE) => {
+            uploads::cancel(&state, &name, &id).await
+        }
+        (Endpoint::Upload { name, id }, _) => uploads::status(&state, &name, &id).await,
         _ => Err(
             Error::new(Code::Unsupported, "shelter doesn't have this endpoint yet")
                 .with_status(StatusCode::NOT_IMPLEMENTED),

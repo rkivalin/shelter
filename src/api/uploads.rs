@@ -1,19 +1,29 @@
 //! Blob uploads: the requests that open an upload session, add to it and
-//! make a blob of it.
+//! make a blob of it, and the ones that get a blob without a session.
 
+pub mod claim;
 mod session;
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::HttpBody;
 use axum::extract::Request;
-use axum::http::header::{CONTENT_LENGTH, CONTENT_RANGE, LOCATION, RANGE};
+use axum::http::header::{CONTENT_LENGTH, CONTENT_RANGE, LOCATION, RANGE, RETRY_AFTER};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use sqlx::PgPool;
+use sqlx::error::ErrorKind;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::timeout;
 use url::form_urlencoded;
 use uuid::Uuid;
 
+use self::claim::Claim;
 use self::session::Session;
 use super::endpoint::parse_digest;
 use super::{Code, DOCKER_CONTENT_DIGEST, Error};
-use crate::name::{Algorithm, RepoName};
+use crate::name::{Algorithm, Digest, RepoName};
 use crate::server::AppState;
 use crate::storage::MIN_PART_SIZE;
 
@@ -21,21 +31,48 @@ use crate::storage::MIN_PART_SIZE;
 /// isn't the last of its blob.
 const OCI_CHUNK_MIN_LENGTH: HeaderName = HeaderName::from_static("oci-chunk-min-length");
 
+/// How long a request waits for its turn when as many uploads are running
+/// as the server takes at a time.
+const SLOT_WAIT: Duration = Duration::from_secs(30);
+
 /// `POST /v2/<name>/blobs/uploads/` opens a session, and creates the
-/// repository if it isn't there. `?digest-algorithm=` chooses the hash of
-/// the blob. A digest or a blob to mount is not looked at: the client gets
-/// a session to upload to, as the spec has it for a registry that takes
-/// neither.
+/// repository if it isn't there. Two kinds of request get a blob at once
+/// and no session:
+///
+/// - `?digest=<digest>` with the blob as the body. The blob has to have the
+///   digest, or the answer is `DIGEST_INVALID`.
+/// - `?mount=<digest>&from=<other name>`, when the other repository has the
+///   blob. When it hasn't, or the request names none, the answer is a
+///   session to upload the blob to.
+///
+/// A session hashes its blob with the algorithm of `?digest-algorithm=`,
+/// or else with that of the digest to mount, or else with `sha256`.
 pub async fn start(state: &AppState, name: &RepoName, request: Request) -> Result<Response, Error> {
+    let parsed = |digest: Option<String>| digest.as_deref().map(parse_digest).transpose();
+    let digest = parsed(param(&request, "digest"))?;
+    let mount = parsed(param(&request, "mount"))?;
+    let from = param(&request, "from").and_then(|from| RepoName::parse(&from));
     let algorithm = match param(&request, "digest-algorithm") {
-        Some(algorithm) => Algorithm::parse(&algorithm).ok_or_else(|| {
+        Some(algorithm) => Some(Algorithm::parse(&algorithm).ok_or_else(|| {
             Error::new(
                 Code::DigestInvalid,
                 "unknown digest algorithm: expected sha256 or sha512",
             )
-        })?,
-        None => Algorithm::Sha256,
+        })?),
+        None => None,
     };
+
+    if let Some(digest) = digest {
+        return push(state, name, &digest, request).await;
+    }
+    if let (Some(digest), Some(from)) = (&mount, &from)
+        && link(&state.db, name, from, digest).await?
+    {
+        return created(name, digest);
+    }
+    let algorithm = algorithm
+        .or(mount.as_ref().map(Digest::algorithm))
+        .unwrap_or(Algorithm::Sha256);
     let id = Session::open(&state.db, name, algorithm).await?;
 
     let mut response = (StatusCode::ACCEPTED, progress(name, id, 0)?).into_response();
@@ -43,6 +80,100 @@ pub async fn start(state: &AppState, name: &RepoName, request: Request) -> Resul
         .headers_mut()
         .insert(OCI_CHUNK_MIN_LENGTH, HeaderValue::from(MIN_PART_SIZE));
     Ok(response)
+}
+
+/// Takes the body of a `POST` as the whole blob. It goes through a session
+/// like any other upload, one that no client learns of: when the request
+/// fails, the session is ended with it.
+async fn push(
+    state: &AppState,
+    name: &RepoName,
+    digest: &Digest,
+    request: Request,
+) -> Result<Response, Error> {
+    let _slot = slot(state, has_body(&request)).await?;
+    let id = Session::open(&state.db, name, digest.algorithm()).await?;
+    let claim = take_claim(state, name, id).await?;
+    let closed = async {
+        let session = Session::find(&state.db, name, id).await?;
+        session.close(state, request.into_body(), digest).await
+    };
+    let Err(failure) = closed.await else {
+        return created(name, digest);
+    };
+    let ended = match Session::find(&state.db, name, id).await {
+        Ok(session) => session.discard(state).await,
+        Err(gone) if gone.code() == Code::BlobUploadUnknown => Ok(()),
+        Err(err) => Err(err),
+    };
+    claim.release(&state.db).await;
+    ended?;
+    Err(failure)
+}
+
+/// Gives repository `name` the blob `digest` if repository `from` has it,
+/// and returns whether it did. Nothing is copied: the repositories share
+/// the object.
+async fn link(
+    db: &PgPool,
+    name: &RepoName,
+    from: &RepoName,
+    digest: &Digest,
+) -> Result<bool, Error> {
+    loop {
+        let linked = sqlx::query!(
+            r#"WITH source AS (
+                   SELECT repo_blobs.digest
+                   FROM repo_blobs JOIN repos ON repos.id = repo_blobs.repo_id
+                   WHERE repos.name = $2 AND repo_blobs.digest = $3
+               ), target AS (
+                   SELECT id FROM repos WHERE name = $1
+               ), linked AS (
+                   INSERT INTO repo_blobs (repo_id, digest)
+                   SELECT target.id, source.digest FROM target, source
+                   ON CONFLICT (repo_id, digest) DO UPDATE SET orphaned_at = NULL
+                   WHERE repo_blobs.orphaned_at IS NOT NULL
+               )
+               SELECT EXISTS (SELECT FROM source) AS "found!",
+                      EXISTS (SELECT FROM target) AS "has_repo!""#,
+            name.as_str(),
+            from.as_str(),
+            digest.as_str()
+        )
+        .fetch_one(db)
+        .await;
+        let linked = match linked {
+            Ok(linked) => linked,
+            // The blob was deleted after the statement saw the link to it.
+            Err(sqlx::Error::Database(err))
+                if err.kind() == ErrorKind::ForeignKeyViolation
+                    && err.constraint() == Some("repo_blobs_digest_fkey") =>
+            {
+                return Ok(false);
+            }
+            Err(err) => return Err(err.into()),
+        };
+        if !linked.found || linked.has_repo {
+            return Ok(linked.found);
+        }
+        sqlx::query!(
+            "INSERT INTO repos (name) VALUES ($1) ON CONFLICT (name) DO NOTHING",
+            name.as_str()
+        )
+        .execute(db)
+        .await?;
+    }
+}
+
+/// `GET /v2/<name>/blobs/uploads/<id>` tells how many bytes the session
+/// has, which is where the next chunk has to start.
+pub async fn status(state: &AppState, name: &RepoName, id: &str) -> Result<Response, Error> {
+    let session = Session::find(&state.db, name, parse_id(id)?).await?;
+    Ok((
+        StatusCode::NO_CONTENT,
+        progress(name, session.id(), session.size())?,
+    )
+        .into_response())
 }
 
 /// `PATCH /v2/<name>/blobs/uploads/<id>` adds the body to the session. A
@@ -54,15 +185,19 @@ pub async fn append(
     id: &str,
     request: Request,
 ) -> Result<Response, Error> {
+    let id = parse_id(id)?;
     let start = chunk_start(request.headers())?;
-    let mut session = Session::find(&state.db, name, id).await?;
-    check_order(name, &session, start)?;
-    session.append(state, request.into_body()).await?;
-    Ok((
-        StatusCode::ACCEPTED,
-        progress(name, session.id(), session.size())?,
-    )
-        .into_response())
+    let _slot = slot(state, has_body(&request)).await?;
+    let claim = take_claim(state, name, id).await?;
+    let appended = async {
+        let mut session = Session::find(&state.db, name, id).await?;
+        check_order(name, &session, start)?;
+        session.append(state, request.into_body()).await?;
+        Ok(session.size())
+    };
+    let appended: Result<u64, Error> = appended.await;
+    claim.release(&state.db).await;
+    Ok((StatusCode::ACCEPTED, progress(name, id, appended?)?).into_response())
 }
 
 /// `PUT /v2/<name>/blobs/uploads/<id>?digest=<digest>` adds the body, if
@@ -74,22 +209,83 @@ pub async fn finish(
     id: &str,
     request: Request,
 ) -> Result<Response, Error> {
+    let id = parse_id(id)?;
     let digest = param(&request, "digest")
         .ok_or_else(|| Error::new(Code::DigestInvalid, "the request names no digest"))?;
     let digest = parse_digest(&digest)?;
     let start = chunk_start(request.headers())?;
-    let session = Session::find(&state.db, name, id).await?;
-    check_order(name, &session, start)?;
-    if digest.algorithm() != session.algorithm() {
-        let message = format!(
-            "shelter can't yet check a {} digest on an upload it hashes with {}",
-            digest.algorithm().as_str(),
-            session.algorithm().as_str()
-        );
-        return Err(Error::new(Code::Unsupported, message).with_status(StatusCode::NOT_IMPLEMENTED));
-    }
-    session.close(state, request.into_body(), &digest).await?;
+    let _slot = slot(state, has_body(&request)).await?;
+    let claim = take_claim(state, name, id).await?;
+    let closed = async {
+        let session = Session::find(&state.db, name, id).await?;
+        check_order(name, &session, start)?;
+        session.close(state, request.into_body(), &digest).await
+    };
+    let Err(failure) = closed.await else {
+        return created(name, &digest);
+    };
+    claim.release(&state.db).await;
+    Err(failure)
+}
 
+/// `DELETE /v2/<name>/blobs/uploads/<id>` ends the session and discards
+/// what it has taken.
+pub async fn cancel(state: &AppState, name: &RepoName, id: &str) -> Result<Response, Error> {
+    let id = parse_id(id)?;
+    let claim = take_claim(state, name, id).await?;
+    let discarded = async {
+        let session = Session::find(&state.db, name, id).await?;
+        session.discard(state).await
+    };
+    let Err(failure) = discarded.await else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    claim.release(&state.db).await;
+    Err(failure)
+}
+
+/// Takes the id of a session as a client spells it. Anything but a UUID
+/// names no session.
+fn parse_id(id: &str) -> Result<Uuid, Error> {
+    Uuid::try_parse(id).map_err(|_| claim::unknown())
+}
+
+async fn take_claim(state: &AppState, name: &RepoName, id: Uuid) -> Result<Claim, Error> {
+    Claim::take(&state.db, name, id, claim::LIFETIME, claim::RENEWAL).await
+}
+
+fn has_body(request: &Request) -> bool {
+    !request.body().is_end_stream()
+}
+
+/// Waits for the turn of a request that brings bytes of a blob, and
+/// returns what keeps its place until it is dropped. A request without a
+/// body needs no turn.
+async fn slot(state: &AppState, has_body: bool) -> Result<Option<OwnedSemaphorePermit>, Error> {
+    if !has_body {
+        return Ok(None);
+    }
+    take_slot(&state.uploads, SLOT_WAIT).await.map(Some)
+}
+
+/// Takes one of `slots` as soon as there is one. After `patience` without
+/// one the error is `429`, which tells the client to come back later.
+async fn take_slot(
+    slots: &Arc<Semaphore>,
+    patience: Duration,
+) -> Result<OwnedSemaphorePermit, Error> {
+    match timeout(patience, slots.clone().acquire_owned()).await {
+        Ok(slot) => Ok(slot?),
+        Err(_) => Err(Error::new(
+            Code::TooManyRequests,
+            "too many uploads are running: try again later",
+        )
+        .with_header(RETRY_AFTER, HeaderValue::from(patience.as_secs()))),
+    }
+}
+
+/// The answer for a blob that the repository has now.
+fn created(name: &RepoName, digest: &Digest) -> Result<Response, Error> {
     let location = format!("/v2/{}/blobs/{}", name.as_str(), digest.as_str());
     let headers = [
         (LOCATION, HeaderValue::from_str(&location)?),
@@ -178,6 +374,8 @@ fn check_order(name: &RepoName, session: &Session, start: Option<u64>) -> Result
 
 #[cfg(test)]
 mod tests {
+    use tokio::time::{Instant, sleep};
+
     use super::*;
 
     fn headers(pairs: &[(HeaderName, &str)]) -> HeaderMap {
@@ -185,6 +383,33 @@ mod tests {
             .iter()
             .map(|(name, value)| (name.clone(), HeaderValue::from_str(value).unwrap()))
             .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn makes_a_request_wait_for_a_slot_and_refuses_it_in_the_end() {
+        let slots = Arc::new(Semaphore::new(1));
+        let held = take_slot(&slots, SLOT_WAIT).await.unwrap();
+
+        let started = Instant::now();
+        let error = take_slot(&slots, SLOT_WAIT).await.unwrap_err();
+        assert_eq!(started.elapsed(), SLOT_WAIT);
+        assert_eq!(
+            (error.status(), error.code()),
+            (StatusCode::TOO_MANY_REQUESTS, Code::TooManyRequests)
+        );
+        assert_eq!(error.into_response().headers()[RETRY_AFTER], "30");
+
+        let waiting = tokio::spawn({
+            let slots = slots.clone();
+            async move {
+                take_slot(&slots, SLOT_WAIT)
+                    .await
+                    .map(|_| started.elapsed())
+            }
+        });
+        sleep(Duration::from_secs(20)).await;
+        drop(held);
+        assert_eq!(waiting.await.unwrap().unwrap(), Duration::from_secs(50));
     }
 
     #[test]
