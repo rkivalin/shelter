@@ -289,7 +289,16 @@ Details that clients actually depend on:
   method the endpoint doesn't take gets `405` with `Allow`, both with
   `UNSUPPORTED`.
 
-The distribution-spec conformance suite runs in CI from the first commit.
+CI holds shelter to this in two ways. The distribution-spec conformance
+suite runs for version 1.1 of the spec with all that shelter has: sha512
+digests, referrers, deleting tags, manifests and blobs, canceling an
+upload, and `Docker-Content-Digest` on every manifest and blob response.
+Three of its tests stay off, each for something shelter leaves out on
+purpose: a mount that names no source (§5.2), `?tag=` on a push by digest,
+and an index pushed without its manifests. And a script pushes and pulls
+with docker, podman, skopeo, crane, oras and helm: images with OCI and with
+Docker schema2 manifests, an index of two platforms, a layer of several
+parts, an empty blob, an artifact with a `subject`, and a chart.
 
 ## 5. Uploads
 

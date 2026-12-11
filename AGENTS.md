@@ -31,12 +31,14 @@ it in the same commit when a decision changes.
 - `tests/it/` holds the integration tests, built as one binary. Its
   `common.rs` starts shelter on the dev stack, and `#[sqlx::test]` gives
   each test a database of its own.
+- `tests/clients.sh` pushes and pulls through a running shelter with
+  docker, podman, skopeo, crane, oras and helm.
 - `compose.yaml` is the dev stack: PostgreSQL and an S3-compatible object
   store. `dev/config.toml` runs shelter on it.
 - `.sqlx/` holds the query metadata, and `.env` the settings of the
   development tools. Both are described below.
-- `.github/workflows/ci.yml` runs the checks and the distribution-spec
-  conformance suite.
+- `.github/workflows/ci.yml` runs the checks, the distribution-spec
+  conformance suite and `tests/clients.sh`.
 - `doc/design.md` is the design.
 
 ## Build and test
@@ -66,7 +68,11 @@ cargo run -- --config dev/config.toml   # serves http://localhost:5000
 - `cargo sqlx` comes from
   `cargo install sqlx-cli --no-default-features --features postgres,rustls`,
   in the version `Cargo.lock` has for `sqlx`.
-- CI lets the conformance suite fail until the registry API is complete.
+- CI also runs the distribution-spec conformance suite and
+  `tests/clients.sh` against shelter on the dev stack, and both must pass.
+  The script needs every client it names, so it mostly runs in CI. A
+  change to what the suite is told to test goes with a change to the end
+  of `doc/design.md` §4, which lists it.
 
 ## Deployment details
 

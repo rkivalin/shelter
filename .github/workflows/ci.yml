@@ -59,15 +59,62 @@ jobs:
           curl --fail --silent --show-error --retry 10 --retry-connrefused \
             --retry-delay 1 http://127.0.0.1:5000/healthz
       - name: Run the distribution-spec conformance suite
-        # The registry API is incomplete, so the suite fails. Its report is
-        # still uploaded, and its failures don't fail the job yet.
-        continue-on-error: true
         uses: opencontainers/distribution-spec@97274622c11112caa21efb8c52acca3c6b8fa7f1 # main on 2026-08-31
         env:
           OCI_REGISTRY: 127.0.0.1:5000
           OCI_TLS: disabled
           OCI_REPO1: conformance/repo1
           OCI_REPO2: conformance/repo2
+          # On top of the suite's defaults for version 1.1 of the spec,
+          # which test sha512 digests, referrers and deletes. Left off: a
+          # mount that names no source, tags named in a push by digest, and
+          # an index pushed without its manifests.
+          OCI_API_BLOBS_DIGEST_HEADER: "true"
+          OCI_API_BLOBS_MOUNT_ANONYMOUS: "false"
+          OCI_API_BLOBS_UPLOAD_CANCEL: "true"
+          OCI_API_MANIFESTS_DIGEST_HEADER: "true"
+      - name: Show the shelter log
+        if: always()
+        run: "[ ! -f shelter.log ] || cat shelter.log"
+
+  clients:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked
+      - name: Start the dev stack
+        run: docker compose up --detach --wait
+      - name: Start shelter
+        run: |
+          target/debug/shelter --config dev/config.toml 2> shelter.log &
+          curl --fail --silent --show-error --retry 10 --retry-connrefused \
+            --retry-delay 1 http://127.0.0.1:5000/healthz
+      # The runner has docker, podman, skopeo and helm.
+      - name: Install crane and oras
+        working-directory: ${{ runner.temp }}
+        run: |
+          fetch() {
+            curl --fail --silent --show-error --location --output "$1" "$2"
+            echo "$3  $1" | sha256sum --check --quiet
+          }
+          fetch crane.tar.gz \
+            https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_x86_64.tar.gz \
+            0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+          fetch oras.tar.gz \
+            https://github.com/oras-project/oras/releases/download/v1.4.0/oras_1.4.0_linux_amd64.tar.gz \
+            d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1
+          sudo tar --extract --gzip --file crane.tar.gz --directory /usr/local/bin crane
+          sudo tar --extract --gzip --file oras.tar.gz --directory /usr/local/bin oras
+      - name: Push and pull with the clients
+        run: tests/clients.sh
       - name: Show the shelter log
         if: always()
         run: "[ ! -f shelter.log ] || cat shelter.log"
