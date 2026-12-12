@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT perms FROM grants WHERE namespace_id = $1 AND principal_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "perms",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "grants",
+            "name": "perms"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4eb0e50d31163633fd3da8221a3a95787990ff77f750f03867eb47438f7906f7"
+}

@@ -29,6 +29,7 @@ use crate::deletions;
 use crate::name::RepoName;
 use crate::storage::Store;
 use crate::token;
+use crate::web;
 
 /// How long requests in flight get to finish once the server is told to stop.
 pub const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
@@ -123,6 +124,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .merge(api::router())
         .merge(token::router())
+        .merge(web::router())
         .layer(log)
         .route("/healthz", get(healthz))
         .with_state(state)

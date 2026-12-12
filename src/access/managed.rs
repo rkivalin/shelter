@@ -29,7 +29,7 @@ use sha2::{Digest as _, Sha256};
 use sqlx::PgPool;
 use tokio::task;
 
-use super::Principal;
+use super::{Principal, is_principal_name};
 
 /// How long a password that matched its hash is taken without hashing it
 /// again.
@@ -223,9 +223,9 @@ fn parse(text: &str) -> Result<HashMap<String, Arc<Robot>>> {
     for entry in file.robot {
         let name = entry.name;
         ensure!(
-            valid_name(&name),
-            "{name:?} is not a name: it is empty, has a colon or a control character, \
-             or begins or ends with a space"
+            is_principal_name(&name),
+            "{name:?} is not a name: it is empty or too long, has a colon or a control \
+             character, or begins or ends with a space"
         );
         let hash = Hash::parse(&entry.password_hash).with_context(|| format!("robot {name:?}"))?;
         let robot = Arc::new(Robot {
@@ -239,12 +239,6 @@ fn parse(text: &str) -> Result<HashMap<String, Arc<Robot>>> {
         );
     }
     Ok(robots)
-}
-
-/// Whether `name` can be the name of a robot. A colon would end the name
-/// in Basic credentials.
-fn valid_name(name: &str) -> bool {
-    !name.is_empty() && name.trim() == name && !name.chars().any(|c| c == ':' || c.is_control())
 }
 
 /// Makes the managed principals of the database those of `robots`, in one

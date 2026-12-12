@@ -1,6 +1,7 @@
 //! The history of the registry: a row for each change that someone may
 //! later ask about.
 
+use serde_json::Value;
 use sqlx::PgExecutor;
 
 use crate::name::{Digest, RepoName, Tag};
@@ -17,6 +18,28 @@ pub enum Kind {
     ManifestDelete,
     /// A blob was taken out of a repository.
     BlobDelete,
+    /// A namespace was created.
+    NamespaceCreate,
+    /// The visibility of a namespace changed.
+    NamespaceUpdate,
+    /// A namespace was deleted.
+    NamespaceDelete,
+    /// A principal was given permissions in a namespace, or other ones
+    /// than it had there.
+    GrantSet,
+    /// A principal lost its permissions in a namespace.
+    GrantDelete,
+    /// A robot was created.
+    PrincipalCreate,
+    /// A principal was disabled or enabled, or made a global admin or no
+    /// longer one.
+    PrincipalUpdate,
+    /// A principal was deleted.
+    PrincipalDelete,
+    /// A principal got a new access token.
+    TokenCreate,
+    /// An access token was deleted.
+    TokenDelete,
 }
 
 impl Kind {
@@ -27,6 +50,16 @@ impl Kind {
             Self::TagDelete => "tag.delete",
             Self::ManifestDelete => "manifest.delete",
             Self::BlobDelete => "blob.delete",
+            Self::NamespaceCreate => "namespace.create",
+            Self::NamespaceUpdate => "namespace.update",
+            Self::NamespaceDelete => "namespace.delete",
+            Self::GrantSet => "grant.set",
+            Self::GrantDelete => "grant.delete",
+            Self::PrincipalCreate => "principal.create",
+            Self::PrincipalUpdate => "principal.update",
+            Self::PrincipalDelete => "principal.delete",
+            Self::TokenCreate => "token.create",
+            Self::TokenDelete => "token.delete",
         }
     }
 }
@@ -51,6 +84,29 @@ pub async fn record(
         repo.as_str(),
         tag.map(Tag::as_str),
         digest.as_str()
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Appends an event about an administrative change: one to a namespace, a
+/// grant, a principal or an access token. `actor` is the name of the
+/// principal who made the change, and `detail` a JSON object that names
+/// what changed and how, such as
+/// `{"namespace": "team/", "visibility": "public"}`. Do it in the
+/// transaction that makes the change.
+pub async fn record_change(
+    db: impl PgExecutor<'_>,
+    actor: &str,
+    kind: Kind,
+    detail: Value,
+) -> sqlx::Result<()> {
+    sqlx::query!(
+        "INSERT INTO events (actor, kind, detail) VALUES ($1, $2, $3)",
+        actor,
+        kind.as_str(),
+        detail
     )
     .execute(db)
     .await?;

@@ -15,14 +15,12 @@ use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, WWW_AUTHENTICATE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
 use url::form_urlencoded;
 
 use crate::access::bearer::{Access, LIFETIME, Scope};
 use crate::access::tokens::{self, AccessToken};
-use crate::access::{self, Permission, Principal};
+use crate::access::{self, Permission, Principal, credentials};
 use crate::api::{Code, Error};
 use crate::name::RepoName;
 use crate::server::AppState;
@@ -51,7 +49,8 @@ async fn get_token(
 ) -> Result<Response, Error> {
     let principal = match headers.get(AUTHORIZATION) {
         Some(authorization) => {
-            let (user, password) = basic(authorization).ok_or_else(bad_credentials)?;
+            let credentials = authorization.to_str().ok().and_then(credentials::basic);
+            let (user, password) = credentials.ok_or_else(bad_credentials)?;
             Some(password_principal(&state, &user, &password).await?)
         }
         None => None,
@@ -107,32 +106,14 @@ async fn post_token(State(state): State<AppState>, body: Bytes) -> Result<Respon
     issue(&state, Some(&principal), scopes).await
 }
 
-/// The user name and the password of Basic credentials.
-fn basic(authorization: &HeaderValue) -> Option<(String, String)> {
-    let (scheme, credentials) = authorization.to_str().ok()?.split_once(' ')?;
-    if !scheme.eq_ignore_ascii_case("basic") {
-        return None;
-    }
-    let credentials = STANDARD.decode(credentials.trim()).ok()?;
-    let credentials = String::from_utf8(credentials).ok()?;
-    let (user, password) = credentials.split_once(':')?;
-    Some((user.to_owned(), password.to_owned()))
-}
-
-/// The principal named `user` whose access token `password` is, or the
-/// managed principal whose password it is. A password of the form of an
-/// access token is taken for one.
+/// The principal that logs in as `user` with `password`: see
+/// [`credentials::principal`].
 async fn password_principal(
     state: &AppState,
     user: &str,
     password: &str,
 ) -> Result<Principal, Error> {
-    let principal = match AccessToken::parse(password) {
-        Some(token) => tokens::principal(&state.db, &token)
-            .await?
-            .filter(|principal| principal.name == user),
-        None => state.managed.principal(user, password).await?,
-    };
+    let principal = credentials::principal(&state.db, &state.managed, user, password).await?;
     principal.ok_or_else(bad_credentials)
 }
 

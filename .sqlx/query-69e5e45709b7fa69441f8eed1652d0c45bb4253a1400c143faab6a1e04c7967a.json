@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO grants (namespace_id, principal_id, perms) VALUES ($1, $2, $3)\n             ON CONFLICT (namespace_id, principal_id) DO UPDATE SET perms = excluded.perms",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "69e5e45709b7fa69441f8eed1652d0c45bb4253a1400c143faab6a1e04c7967a"
+}

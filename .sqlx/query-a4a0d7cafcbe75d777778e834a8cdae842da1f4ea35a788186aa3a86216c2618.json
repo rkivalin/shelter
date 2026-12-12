@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (\n                      SELECT id FROM namespaces WHERE prefix = ANY($2)\n                      ORDER BY length(prefix) DESC\n                      LIMIT 1\n                  ) AS next,\n                  EXISTS (SELECT FROM repos WHERE namespace_id = $1) AS \"used!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "next",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "used!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "a4a0d7cafcbe75d777778e834a8cdae842da1f4ea35a788186aa3a86216c2618"
+}

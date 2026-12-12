@@ -2,6 +2,7 @@
 //! a namespace, and what follows from them for a repository.
 
 pub mod bearer;
+pub mod credentials;
 pub mod managed;
 pub mod namespaces;
 pub mod tokens;
@@ -23,6 +24,20 @@ pub struct Principal {
     /// Whether the principal is a global admin, with every permission in
     /// every namespace.
     pub admin: bool,
+}
+
+/// The most characters the name of a principal has.
+pub const MAX_PRINCIPAL_NAME_LEN: usize = 255;
+
+/// Whether `name` can be the name of a principal: it isn't empty or longer
+/// than [`MAX_PRINCIPAL_NAME_LEN`], doesn't begin or end with a space, and
+/// has no control character and no colon, which would end the name in
+/// Basic credentials.
+pub fn is_principal_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_PRINCIPAL_NAME_LEN
+        && name.trim() == name
+        && !name.chars().any(|c| c == ':' || c.is_control())
 }
 
 /// One thing that a grant allows in a namespace.
@@ -183,6 +198,18 @@ mod tests {
         }
         for name in ["", "Pull", "pull ", "read", "*"] {
             assert_eq!(Permission::parse(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn tells_what_can_be_the_name_of_a_principal() {
+        let longest = "a".repeat(MAX_PRINCIPAL_NAME_LEN);
+        for name in ["ci", "deploy@example.com", "build bot", "é", &longest] {
+            assert!(is_principal_name(name), "{name}");
+        }
+        let too_long = format!("{longest}a");
+        for name in ["", " ci", "ci ", "c:i", "ci\n", "c\ti", &too_long] {
+            assert!(!is_principal_name(name), "{name}");
         }
     }
 

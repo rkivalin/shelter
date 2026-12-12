@@ -18,3 +18,4 @@ mod server;
 mod storage;
 mod token;
 mod uploads;
+mod web;

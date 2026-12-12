@@ -26,7 +26,9 @@ it in the same commit when a decision changes.
   in a repository, with namespaces, access tokens, the managed principals
   of the principals file and the bearer tokens of the token service in
   `access/`. `token.rs` serves that token service at
-  `/token`.
+  `/token`. `web.rs` serves the JSON API under `/api/v1/`, which manages
+  namespaces, grants, principals and access tokens, with a file for each
+  of them in `web/`.
   `hash.rs` computes a digest over several requests. `storage.rs` reads
   and writes the objects in the bucket, and `deletions.rs` has the queue
   of objects to delete and the worker that drains it. `events.rs` appends
@@ -61,14 +63,17 @@ cargo run -- --config dev/config.toml   # serves http://127.0.0.1:5000
   the tests follow it. `dev/config.toml` doesn't, so run shelter from an
   edited copy there.
 - A new database has no namespace, and a push to a name that no namespace
-  takes is denied. Nothing but SQL creates one so far:
-  `docker compose exec postgres psql -U shelter -c "INSERT INTO namespaces (prefix) VALUES ('')"`
+  takes is denied.
+  `curl -u dev-admin:dev-admin-password --json '{"prefix": ""}' http://127.0.0.1:5000/api/v1/namespaces`
   gives a running shelter the root namespace, which takes every name.
 - Every request under `/v2/` needs a bearer token from `/token`. Clients
   log in to the dev stack as `dev-admin` with the password
   `dev-admin-password`. In the integration tests, `TestServer::client`
   sends requests with a token that allows them, and `client` sends them
   without one.
+- A request under `/api/v1/` carries an access token as
+  `Authorization: Bearer`, or the Basic credentials that `/token` takes,
+  as `dev-admin` has no token.
 - SQL goes through sqlx's checked macros (`query!` and its relatives). A
   build checks them against the metadata in `.sqlx`, never against a
   database. After changing a query or a migration, run

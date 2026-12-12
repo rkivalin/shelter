@@ -13,6 +13,7 @@ axum = "0.8"
 base64 = "0.23"
 bcrypt = { version = "0.19", default-features = false, features = ["std"] }
 bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }
 clap = { version = "4", features = ["derive"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
@@ -24,6 +25,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = [
+    "chrono",
+    "json",
     "macros",
     "migrate",
     "postgres",

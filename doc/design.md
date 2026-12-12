@@ -189,7 +189,10 @@ Notes:
   the history of a tag is complete, and a manifest pushed by digest alone
   appends none. A manifest or a blob deleted through the API appends one
   too (`manifest.delete`, `blob.delete`). The actor is the name of the
-  principal whose token allowed the change.
+  principal whose token allowed the change. An administrative change is
+  named after what it changed, as in `namespace.create`, `grant.set`,
+  `principal.update` or `token.delete`, and `detail` says which one and
+  how. A token itself is never part of an event.
 
 ## 4. Distribution API
 
@@ -509,6 +512,12 @@ S3 endpoint reachable by clients.
   which it finds nobody.
 - A token also signs in to the UI and authenticates `/api` requests as
   `Authorization: Bearer`. A registry without OIDC is run entirely this way.
+  `/api` takes the Basic credentials of the token service as well (§7.3),
+  which is how a managed principal, having no token to begin with, uses
+  it.
+- A token is its principal's to create. A global admin creates the tokens
+  of robots too, and lists and deletes those of anyone, but can't make
+  one in a user's name.
 - **Managed principals** come from an optional file, read at startup and on
   `SIGHUP`: robots with a name, a password hash and optionally the admin
   flag. They are upserted as managed principals, read-only in the UI, while
@@ -534,13 +543,17 @@ S3 endpoint reachable by clients.
   takeover. The file is applied in one transaction: one that can't be read
   or applied stops a start, and on `SIGHUP` it is logged and changes
   nothing. A password of the form of an access token is always taken for
-  one, never checked against a hash.
+  one, never checked against a hash. A managed principal is deleted only
+  after it has left the file.
 - The first admin is either the OIDC user named by `bootstrap_admin`, who
   becomes a global admin on first sign-in if the provider says the email is
   verified, or a managed principal with the admin flag.
-- Disabling a principal ends its UI sessions at once. Disabling it, or
-  deleting a token, ends registry access at the next `/token` call, so within
-  the token lifetime (§7.3).
+- Disabling a principal ends its UI sessions and its `/api` access at
+  once. Disabling it, or deleting a token, ends registry access at the next
+  `/token` call, so within the token lifetime (§7.3). A change of a grant
+  or of a namespace's visibility reaches the registry the same way.
+- No principal changes or deletes itself, so an admin can't take the last
+  admin from a registry by mistake.
 
 ### 7.2 Namespaces and permissions
 
@@ -749,6 +762,29 @@ Everything the UI does goes through `/api/v1`, which is also the automation
 surface. A browser authenticates with the session cookie, and CSRF protection
 is `SameSite` cookies plus a required custom header on mutating requests.
 Automation sends a token and needs neither.
+
+The API speaks JSON and names what it manages by id:
+
+| Path under `/api/v1`                   | What                                |
+| -------------------------------------- | ----------------------------------- |
+| `namespaces`, `namespaces/{id}`        | create, list, set visibility, delete |
+| `namespaces/{id}/grants`, `…/grants/{principal}` | list, set and delete grants |
+| `principals`, `principals/{id}`        | create robots, list, disable, make admin, delete |
+| `principals/{id}/tokens`, `…/tokens/{token}` | list, create and delete tokens |
+
+- A global admin may do all of it. The admin of a namespace sets its
+  visibility and edits its grants, and lists the principals to know whom
+  to grant what. Every principal sees the namespaces it has a grant in,
+  and itself: `self` in place of a principal's id names the caller.
+- What a principal may not know of is answered like what doesn't exist,
+  with `404`. What it may know of but not do gets `403`, and a change that
+  the state of the registry rules out gets `409`: a prefix or a name that
+  is taken, a namespace that repositories still need, a change to a
+  managed principal.
+- An error is `{"error": "…"}` with a message for a person. A request
+  body with a member the API doesn't know is refused, as a config key is.
+- A token is in the response that creates it and nowhere afterwards. No
+  response may be stored by a cache.
 
 ## 10. Configuration and deployment
 

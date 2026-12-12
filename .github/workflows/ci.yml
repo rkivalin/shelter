@@ -60,8 +60,9 @@ jobs:
             --retry-delay 1 http://127.0.0.1:5000/healthz
       - name: Create the root namespace
         run: |
-          docker compose exec --no-TTY postgres psql --username shelter \
-            --command "INSERT INTO namespaces (prefix) VALUES ('')"
+          curl --fail-with-body --silent --show-error \
+            --user dev-admin:dev-admin-password --json '{"prefix": ""}' \
+            http://127.0.0.1:5000/api/v1/namespaces
       - name: Run the distribution-spec conformance suite
         uses: opencontainers/distribution-spec@97274622c11112caa21efb8c52acca3c6b8fa7f1 # main on 2026-08-31
         env:
@@ -106,9 +107,11 @@ jobs:
             --retry-delay 1 http://127.0.0.1:5000/healthz
       - name: Create the root namespace and the public namespace public/
         run: |
-          docker compose exec --no-TTY postgres psql --username shelter \
-            --command "INSERT INTO namespaces (prefix, visibility)
-                       VALUES ('', 'private'), ('public/', 'public')"
+          for namespace in '{"prefix": ""}' '{"prefix": "public/", "visibility": "public"}'; do
+            curl --fail-with-body --silent --show-error \
+              --user dev-admin:dev-admin-password --json "$namespace" \
+              http://127.0.0.1:5000/api/v1/namespaces
+          done
       # The runner has docker, podman, skopeo and helm.
       - name: Install crane and oras
         working-directory: ${{ runner.temp }}

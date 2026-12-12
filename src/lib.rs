@@ -11,3 +11,4 @@ pub mod name;
 pub mod server;
 pub mod storage;
 pub mod token;
+pub mod web;

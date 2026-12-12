@@ -20,9 +20,17 @@ async fn create(db: &PgPool, prefix: &str) -> Option<i64> {
     id
 }
 
+/// The id of the namespace of `prefix`, or one that no namespace has.
+async fn id_of(db: &PgPool, prefix: &str) -> i64 {
+    let id = sqlx::query_scalar!("SELECT id FROM namespaces WHERE prefix = $1", prefix);
+    id.fetch_optional(db).await.unwrap().unwrap_or(0)
+}
+
 async fn delete(db: &PgPool, prefix: &str) -> Result<(), DeleteError> {
+    let id = id_of(db, prefix).await;
     let mut tx = db.begin().await.unwrap();
-    namespaces::delete(&mut tx, &Prefix::parse(prefix).unwrap()).await?;
+    let deleted = namespaces::delete(&mut tx, id).await?;
+    assert_eq!(deleted.as_str(), prefix);
     tx.commit().await.unwrap();
     Ok(())
 }
@@ -234,14 +242,14 @@ async fn keeps_a_namespace_whose_repositories_have_no_other(db: PgPool) {
     assert!(create_repo(&db, "team/app").await);
     assert!(create_repo(&db, "tools").await);
 
+    let (team, tools) = (id_of(&db, "team/").await, id_of(&db, "tools").await);
+    let empty = id_of(&db, "team/sub/").await;
     let mut tx = db.begin().await.unwrap();
-    for prefix in ["team/", "tools"] {
-        let prefix = Prefix::parse(prefix).unwrap();
-        let refused = namespaces::delete(&mut tx, &prefix).await;
+    for id in [team, tools] {
+        let refused = namespaces::delete(&mut tx, id).await;
         assert!(matches!(refused, Err(DeleteError::HasRepositories)));
     }
-    let empty = Prefix::parse("team/sub/").unwrap();
-    namespaces::delete(&mut tx, &empty).await.unwrap();
+    namespaces::delete(&mut tx, empty).await.unwrap();
     tx.commit().await.unwrap();
 
     assert_eq!(prefixes(&db).await, ["team/", "tools"]);

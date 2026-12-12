@@ -135,7 +135,7 @@ pub async fn create(
 /// Why a namespace wasn't deleted.
 #[derive(Debug)]
 pub enum DeleteError {
-    /// The registry has no namespace with that prefix.
+    /// The registry has no such namespace.
     Unknown,
     /// The namespace has repositories that no other namespace takes.
     HasRepositories,
@@ -149,41 +149,39 @@ impl From<sqlx::Error> for DeleteError {
     }
 }
 
-/// Deletes the namespace of `prefix` with its grants. Its repositories
-/// move to the namespace that takes them next, the one with the longest
-/// prefix left. Where there is none, nothing changes and the error is
-/// [`DeleteError::HasRepositories`].
+/// Deletes namespace `id` with its grants and returns the prefix it had.
+/// Its repositories move to the namespace that takes them next, the one
+/// with the longest prefix left. Where there is none, nothing changes and
+/// the error is [`DeleteError::HasRepositories`].
 ///
 /// Until `tx` ends, no other namespace changes and no repository is
 /// created.
-pub async fn delete(
-    tx: &mut Transaction<'_, Postgres>,
-    prefix: &Prefix,
-) -> Result<(), DeleteError> {
+pub async fn delete(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<Prefix, DeleteError> {
     sqlx::query!("SELECT pg_advisory_xact_lock($1)", LOCK)
         .execute(&mut **tx)
         .await?;
+    let prefix = sqlx::query_scalar!("SELECT prefix FROM namespaces WHERE id = $1", id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .map(Prefix)
+        .ok_or(DeleteError::Unknown)?;
     let namespace = sqlx::query!(
-        r#"SELECT id,
-                  (
+        r#"SELECT (
                       SELECT id FROM namespaces WHERE prefix = ANY($2)
                       ORDER BY length(prefix) DESC
                       LIMIT 1
                   ) AS next,
-                  EXISTS (SELECT FROM repos WHERE namespace_id = namespaces.id) AS "used!"
-           FROM namespaces
-           WHERE prefix = $1"#,
-        prefix.as_str(),
+                  EXISTS (SELECT FROM repos WHERE namespace_id = $1) AS "used!""#,
+        id,
         &prefix.outer()
     )
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or(DeleteError::Unknown)?;
+    .fetch_one(&mut **tx)
+    .await?;
     match namespace.next {
         Some(next) => {
             sqlx::query!(
                 "UPDATE repos SET namespace_id = $2 WHERE namespace_id = $1",
-                namespace.id,
+                id,
                 next
             )
             .execute(&mut **tx)
@@ -192,10 +190,10 @@ pub async fn delete(
         None if namespace.used => return Err(DeleteError::HasRepositories),
         None => {}
     }
-    sqlx::query!("DELETE FROM namespaces WHERE id = $1", namespace.id)
+    sqlx::query!("DELETE FROM namespaces WHERE id = $1", id)
         .execute(&mut **tx)
         .await?;
-    Ok(())
+    Ok(prefix)
 }
 
 /// Creates repository `name` in its namespace, unless the registry has the

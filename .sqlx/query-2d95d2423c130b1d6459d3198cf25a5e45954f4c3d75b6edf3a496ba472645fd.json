@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tokens SET name = 'first'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "2d95d2423c130b1d6459d3198cf25a5e45954f4c3d75b6edf3a496ba472645fd"
+}
