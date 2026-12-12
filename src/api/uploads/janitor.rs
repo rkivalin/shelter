@@ -1,6 +1,7 @@
 //! The janitor: what ends the upload sessions that their clients have
 //! given up.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -11,6 +12,7 @@ use uuid::Uuid;
 
 use super::claim::{self, Claim};
 use super::session::Session;
+use crate::metrics::Metrics;
 use crate::storage::Store;
 
 /// How often a server looks for stale sessions.
@@ -105,12 +107,23 @@ async fn end(db: &PgPool, store: &Store, id: Uuid, ttl: Duration) -> Result<bool
 
 /// Ends stale sessions every `interval`, for as long as it is polled: the
 /// ones that have taken no bytes for `ttl`. A pass that fails is logged,
-/// and the next one starts over.
-pub async fn run(db: PgPool, store: Store, ttl: Duration, interval: Duration) {
+/// and the next one starts over. `metrics` counts the passes and what
+/// they ended.
+pub async fn run(
+    db: PgPool,
+    store: Store,
+    metrics: Arc<Metrics>,
+    ttl: Duration,
+    interval: Duration,
+) {
     loop {
         sleep(interval).await;
-        if let Err(err) = sweep(&db, &store, ttl).await {
-            warn!(cause = format!("{err:#}"), "couldn't end stale uploads");
+        match metrics.janitor.pass(sweep(&db, &store, ttl)).await {
+            Ok(swept) => {
+                metrics.janitor_ended.add(swept.ended);
+                metrics.janitor_failures.add(swept.failed);
+            }
+            Err(err) => warn!(cause = format!("{err:#}"), "couldn't end stale uploads"),
         }
     }
 }

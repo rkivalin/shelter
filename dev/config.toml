@@ -4,6 +4,7 @@
 
 listen = "127.0.0.1:5000"
 external_url = "http://127.0.0.1:5000"
+metrics_listen = "127.0.0.1:5001"
 
 [database]
 url_file = "database-url"

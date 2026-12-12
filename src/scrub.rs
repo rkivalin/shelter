@@ -7,6 +7,7 @@
 //! [`rehash`] reads some blobs back and checks their digests. What a pass
 //! finds wrong with a blob, it only reports.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
@@ -16,6 +17,7 @@ use sqlx::PgPool;
 use tokio::time::sleep;
 use tracing::{error, info, warn};
 
+use crate::metrics::Metrics;
 use crate::name::Digest;
 use crate::storage::{Key, Listed, Store};
 
@@ -293,11 +295,28 @@ async fn digest_of(store: &Store, digest: &str, key: &str) -> Result<Digest> {
 /// Scrubs for the first time after `delay` and then every `interval`,
 /// for as long as it is polled, and hashes `sample` blobs again each
 /// time. A pass that fails is logged, and the next one starts over.
-pub async fn run(db: PgPool, store: Store, sample: u32, delay: Duration, interval: Duration) {
+/// `metrics` counts the passes and holds what the last one found.
+pub async fn run(
+    db: PgPool,
+    store: Store,
+    metrics: Arc<Metrics>,
+    sample: u32,
+    delay: Duration,
+    interval: Duration,
+) {
     sleep(delay).await;
     loop {
-        if let Err(err) = scrub(&db, &store, ORPHAN_AGE, sample).await {
-            warn!(cause = format!("{err:#}"), "couldn't scrub the bucket");
+        let pass = scrub(&db, &store, ORPHAN_AGE, sample);
+        match metrics.scrub.pass(pass).await {
+            Ok(scrubbed) => {
+                metrics.scrub_objects.set(scrubbed.objects);
+                metrics.scrub_orphans.add(scrubbed.orphans);
+                metrics.scrub_missing.set(scrubbed.missing);
+                metrics.scrub_rehashed.add(scrubbed.rehashed);
+                metrics.scrub_corrupt.set(scrubbed.corrupt);
+                metrics.scrub_unread.set(scrubbed.unread);
+            }
+            Err(err) => warn!(cause = format!("{err:#}"), "couldn't scrub the bucket"),
         }
         sleep(interval).await;
     }

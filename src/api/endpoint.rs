@@ -83,6 +83,21 @@ impl Endpoint {
         })
     }
 
+    /// The path of the endpoint with the names of its parameters in place
+    /// of their values, such as `/v2/{name}/blobs/{digest}`.
+    pub fn pattern(&self) -> &'static str {
+        match self {
+            Self::Base => "/v2/",
+            Self::Catalog => "/v2/_catalog",
+            Self::Manifest { .. } => "/v2/{name}/manifests/{reference}",
+            Self::Blob { .. } => "/v2/{name}/blobs/{digest}",
+            Self::Uploads { .. } => "/v2/{name}/blobs/uploads/",
+            Self::Upload { .. } => "/v2/{name}/blobs/uploads/{id}",
+            Self::Tags { .. } => "/v2/{name}/tags/list",
+            Self::Referrers { .. } => "/v2/{name}/referrers/{digest}",
+        }
+    }
+
     /// The methods the endpoint takes.
     pub fn methods(&self) -> &'static [Method] {
         match self {

@@ -1,14 +1,16 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
 use bytes::Bytes;
 use shelter::config::Secret;
 use shelter::deletions::{self, BATCH, Drained, drain, enqueue};
+use shelter::metrics::Metrics;
 use shelter::storage::{Key, Store};
 use sqlx::PgPool;
 use tokio::time::{sleep, timeout};
 
-use crate::common::{dev_storage, dev_store, read};
+use crate::common::{dev_storage, dev_store, eventually, read, sample};
 
 async fn object(store: &Store) -> Result<Key> {
     let key = Key::random();
@@ -174,7 +176,9 @@ async fn leaves_an_entry_that_another_instance_works_on(db: PgPool) -> Result<()
 async fn drains_the_queue_time_after_time(db: PgPool) -> Result<()> {
     let store = dev_store();
     let interval = Duration::from_millis(10);
-    let worker = tokio::spawn(deletions::run(db.clone(), store.clone(), interval));
+    let metrics = Arc::new(Metrics::new());
+    let worker = deletions::run(db.clone(), store.clone(), Arc::clone(&metrics), interval);
+    let worker = tokio::spawn(worker);
 
     for _ in 0..2 {
         let key = object(&store).await?;
@@ -187,6 +191,13 @@ async fn drains_the_queue_time_after_time(db: PgPool) -> Result<()> {
         .await?;
         assert!(!exists(&store, &key).await);
     }
+    eventually("the passes were never counted", async || {
+        let metrics = metrics.render();
+        let deleted = sample(&metrics, "shelter_deletions_objects_deleted_total");
+        let passes = r#"shelter_job_passes_total{job="deletions",result="ok"}"#;
+        deleted == Some(2.0) && sample(&metrics, passes) >= Some(2.0)
+    })
+    .await;
 
     worker.abort();
     assert!(worker.await.unwrap_err().is_cancelled());

@@ -1,4 +1,5 @@
 use std::env;
+use std::io;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
@@ -6,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 use bytes::Bytes;
-use futures_util::TryStreamExt;
+use futures_util::{TryStreamExt, stream};
 use reqwest::header::AUTHORIZATION;
 use reqwest::header::{CONTENT_TYPE, LINK};
 use reqwest::{Body, Method, RequestBuilder, Response, StatusCode, Url};
@@ -21,7 +22,7 @@ use shelter::config::{Config, Secret, Storage};
 use shelter::server::Server;
 use shelter::storage::{Key, Store};
 use sqlx::{ConnectOptions, Connection, PgConnection, PgPool};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
@@ -43,10 +44,11 @@ fn dev_stack() -> Config {
 }
 
 /// The configuration of the dev stack, with the database of `db` in place
-/// of the stack's own and a free port to listen on.
+/// of the stack's own and free ports to listen on.
 pub fn dev_config(db: &PgPool) -> Config {
     let mut config = dev_stack();
     config.listen = "127.0.0.1:0".parse().unwrap();
+    config.metrics_listen = Some(config.listen);
     config.database.url = Secret::new(db.connect_options().to_url_lossy());
     config
 }
@@ -163,6 +165,8 @@ fn bearer(signer: &Signer, url: &str) -> Option<String> {
 pub struct TestServer {
     /// The URL of the server, without a trailing slash.
     pub url: String,
+    /// The URL of the server's metrics, if it serves them.
+    pub metrics_url: Option<String>,
     /// The managed principals of the server.
     pub managed: Arc<Principals>,
     /// What issues the bearer tokens of the server.
@@ -196,6 +200,8 @@ impl TestServer {
         root_namespace(&mut db).await;
         db.close().await.unwrap();
         let url = format!("http://{}", server.local_addr().unwrap());
+        let metrics_addr = server.metrics_addr().unwrap();
+        let metrics_url = metrics_addr.map(|address| format!("http://{address}/metrics"));
         let managed = server.managed();
         let signer = Arc::new(Signer::new(&config.auth, &config.external_url));
         let (stop, stopped) = oneshot::channel::<()>();
@@ -204,6 +210,7 @@ impl TestServer {
         }));
         Self {
             url,
+            metrics_url,
             managed,
             signer,
             stop,
@@ -225,6 +232,14 @@ impl TestServer {
         bearer(&self.signer, &format!("{}{path}", self.url)).unwrap()
     }
 
+    /// The metrics of the server, as its metrics listener gives them.
+    pub async fn metrics(&self) -> String {
+        let url = self.metrics_url.as_ref().unwrap();
+        let response = client().get(url).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        response.text().await.unwrap()
+    }
+
     /// Stops the server the way a signal does and waits for it to finish.
     pub async fn stop(self) {
         self.stop.send(()).unwrap();
@@ -243,6 +258,35 @@ pub async fn root_namespace(db: &mut PgConnection) -> i64 {
         .fetch_one(&mut *db)
         .await
         .unwrap()
+}
+
+/// A body that is sent piece by piece, as the test hands the pieces over.
+/// It ends when the sender is dropped, and is cut off by an error.
+pub fn fed() -> (mpsc::Sender<io::Result<Bytes>>, Body) {
+    let (pieces, body) = mpsc::channel(1);
+    let body = stream::unfold(body, |mut body| async {
+        body.recv().await.map(|piece| (piece, body))
+    });
+    (pieces, Body::wrap_stream(body))
+}
+
+/// Waits until `met` is true.
+pub async fn eventually(what: &str, met: impl AsyncFn() -> bool) {
+    let waiting = async {
+        while !met().await {
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(Duration::from_secs(60), waiting)
+        .await
+        .unwrap_or_else(|_| panic!("{what}"));
+}
+
+/// The value that `metrics`, the text of `/metrics`, has for `series`: the
+/// name of a metric with its labels, as the text spells them.
+pub fn sample(metrics: &str, series: &str) -> Option<f64> {
+    let value = |line: &str| line.strip_prefix(series)?.strip_prefix(' ')?.parse().ok();
+    metrics.lines().find_map(value)
 }
 
 /// `size` bytes that look random, so that a piece of them out of place

@@ -73,7 +73,7 @@ A single Rust binary (`axum` + `tokio`) serves:
 | `/healthz`  | liveness, for the reverse proxy                           |
 
 `/metrics` (Prometheus) is served on a second listener that is off unless
-configured, so it is never exposed by accident.
+configured, so it is never exposed by accident (§10.2).
 
 Crates: `axum`, `sqlx` (PostgreSQL, compile-time-checked queries),
 `object_store` (S3, through its `MultipartStore` interface), `sha2`,
@@ -975,7 +975,9 @@ relative path in the file is taken from the file's directory.
   (§5.5).
 - On `SIGTERM` or `SIGINT` shelter stops accepting connections and lets
   requests finish, for up to 30 seconds. An upload cut off by that deadline
-  keeps its session.
+  keeps its session, and its client can go on with it once the claim of the
+  request has run out (§5.3). The metrics are served until the process
+  ends.
 
 ### 10.1 A read-only database
 
@@ -987,6 +989,44 @@ cleanly: pushes, deletes, sign-ins and UI changes get `503`, and the
 background jobs wait. Nothing has to be configured. Point shelter at an
 address that follows the primary, and it degrades and recovers with the
 database.
+
+### 10.2 Health and metrics
+
+`/healthz` answers `ok` for as long as the process serves requests. It says
+nothing about the database or the object store. Every instance shares them,
+so a proxy that took instances out of rotation for them would take them all
+out at once, and a registry that could still serve pulls (§10.1) or at
+least say what is wrong would answer nothing. What shelter depends on shows
+in the metrics instead. Health checks are neither logged nor counted. Where
+the proxies begin their connections with a PROXY protocol header (§7.4),
+their health checks have to as well.
+
+`/metrics` is served in the Prometheus text format on `metrics_listen`, a
+listener of its own that takes plain HTTP, no PROXY protocol header and no
+credentials: it belongs on an address that only the monitoring reaches.
+Each instance counts for itself and starts from zero.
+
+| Metric | What |
+| ------ | ---- |
+| `shelter_http_requests_total{endpoint,method,status}` | requests answered. `endpoint` is the path with its parameters named, such as `/v2/{name}/blobs/{digest}`, or `unmatched` |
+| `shelter_blob_bytes_received_total`, `shelter_blob_bytes_sent_total` | bytes of blobs pushed and pulled |
+| `shelter_rate_limited_requests_total{limit}` | requests refused for a limit (§7.4): `source_failures`, `name_failures` or `anonymous` |
+| `shelter_upload_slots_in_use` | requests that bring bytes of a blob right now, of `max_concurrent_uploads` (§5.4) |
+| `shelter_upload_sessions`, `shelter_deletion_queue_length` | rows in the database, read when the metrics are |
+| `shelter_database_up` | whether the database answered that read within 5 seconds. Without it, the two above are left out and the rest is still served |
+| `shelter_job_passes_total{job,result}` | passes of a background job that ended `ok` or `failed`. The jobs are `retention`, `gc`, `janitor`, `scrub` and `deletions` |
+| `shelter_job_last_success_timestamp_seconds{job}`, `shelter_job_last_duration_seconds{job}` | when a job last passed without failing, and how long its last pass took. Absent until there is one |
+| `shelter_retention_tags_deleted_total`, `shelter_retention_manifests_deleted_total`, `shelter_retention_failures_total` | what retention deleted, and the namespaces and repositories it had to leave (§8.1) |
+| `shelter_gc_blobs_unlinked_total`, `shelter_gc_blobs_deleted_total`, `shelter_gc_repositories_removed_total` | what garbage collection removed (§8.2) |
+| `shelter_janitor_uploads_ended_total`, `shelter_janitor_failures_total` | stale upload sessions ended, and those that couldn't be (§5.5) |
+| `shelter_scrub_objects`, `shelter_scrub_missing_blobs`, `shelter_scrub_corrupt_blobs`, `shelter_scrub_unread_blobs` | what the last scrub found (§8.3). Absent until there is one. Anything but 0 missing and corrupt blobs is worth an alert |
+| `shelter_scrub_orphans_total`, `shelter_scrub_blobs_rehashed_total` | objects that scrubs queued for deletion, and blobs they hashed again |
+| `shelter_deletions_objects_deleted_total`, `shelter_deletions_failures_total` | objects deleted from the store, and deletions that failed and stay queued |
+| `shelter_build_info{version}`, `process_start_time_seconds` | the version that runs, and since when |
+
+A job's counters count the passes that ended well: what a pass did before
+it failed is not in them. A request whose client went away before the
+answer is not counted either.
 
 ## 11. Moving from another registry
 

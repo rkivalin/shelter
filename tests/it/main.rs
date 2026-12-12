@@ -14,6 +14,7 @@ mod limits;
 mod lists;
 mod managed;
 mod manifests;
+mod metrics;
 mod namespaces;
 mod referrers;
 mod retention;

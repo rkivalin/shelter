@@ -13,12 +13,12 @@ use shelter::storage::{Key, MIN_PART_SIZE};
 use sqlx::PgPool;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
-use tokio::sync::mpsc;
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::common::{
-    TestServer, content, dev_config, dev_store, failure, held_up, read, sha256, sha512, sweep,
+    TestServer, content, dev_config, dev_store, eventually, failure, fed, held_up, read, sha256,
+    sha512, sweep,
 };
 
 const REPO: &str = "library/app";
@@ -143,16 +143,6 @@ async fn delete(server: &TestServer, location: &str) -> Response {
     request.send().await.unwrap()
 }
 
-/// A body that is sent piece by piece, as the test hands the pieces over.
-/// It ends when the sender is dropped, and is cut off by an error.
-fn fed() -> (mpsc::Sender<io::Result<Bytes>>, Body) {
-    let (pieces, body) = mpsc::channel(1);
-    let body = stream::unfold(body, |mut body| async {
-        body.recv().await.map(|piece| (piece, body))
-    });
-    (pieces, Body::wrap_stream(body))
-}
-
 /// Sends a request the way a client does that reads nothing of the answer
 /// until all of the request is out, and returns the answer up to its body.
 async fn send_then_read(server: &TestServer, head: &str, body: &[u8]) -> io::Result<String> {
@@ -226,18 +216,6 @@ async fn is_claimed(db: &PgPool, location: &str) -> bool {
     .fetch_one(db)
     .await
     .unwrap()
-}
-
-/// Waits until `met` is true of the database.
-async fn eventually(what: &str, met: impl AsyncFn() -> bool) {
-    let waiting = async {
-        while !met().await {
-            sleep(Duration::from_millis(10)).await;
-        }
-    };
-    timeout(Duration::from_secs(60), waiting)
-        .await
-        .unwrap_or_else(|_| panic!("{what}"));
 }
 
 /// Whether the store still takes parts for a multipart upload.

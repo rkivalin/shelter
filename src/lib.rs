@@ -8,6 +8,7 @@ pub mod deletions;
 pub mod events;
 pub mod gc;
 pub mod hash;
+pub mod metrics;
 pub mod name;
 pub mod retention;
 pub mod scrub;

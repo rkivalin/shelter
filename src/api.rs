@@ -23,6 +23,7 @@ pub use self::caller::{Caller, Needs, authorize};
 pub use self::endpoint::{Action, Endpoint};
 pub use self::error::{Code, Error};
 use crate::access::namespaces;
+use crate::metrics;
 use crate::name::RepoName;
 use crate::server::AppState;
 use crate::source::Source;
@@ -51,6 +52,9 @@ const DOCKER_CONTENT_DIGEST: HeaderName = HeaderName::from_static("docker-conten
 /// A request is handled in a task of its own, which goes on to its end when
 /// the client goes away: what a handler has written to the object store, it
 /// gets to record in the database.
+///
+/// The answer to a request whose path names an endpoint carries the
+/// [`metrics::Endpoint`] to count it under.
 ///
 /// An error is the last answer on its HTTP/1 connection when the request
 /// had a body. The handler may have left some of the body unread, and
@@ -89,11 +93,17 @@ async fn serve(
     request: Request,
 ) -> Response {
     let has_body = request.version() < Version::HTTP_2 && !request.body().is_end_stream();
-    let handled = tokio::spawn(respond(state, source, request).in_current_span()).await;
+    let endpoint = Endpoint::parse(request.uri().path(), state.max_name_len);
+    let pattern = endpoint.as_ref().map(Endpoint::pattern).ok();
+    let respond = async move { respond(state, source, endpoint?, request).await };
+    let handled = tokio::spawn(respond.in_current_span()).await;
     let mut response = handled
         .map_err(Error::from)
         .flatten()
         .unwrap_or_else(Error::into_response);
+    if let Some(pattern) = pattern {
+        response.extensions_mut().insert(metrics::Endpoint(pattern));
+    }
     if has_body && (response.status().is_client_error() || response.status().is_server_error()) {
         response
             .headers_mut()
@@ -105,8 +115,12 @@ async fn serve(
     response
 }
 
-async fn respond(state: AppState, source: Source, request: Request) -> Result<Response, Error> {
-    let endpoint = Endpoint::parse(request.uri().path(), state.max_name_len)?;
+async fn respond(
+    state: AppState,
+    source: Source,
+    endpoint: Endpoint,
+    request: Request,
+) -> Result<Response, Error> {
     let methods = endpoint.methods();
     if !methods.contains(request.method()) {
         let allow = methods.iter().map(Method::as_str).collect::<Vec<_>>();

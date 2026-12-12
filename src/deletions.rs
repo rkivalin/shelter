@@ -1,6 +1,7 @@
 //! The deletion queue: the objects that nothing needs any more, and the
 //! worker that deletes them from the store.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -9,6 +10,7 @@ use sqlx::{PgExecutor, PgPool};
 use tokio::time::sleep;
 use tracing::{error, info, warn};
 
+use crate::metrics::Metrics;
 use crate::storage::{Key, Store};
 
 /// How often a server drains the queue.
@@ -129,15 +131,20 @@ async fn delete(store: &Store, key: &str, in_use: bool) -> Result<bool> {
 }
 
 /// Drains the queue every `interval`, for as long as it is polled. A pass
-/// that fails is logged, and the next one starts over.
-pub async fn run(db: PgPool, store: Store, interval: Duration) {
+/// that fails is logged, and the next one starts over. `metrics` counts
+/// the passes and what they deleted.
+pub async fn run(db: PgPool, store: Store, metrics: Arc<Metrics>, interval: Duration) {
     loop {
         sleep(interval).await;
-        if let Err(err) = drain(&db, &store).await {
-            warn!(
+        match metrics.deletions.pass(drain(&db, &store)).await {
+            Ok(drained) => {
+                metrics.deletions_deleted.add(drained.deleted);
+                metrics.deletions_failures.add(drained.failed);
+            }
+            Err(err) => warn!(
                 cause = format!("{err:#}"),
                 "couldn't drain the deletion queue"
-            );
+            ),
         }
     }
 }

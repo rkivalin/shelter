@@ -2,6 +2,7 @@
 //! takes it out of the repository.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use anyhow::Context;
 use axum::body::Body;
@@ -105,12 +106,15 @@ pub async fn read(
     headers.insert(CONTENT_LENGTH, HeaderValue::from(length));
 
     let object = state.store.get(&blob.key, part).await?;
-    let object = object.inspect_err(|err| {
-        error!(
-            cause = format!("{err:#}"),
-            "a blob broke off while it was sent"
-        );
-    });
+    let metrics = Arc::clone(&state.metrics);
+    let object = object
+        .inspect_ok(move |bytes| metrics.blob_bytes_sent.add(bytes.len() as u64))
+        .inspect_err(|err| {
+            error!(
+                cause = format!("{err:#}"),
+                "a blob broke off while it was sent"
+            );
+        });
     Ok((status, headers, Body::from_stream(object)).into_response())
 }
 

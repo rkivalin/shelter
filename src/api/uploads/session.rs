@@ -324,6 +324,7 @@ impl Session {
             if chunk.is_empty() {
                 continue;
             }
+            state.metrics.blob_bytes_received.add(chunk.len() as u64);
             let tail = match &mut started {
                 Some(tail) => tail,
                 None => started.insert(self.start_tail(&state.store).await?),

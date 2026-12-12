@@ -40,7 +40,8 @@ it in the same commit when a decision changes.
   the queue of objects to delete and the worker that drains it. The
   janitor that ends stale upload sessions is with the uploads, in
   `api/uploads/`. `events.rs` appends to the history of what was pushed
-  and deleted.
+  and deleted. `metrics.rs` has what the server counts about itself, and
+  serves it at `/metrics` on a listener of its own.
 - `migrations/` holds the database schema as sqlx migrations. They are
   embedded in the binary and applied when shelter starts.
 - `tests/it/` holds the integration tests, built as one binary. Its
@@ -63,6 +64,7 @@ it in the same commit when a decision changes.
 docker compose up -d --wait             # the dev stack; `down` discards its data
 cargo test
 cargo run -- --config dev/config.toml   # serves http://127.0.0.1:5000
+curl http://127.0.0.1:5001/metrics      # its metrics, on their own listener
 ```
 
 - The integration tests need the dev stack. It is published on `127.0.0.1`.

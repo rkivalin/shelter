@@ -42,6 +42,8 @@ pub struct Config {
     pub listen: SocketAddr,
     /// The URL clients reach the registry at. It has no path.
     pub external_url: Url,
+    /// The address that `/metrics` is served on, if it is served.
+    pub metrics_listen: Option<SocketAddr>,
     /// The proxies in front of the registry, whose word on where a request
     /// comes from is believed.
     pub trusted_proxies: Vec<Network>,
@@ -186,6 +188,7 @@ impl Config {
         Ok(Self {
             listen: file.listen,
             external_url: file.external_url,
+            metrics_listen: file.metrics_listen,
             trusted_proxies: file.trusted_proxies,
             proxy_protocol: file.proxy_protocol,
             max_concurrent_uploads: file.max_concurrent_uploads.get() as usize,
@@ -255,6 +258,7 @@ struct ConfigFile {
     listen: SocketAddr,
     #[serde(deserialize_with = "bare_url")]
     external_url: Url,
+    metrics_listen: Option<SocketAddr>,
     #[serde(default)]
     trusted_proxies: Vec<Network>,
     #[serde(default)]
@@ -469,6 +473,7 @@ mod tests {
             config.external_url.as_str(),
             "https://registry.example.com/"
         );
+        assert!(config.metrics_listen.is_none());
         assert_eq!(config.database.url.expose(), DATABASE_URL);
         assert_eq!(config.storage.endpoint.as_str(), "https://s3.example.com/");
         assert_eq!(config.storage.region, "us-east-1");
@@ -539,6 +544,17 @@ mod tests {
             let config = CONFIG.replace("https://registry.example.com", url);
             assert!(load(&dir(&config)).is_err(), "{url}");
         }
+    }
+
+    #[test]
+    fn reads_the_address_of_the_metrics() {
+        let config = format!("metrics_listen = \"127.0.0.1:9090\"\n{CONFIG}");
+        assert_eq!(
+            load(&dir(&config)).unwrap().metrics_listen,
+            Some("127.0.0.1:9090".parse().unwrap())
+        );
+        let config = format!("metrics_listen = \"localhost\"\n{CONFIG}");
+        assert!(error(&config).contains("invalid socket address"));
     }
 
     #[test]

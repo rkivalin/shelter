@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "ALTER TABLE deletions RENAME TO renamed",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "6bb70ed0dc1abfbcd0fa46764145ede6159755f4aacb6321f3de84b07cce00b5"
+}

@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash, RandomState};
 use std::net::IpAddr;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -79,6 +80,7 @@ pub struct Limits {
     names: RandomState,
     anonymous: Counter<IpAddr>,
     passwords: Semaphore,
+    refused: [AtomicU64; 3],
 }
 
 impl Limits {
@@ -92,17 +94,25 @@ impl Limits {
             names: RandomState::new(),
             anonymous: Counter::new(anonymous_requests),
             passwords: Semaphore::new(cores),
+            refused: Default::default(),
         }
+    }
+
+    /// How many requests `limit` has refused since the server started.
+    pub fn refused(&self, limit: Limit) -> u64 {
+        self.refused[limit as usize].load(Ordering::Relaxed)
+    }
+
+    fn exceeded(&self, limit: Limit, retry_after: Duration) -> Exceeded {
+        self.refused[limit as usize].fetch_add(1, Ordering::Relaxed);
+        Exceeded { limit, retry_after }
     }
 
     /// Counts a request that `source` makes without credentials, unless it
     /// has made too many already.
     pub fn anonymous(&self, source: IpAddr) -> Result<(), Exceeded> {
         let taken = self.anonymous.take(network(source), Instant::now());
-        taken.map_err(|retry_after| Exceeded {
-            limit: Limit::Anonymous,
-            retry_after,
-        })
+        taken.map_err(|retry_after| self.exceeded(Limit::Anonymous, retry_after))
     }
 
     /// Whether credentials from `source` may be checked: an access token,
@@ -110,7 +120,7 @@ impl Limits {
     /// checks that [`failed`](Self::failed) have reached a limit.
     pub fn check(&self, source: IpAddr, name: Option<&str>) -> Result<(), Exceeded> {
         let now = Instant::now();
-        let exceeded = |limit| move |retry_after| Exceeded { limit, retry_after };
+        let exceeded = |limit| move |retry_after| self.exceeded(limit, retry_after);
         self.source_failures
             .open(&network(source), now)
             .map_err(exceeded(Limit::SourceFailures))?;
@@ -352,6 +362,8 @@ mod tests {
         assert_eq!(exceeded.retry_after_secs(), 60);
         assert_eq!(limits.check(ip("2001:db8:0:1::1"), None), Ok(()));
         assert_eq!(limits.anonymous(source), Ok(()));
+        assert_eq!(limits.refused(Limit::SourceFailures), 1);
+        assert_eq!(limits.refused(Limit::NameFailures), 0);
     }
 
     #[test]
@@ -367,6 +379,7 @@ mod tests {
         assert_eq!(exceeded.limit, Limit::NameFailures);
         assert_eq!(limits.check(other, Some("deploy")), Ok(()));
         assert_eq!(limits.check(other, None), Ok(()));
+        assert_eq!(limits.refused(Limit::NameFailures), 1);
     }
 
     #[test]
@@ -388,6 +401,8 @@ mod tests {
         assert_eq!(exceeded.limit, Limit::Anonymous);
         assert_eq!(limits.anonymous(ip("203.0.113.10")), Ok(()));
         assert_eq!(limits.check(source, None), Ok(()));
+        assert_eq!(limits.refused(Limit::Anonymous), 1);
+        assert_eq!(limits.refused(Limit::SourceFailures), 0);
     }
 
     #[tokio::test]

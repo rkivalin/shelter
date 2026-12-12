@@ -15,7 +15,10 @@ limited for each client address, which a trusted proxy may name. It passes
 the conformance suite of the OCI Distribution Spec, and docker, podman,
 skopeo, crane, oras and helm push to it and pull from it, once a namespace
 takes the repository name. A JSON API under `/api/v1/` manages namespaces,
-grants, robots and access tokens. It has no garbage collection or UI yet.
+grants, retention rules, robots and access tokens. Retention, garbage
+collection, an upload janitor and a scrub keep the registry and its bucket
+clean, and `/metrics` tells a Prometheus server what shelter does. It has
+no UI yet.
 See [doc/design.md](doc/design.md) for the design and the milestones, and
 [AGENTS.md](AGENTS.md) for the layout and the build and test commands.
 

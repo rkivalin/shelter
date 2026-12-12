@@ -1,5 +1,6 @@
 //! The janitor: the upload sessions it ends and the ones it leaves.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -8,6 +9,7 @@ use reqwest::{Response, StatusCode};
 use shelter::api::uploads::claim::Claim;
 use shelter::api::uploads::janitor::{self, Swept, sweep};
 use shelter::config::{Config, Secret};
+use shelter::metrics::Metrics;
 use shelter::name::RepoName;
 use shelter::storage::{Key, MIN_PART_SIZE, Store};
 use sqlx::PgPool;
@@ -228,7 +230,14 @@ async fn leaves_a_session_whose_upload_it_could_not_abort(db: PgPool) {
 async fn ends_stale_sessions_time_after_time(db: PgPool) {
     let server = TestServer::start(&db).await;
     let interval = Duration::from_millis(10);
-    let janitor = janitor::run(db.clone(), dev_store(), Duration::ZERO, interval);
+    let metrics = Arc::new(Metrics::new());
+    let janitor = janitor::run(
+        db.clone(),
+        dev_store(),
+        Arc::clone(&metrics),
+        Duration::ZERO,
+        interval,
+    );
     let janitor = tokio::spawn(janitor);
 
     for _ in 0..2 {
@@ -241,6 +250,13 @@ async fn ends_stale_sessions_time_after_time(db: PgPool) {
         .await
         .unwrap();
     }
+    common::eventually("the passes were never counted", async || {
+        let metrics = metrics.render();
+        let ended = common::sample(&metrics, "shelter_janitor_uploads_ended_total");
+        let passes = r#"shelter_job_passes_total{job="janitor",result="ok"}"#;
+        ended == Some(2.0) && common::sample(&metrics, passes) >= Some(2.0)
+    })
+    .await;
 
     janitor.abort();
     assert!(janitor.await.unwrap_err().is_cancelled());

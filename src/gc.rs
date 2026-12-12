@@ -14,12 +14,15 @@
 //! looks again at what it has locked. A request that comes later waits for
 //! the step and finds the row gone.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use sqlx::{PgConnection, PgPool};
 use tokio::time::sleep;
 use tracing::{info, warn};
+
+use crate::metrics::Metrics;
 
 /// How often a server collects garbage.
 pub const INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -337,12 +340,17 @@ pub async fn remove_repos(
 
 /// Collects garbage every `interval`, for as long as it is polled, with
 /// the grace period `grace`. A pass that fails is logged, and the next one
-/// starts over.
-pub async fn run(db: PgPool, grace: Duration, interval: Duration) {
+/// starts over. `metrics` counts the passes and what they removed.
+pub async fn run(db: PgPool, metrics: Arc<Metrics>, grace: Duration, interval: Duration) {
     loop {
         sleep(interval).await;
-        if let Err(err) = collect(&db, grace).await {
-            warn!(cause = format!("{err:#}"), "couldn't collect garbage");
+        match metrics.gc.pass(collect(&db, grace)).await {
+            Ok(collected) => {
+                metrics.gc_unlinked.add(collected.unlinked);
+                metrics.gc_blobs.add(collected.blobs);
+                metrics.gc_repos.add(collected.repos);
+            }
+            Err(err) => warn!(cause = format!("{err:#}"), "couldn't collect garbage"),
         }
     }
 }

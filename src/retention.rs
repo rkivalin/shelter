@@ -14,6 +14,7 @@
 //! then looked at again. And nothing is deleted by rules that are no
 //! longer the rules of the repository's namespace.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -30,6 +31,7 @@ use tracing::{info, warn};
 use crate::config::parse_duration;
 use crate::events::Kind;
 use crate::gc::Batch;
+use crate::metrics::Metrics;
 
 /// How often a server applies the retention rules.
 pub const INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -627,14 +629,20 @@ pub async fn expire(db: &PgPool) -> Result<Expired> {
 
 /// Applies the retention rules every `interval`, for as long as it is
 /// polled. A pass that fails is logged, and the next one starts over.
-pub async fn run(db: PgPool, interval: Duration) {
+/// `metrics` counts the passes and what they deleted.
+pub async fn run(db: PgPool, metrics: Arc<Metrics>, interval: Duration) {
     loop {
         sleep(interval).await;
-        if let Err(err) = expire(&db).await {
-            warn!(
+        match metrics.retention.pass(expire(&db)).await {
+            Ok(expired) => {
+                metrics.retention_tags.add(expired.tags);
+                metrics.retention_manifests.add(expired.manifests);
+                metrics.retention_failures.add(expired.failed);
+            }
+            Err(err) => warn!(
                 cause = format!("{err:#}"),
                 "couldn't apply the retention rules"
-            );
+            ),
         }
     }
 }

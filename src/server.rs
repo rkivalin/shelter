@@ -12,7 +12,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use axum::Router;
 use axum::extract::{ConnectInfo, Request, State};
-use axum::middleware::map_request_with_state;
+use axum::middleware::{from_fn_with_state, map_request_with_state};
 use axum::routing::get;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
@@ -20,7 +20,7 @@ use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
-use tracing::{Level, info, info_span, warn};
+use tracing::{Level, error, info, info_span, warn};
 
 use self::linger::{Lingering, Peer};
 use self::proxy::Listener;
@@ -33,6 +33,7 @@ use crate::config::Config;
 use crate::db;
 use crate::deletions;
 use crate::gc;
+use crate::metrics::{self, Metrics};
 use crate::name::RepoName;
 use crate::retention;
 use crate::scrub;
@@ -58,6 +59,8 @@ pub struct AppState {
     /// A permit for each request that may bring the bytes of a blob at a
     /// time.
     pub uploads: Arc<Semaphore>,
+    /// How many permits `uploads` has when no request holds one.
+    pub upload_slots: usize,
     /// What issues bearer tokens and checks them.
     pub signer: Arc<Signer>,
     /// The managed principals and their password hashes.
@@ -66,11 +69,14 @@ pub struct AppState {
     pub limits: Arc<Limits>,
     /// The proxies that are believed about where a request comes from.
     pub proxies: Arc<Proxies>,
+    /// What the server counts about itself.
+    pub metrics: Arc<Metrics>,
 }
 
 /// A server that has migrated its database and bound its listen address.
 pub struct Server {
     listener: Listener,
+    metrics_listener: Option<TcpListener>,
     router: Router,
     state: AppState,
     gc_grace: Duration,
@@ -80,7 +86,8 @@ pub struct Server {
 
 impl Server {
     /// Connects to the database, brings its schema up to date, reads the
-    /// managed principals and binds the listen address.
+    /// managed principals and binds the listen address, and the one of
+    /// the metrics if the configuration has it.
     pub async fn start(config: &Config) -> Result<Self> {
         let store = Store::new(&config.storage)?;
         let db = db::connect(&config.database).await?;
@@ -95,19 +102,32 @@ impl Server {
             max_name_len: RepoName::max_len(&config.external_url),
             part_size: config.storage.part_size,
             uploads: Arc::new(Semaphore::new(config.max_concurrent_uploads)),
+            upload_slots: config.max_concurrent_uploads,
             signer: Arc::new(Signer::new(&config.auth, &config.external_url)),
             managed: Arc::new(managed),
             limits: Arc::new(Limits::new(config.anonymous_requests_per_minute)),
             proxies: Arc::new(Proxies::new(config.trusted_proxies.clone())),
+            metrics: Arc::new(Metrics::new()),
         };
 
         let listener = TcpListener::bind(config.listen)
             .await
             .with_context(|| format!("listening on {}", config.listen))?;
         info!(address = %listener.local_addr()?, "listening");
+        let metrics_listener = match config.metrics_listen {
+            Some(address) => {
+                let listener = TcpListener::bind(address)
+                    .await
+                    .with_context(|| format!("listening on {address} for metrics"))?;
+                info!(address = %listener.local_addr()?, "serving metrics");
+                Some(listener)
+            }
+            None => None,
+        };
         let announced = config.proxy_protocol.then(|| Arc::clone(&state.proxies));
         Ok(Self {
             listener: Listener::new(listener, announced),
+            metrics_listener,
             router: router(state.clone()),
             state,
             gc_grace: config.gc_grace,
@@ -126,39 +146,66 @@ impl Server {
         self.listener.local_addr()
     }
 
+    /// The address that `/metrics` is served on, if it is served.
+    pub fn metrics_addr(&self) -> io::Result<Option<SocketAddr>> {
+        let listener = self.metrics_listener.as_ref();
+        listener.map(TcpListener::local_addr).transpose()
+    }
+
     /// Serves requests until `shutdown` completes. Then it stops accepting
     /// connections and returns once the requests in flight have finished, or
     /// after [`SHUTDOWN_DEADLINE`] if they haven't. Until it returns, it
     /// also applies the retention rules, collects garbage, ends stale
-    /// upload sessions, scrubs the bucket and deletes the objects that the
-    /// deletion queue names.
+    /// upload sessions, scrubs the bucket, deletes the objects that the
+    /// deletion queue names and serves the metrics.
     pub async fn run(self, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<()> {
-        let AppState { db, store, .. } = self.state;
+        let AppState {
+            db, store, metrics, ..
+        } = self.state.clone();
         let mut jobs = JoinSet::new();
-        jobs.spawn(retention::run(db.clone(), retention::INTERVAL));
-        jobs.spawn(gc::run(db.clone(), self.gc_grace, gc::INTERVAL));
+        if let Some(listener) = self.metrics_listener {
+            let router = metrics::router().with_state(self.state);
+            jobs.spawn(async move {
+                if let Err(err) = axum::serve(listener, router).await {
+                    error!(cause = %err, "stopped serving metrics");
+                }
+            });
+        }
+        jobs.spawn(retention::run(
+            db.clone(),
+            Arc::clone(&metrics),
+            retention::INTERVAL,
+        ));
+        jobs.spawn(gc::run(
+            db.clone(),
+            Arc::clone(&metrics),
+            self.gc_grace,
+            gc::INTERVAL,
+        ));
         jobs.spawn(janitor::run(
             db.clone(),
             store.clone(),
+            Arc::clone(&metrics),
             self.upload_ttl,
             janitor::INTERVAL,
         ));
         jobs.spawn(scrub::run(
             db.clone(),
             store.clone(),
+            Arc::clone(&metrics),
             self.scrub_sample,
             scrub::DELAY,
             scrub::INTERVAL,
         ));
-        jobs.spawn(deletions::run(db, store, deletions::INTERVAL));
+        jobs.spawn(deletions::run(db, store, metrics, deletions::INTERVAL));
         serve(self.listener, self.router, shutdown, SHUTDOWN_DEADLINE).await
     }
 }
 
 /// Builds the routes of the server. Every request has the address it
-/// comes from as a [`Source`] among its extensions and is logged with it,
-/// except the health checks. The router is served with the [`Peer`] of
-/// each connection as its `ConnectInfo`.
+/// comes from as a [`Source`] among its extensions, is logged with it and
+/// is counted in the metrics, except the health checks. The router is
+/// served with the [`Peer`] of each connection as its `ConnectInfo`.
 pub fn router(state: AppState) -> Router {
     let log = TraceLayer::new_for_http()
         .make_span_with(|request: &Request| {
@@ -177,6 +224,7 @@ pub fn router(state: AppState) -> Router {
         .merge(token::router())
         .merge(web::router())
         .layer(log)
+        .layer(from_fn_with_state(state.clone(), metrics::count))
         .layer(map_request_with_state(state.clone(), locate))
         .route("/healthz", get(healthz))
         .with_state(state)

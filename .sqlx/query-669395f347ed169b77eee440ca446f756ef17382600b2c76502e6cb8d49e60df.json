@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO deletions (storage_key)\n         VALUES ('blobs/00000000-0000-4000-8000-000000000001'),\n                ('blobs/00000000-0000-4000-8000-000000000002'),\n                ('blobs/00000000-0000-4000-8000-000000000003')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "669395f347ed169b77eee440ca446f756ef17382600b2c76502e6cb8d49e60df"
+}

@@ -2,6 +2,7 @@
 //! gets along with the pushes that run at the same time.
 
 use std::cell::Cell;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::{join, join_all};
@@ -10,14 +11,15 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::Value;
 use shelter::deletions::drain;
 use shelter::gc::{self, BATCH, Batch, Collected, Marked};
+use shelter::metrics::Metrics;
 use shelter::storage::Key;
 use sqlx::PgPool;
 use tokio::time::{sleep, timeout};
 
 use crate::common::{
     OCI_CONFIG, OCI_LAYER, TestServer, absent, all_held_up, blob, content, dev_store, events,
-    failure, held_up, image, image_in, index, marked, push, push_blob, put, read, root_namespace,
-    sha256, sweep,
+    eventually, failure, held_up, image, image_in, index, marked, push, push_blob, put, read,
+    root_namespace, sample, sha256, sweep,
 };
 
 const REPO: &str = "library/app";
@@ -648,7 +650,9 @@ async fn goes_through_more_garbage_than_a_batch_holds(db: PgPool) {
 #[sqlx::test(migrator = "shelter::db::MIGRATOR")]
 async fn collects_garbage_time_after_time(db: PgPool) {
     let interval = Duration::from_millis(10);
-    let collector = tokio::spawn(gc::run(db.clone(), NONE, interval));
+    let metrics = Arc::new(Metrics::new());
+    let collector = gc::run(db.clone(), Arc::clone(&metrics), NONE, interval);
+    let collector = tokio::spawn(collector);
 
     for number in 0..2 {
         sqlx::query!(
@@ -667,6 +671,15 @@ async fn collects_garbage_time_after_time(db: PgPool) {
         .await
         .unwrap();
     }
+    eventually("the passes were never counted", async || {
+        let metrics = metrics.render();
+        let passes = sample(
+            &metrics,
+            r#"shelter_job_passes_total{job="gc",result="ok"}"#,
+        );
+        passes >= Some(2.0) && sample(&metrics, "shelter_gc_blobs_deleted_total") == Some(2.0)
+    })
+    .await;
 
     collector.abort();
     assert!(collector.await.unwrap_err().is_cancelled());
