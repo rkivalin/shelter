@@ -254,6 +254,7 @@ mod tests {
             secret: Secret::new(secret),
             previous_secret: previous.map(Secret::new),
             principals_file: None,
+            oidc: None,
         }
     }
 

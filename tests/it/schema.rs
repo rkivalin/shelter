@@ -699,3 +699,69 @@ async fn keeps_one_object_of_retention_rules_for_a_namespace(db: PgPool) -> sqlx
     assert_eq!(left, [other]);
     Ok(())
 }
+
+async fn insert_session(db: &PgPool, hash: &[u8], principal: i64, token: Option<i64>) -> Outcome {
+    sqlx::query!(
+        "INSERT INTO sessions (hash, principal_id, token_id, expires_at)
+         VALUES ($1, $2, $3, now() + interval '1 hour')",
+        hash,
+        principal,
+        token
+    )
+    .execute(db)
+    .await
+}
+
+#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
+async fn ends_a_session_with_its_principal_and_with_its_token(db: PgPool) -> sqlx::Result<()> {
+    let robot = insert_robot(&db, "ci").await?;
+    let other = insert_robot(&db, "deploy").await?;
+    insert_token(&db, robot, "laptop", &[1; 32]).await?;
+    insert_token(&db, robot, "desktop", &[2; 32]).await?;
+    let token = |name: &'static str| {
+        sqlx::query_scalar!("SELECT id FROM tokens WHERE name = $1", name).fetch_one(&db)
+    };
+    let (laptop, desktop) = (token("laptop").await?, token("desktop").await?);
+    insert_session(&db, &[1; 32], robot, Some(laptop)).await?;
+    insert_session(&db, &[2; 32], robot, Some(desktop)).await?;
+    insert_session(&db, &[3; 32], robot, None).await?;
+    insert_session(&db, &[4; 32], other, None).await?;
+
+    for hash in [&[5; 31][..], &[5; 33], &[]] {
+        assert_violates(
+            insert_session(&db, hash, robot, None).await,
+            CheckViolation,
+            "sessions_hash_check",
+        );
+    }
+    assert_violates(
+        insert_session(&db, &[1; 32], other, None).await,
+        UniqueViolation,
+        "sessions_pkey",
+    );
+    assert_violates(
+        insert_session(&db, &[5; 32], 0, None).await,
+        ForeignKeyViolation,
+        "sessions_principal_id_fkey",
+    );
+    assert_violates(
+        insert_session(&db, &[5; 32], robot, Some(0)).await,
+        ForeignKeyViolation,
+        "sessions_token_id_fkey",
+    );
+
+    let left = async || {
+        sqlx::query_scalar!("SELECT hash FROM sessions ORDER BY hash")
+            .fetch_all(&db)
+            .await
+    };
+    sqlx::query!("DELETE FROM tokens WHERE id = $1", laptop)
+        .execute(&db)
+        .await?;
+    assert_eq!(left().await?, [[2; 32], [3; 32], [4; 32]]);
+    sqlx::query!("DELETE FROM principals WHERE id = $1", robot)
+        .execute(&db)
+        .await?;
+    assert_eq!(left().await?, [[4; 32]]);
+    Ok(())
+}

@@ -1,7 +1,7 @@
 //! The errors of the JSON API.
 
 use axum::Json;
-use axum::http::header::RETRY_AFTER;
+use axum::http::header::{CONTENT_TYPE, RETRY_AFTER, X_CONTENT_TYPE_OPTIONS};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
@@ -68,6 +68,24 @@ impl Error {
     pub fn status(&self) -> StatusCode {
         self.status
     }
+
+    /// The response for a browser that a link or a redirect brought here,
+    /// where a person reads it: the message as plain text.
+    pub fn into_page(self) -> Response {
+        self.log();
+        let content_type = HeaderValue::from_static("text/plain; charset=utf-8");
+        let no_sniffing = HeaderValue::from_static("nosniff");
+        let mut response = (self.status, self.headers, format!("{}\n", self.message));
+        response.1.insert(CONTENT_TYPE, content_type);
+        response.1.insert(X_CONTENT_TYPE_OPTIONS, no_sniffing);
+        response.into_response()
+    }
+
+    fn log(&self) {
+        if let Some(cause) = &self.cause {
+            error!(cause = format!("{cause:#}"), "the request failed");
+        }
+    }
 }
 
 impl<E: Into<anyhow::Error>> From<E> for Error {
@@ -101,9 +119,7 @@ struct Body<'a> {
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        if let Some(cause) = &self.cause {
-            error!(cause = format!("{cause:#}"), "the request failed");
-        }
+        self.log();
         let body = Body {
             error: &self.message,
         };
@@ -117,7 +133,6 @@ mod tests {
 
     use anyhow::anyhow;
     use axum::body::to_bytes;
-    use axum::http::header::CONTENT_TYPE;
 
     use super::*;
     use crate::access::limits::Limit;
@@ -150,6 +165,24 @@ mod tests {
         assert_eq!(
             text(response).await,
             r#"{"error":"the namespace has repositories"}"#
+        );
+    }
+
+    #[tokio::test]
+    async fn renders_a_message_as_text_for_a_person() {
+        let error = Error::forbidden("the principal of this account is disabled")
+            .with_header(RETRY_AFTER, HeaderValue::from_static("1"));
+        let response = error.into_page();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            response.headers()[CONTENT_TYPE],
+            "text/plain; charset=utf-8"
+        );
+        assert_eq!(response.headers()[X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(response.headers()[RETRY_AFTER], "1");
+        assert_eq!(
+            text(response).await,
+            "the principal of this account is disabled\n"
         );
     }
 

@@ -27,11 +27,13 @@ it in the same commit when a decision changes.
   in `api/`, and `name.rs` has the grammar of repository names, tags and
   digests. `access.rs` has the principals and what their grants allow them
   in a repository, with namespaces, access tokens, the managed principals
-  of the principals file, the bearer tokens of the token service and the
-  limits on failed logins and anonymous requests in `access/`. `token.rs`
-  serves that token service at `/token`. `web.rs` serves the JSON API under
-  `/api/v1/`, which manages namespaces, grants, retention rules, principals
-  and access tokens, with a file for each of them in `web/`. `hash.rs`
+  of the principals file, the bearer tokens of the token service, the
+  limits on failed logins and anonymous requests, the OIDC provider, the
+  users that sign in through it and the sessions of the UI in `access/`.
+  `token.rs` serves that token service at `/token`. `web.rs` serves the
+  JSON API under `/api/v1/`, which manages namespaces, grants, retention
+  rules, principals and access tokens, with a file for each of them in
+  `web/`, and the sign-in of the UI under `/auth/`. `hash.rs`
   computes a digest over several requests. `storage.rs` reads, writes and
   lists the objects in the bucket, `retention.rs` has the retention rules
   of a namespace and deletes the tags and the manifests that they don't
@@ -85,7 +87,11 @@ curl http://127.0.0.1:5001/metrics      # its metrics, on their own listener
   without one.
 - A request under `/api/v1/` carries an access token as
   `Authorization: Bearer`, or the Basic credentials that `/token` takes,
-  as `dev-admin` has no token.
+  as `dev-admin` has no token. A browser sends the cookie of a session
+  instead, which `POST /auth/session` gives it, and then the
+  `X-Shelter-CSRF` header with every change.
+- The dev stack has no OIDC provider. `tests/it/auth.rs` stands one up in
+  process for the tests of that sign-in.
 - SQL goes through sqlx's checked macros (`query!` and its relatives). A
   build checks them against the metadata in `.sqlx`, never against a
   database. After changing a query or a migration, run

@@ -29,10 +29,10 @@ pub enum Kind {
     GrantSet,
     /// A principal lost its permissions in a namespace.
     GrantDelete,
-    /// A robot was created.
+    /// A robot was created, or a user by its first sign-in.
     PrincipalCreate,
     /// A principal was disabled or enabled, or made a global admin or no
-    /// longer one.
+    /// longer one, or a user got another name.
     PrincipalUpdate,
     /// A principal was deleted.
     PrincipalDelete,

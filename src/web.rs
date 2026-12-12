@@ -1,8 +1,10 @@
 //! The JSON API under `/api/v1/`, which the UI and automation manage the
 //! registry with: its namespaces with their grants and retention rules,
-//! its principals and their access tokens.
+//! its principals and their access tokens. With it comes `/auth/`, where
+//! a browser signs in to the UI and out of it.
 //!
-//! A request carries the credentials of a principal: see [`Caller`]. A
+//! A request carries the credentials of a principal, or the cookie of a
+//! session that a sign-in gave a browser: see [`Caller`]. A
 //! global admin may do everything, the admin of a namespace what concerns
 //! that namespace, and every principal manages its own access tokens.
 //! Every change appends to the history of the registry, in the transaction
@@ -15,7 +17,9 @@
 //! `{"error": "no such namespace"}` with the status that says what kind
 //! of error it is.
 
+mod auth;
 mod caller;
+mod cookies;
 mod error;
 mod grants;
 mod input;
@@ -31,12 +35,13 @@ use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{delete, get, post, put};
 
-pub use self::caller::Caller;
+pub use self::caller::{CSRF_HEADER, Caller};
+pub use self::cookies::Cookies;
 pub use self::error::Error;
 use crate::server::AppState;
 
-/// Builds the routes of the JSON API. No response of it may be stored by
-/// a cache.
+/// Builds the routes of the JSON API and of the sign-in. No response of
+/// them may be stored by a cache.
 pub fn router() -> Router<AppState> {
     let v1 = Router::new()
         .route(
@@ -80,8 +85,15 @@ pub fn router() -> Router<AppState> {
             "/principals/{principal}/tokens/{token}",
             delete(tokens::delete),
         );
-    let api = Router::new()
-        .nest("/v1", v1)
+    Router::new()
+        .nest("/api", complete(Router::new().nest("/v1", v1)))
+        .nest("/auth", complete(auth::router()))
+}
+
+/// Gives `router` an answer in the form of the API for what it has no
+/// route for, and keeps its responses out of caches.
+fn complete(router: Router<AppState>) -> Router<AppState> {
+    router
         .fallback(async || Error::not_found("no such endpoint"))
         .method_not_allowed_fallback(async || {
             Error::new(
@@ -93,8 +105,7 @@ pub fn router() -> Router<AppState> {
             let headers = response.headers_mut();
             headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             response
-        }));
-    Router::new().nest("/api", api)
+        }))
 }
 
 /// The id that `text`, a segment of a path, spells. Nothing else names a

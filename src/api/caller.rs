@@ -156,6 +156,7 @@ mod tests {
             secret: Secret::new("0123456789abcdef0123456789abcdef"),
             previous_secret: None,
             principals_file: None,
+            oidc: None,
         };
         Signer::new(&auth, &Url::parse("https://registry.example.com").unwrap())
     }

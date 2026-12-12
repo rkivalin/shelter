@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH gone AS (\n             UPDATE principals SET disabled = true\n             WHERE managed AND NOT disabled AND name <> ALL($1)\n             RETURNING id\n         )\n         DELETE FROM sessions USING gone WHERE sessions.principal_id = gone.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9e1d4a23a37f6de24dbfdb5a566f62675398780948d48c44e6e6adb37b6b64c1"
+}

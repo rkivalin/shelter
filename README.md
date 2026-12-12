@@ -18,8 +18,10 @@ takes the repository name. A JSON API under `/api/v1/` manages namespaces,
 grants, retention rules, robots and access tokens. Retention, garbage
 collection, an upload janitor and a scrub keep the registry and its bucket
 clean, and `/metrics` tells a Prometheus server what shelter does. On a
-read-only database, such as a hot standby, it goes on serving pulls. It
-has no UI yet.
+read-only database, such as a hot standby, it goes on serving pulls. A
+browser signs in under `/auth/`, through an OIDC provider or with a token
+or a password, and the API knows it by a session cookie. There is no UI
+to sign in to yet.
 See [doc/design.md](doc/design.md) for the design and the milestones, and
 [AGENTS.md](AGENTS.md) for the layout and the build and test commands.
 

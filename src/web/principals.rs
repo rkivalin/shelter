@@ -20,7 +20,7 @@ use serde_json::{Map, json};
 
 use super::input::Input;
 use super::{Caller, Error, principal_id};
-use crate::access::is_principal_name;
+use crate::access::{is_principal_name, sessions};
 use crate::events::{self, Kind};
 use crate::server::AppState;
 
@@ -159,8 +159,8 @@ pub struct Update {
 }
 
 /// `PATCH /api/v1/principals/{id}` disables or enables a principal, or
-/// makes it a global admin or no longer one. A managed principal gets
-/// `409`.
+/// makes it a global admin or no longer one. Disabling it ends its
+/// sessions. A managed principal gets `409`.
 pub async fn update(
     State(state): State<AppState>,
     caller: Caller,
@@ -206,6 +206,9 @@ pub async fn update(
     {
         principal.disabled = disabled;
         detail.insert("disabled".to_owned(), disabled.into());
+        if disabled {
+            sessions::end_all(&mut *tx, id).await?;
+        }
     }
     if !detail.is_empty() {
         sqlx::query!(

@@ -7,7 +7,7 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Deserializer, de};
 use url::Url;
 
@@ -108,6 +108,24 @@ pub struct Auth {
     /// The file of managed principals, which the server reads when it
     /// starts and when it is told to reload it.
     pub principals_file: Option<PathBuf>,
+    /// The OIDC provider that users sign in with, if there is one.
+    pub oidc: Option<Oidc>,
+}
+
+/// The `[auth.oidc]` section.
+#[derive(Debug)]
+pub struct Oidc {
+    /// The issuer identifier of the provider, as the provider spells it.
+    pub issuer: String,
+    /// The id that the provider knows the registry by, read from
+    /// `credentials_file`.
+    pub client_id: String,
+    /// The secret that the registry proves to the provider who it is with,
+    /// read from `credentials_file`.
+    pub client_secret: Secret,
+    /// The email address of the user who becomes a global admin by signing
+    /// in.
+    pub bootstrap_admin: Option<String>,
 }
 
 /// An S3 access key.
@@ -178,6 +196,11 @@ impl Config {
                 .map(secret)
                 .transpose()?,
             principals_file: file.auth.principals_file.map(|path| dir.join(path)),
+            oidc: file
+                .auth
+                .oidc
+                .map(|oidc| Oidc::load(oidc, dir))
+                .transpose()?,
         };
 
         ensure!(
@@ -207,6 +230,29 @@ impl Config {
                 part_size: file.storage.part_size,
             },
             auth,
+        })
+    }
+}
+
+impl Oidc {
+    fn load(section: OidcSection, dir: &Path) -> Result<Self> {
+        let credentials_file = dir.join(section.credentials_file);
+        let credentials: OidcCredentials = serde_json::from_str(&read(&credentials_file)?)
+            .map_err(|err| {
+                let (line, column) = (err.line(), err.column());
+                anyhow!("expected `client_id` and `client_secret` (line {line}, column {column})")
+            })
+            .with_context(|| format!("parsing {}", credentials_file.display()))?;
+        ensure!(
+            !credentials.client_id.is_empty() && !credentials.client_secret.is_empty(),
+            "{} has an empty client_id or client_secret",
+            credentials_file.display()
+        );
+        Ok(Self {
+            issuer: section.issuer,
+            client_id: credentials.client_id,
+            client_secret: Secret::new(credentials.client_secret),
+            bootstrap_admin: section.bootstrap_admin,
         })
     }
 }
@@ -304,6 +350,24 @@ struct AuthSection {
     secret_file: PathBuf,
     previous_secret_file: Option<PathBuf>,
     principals_file: Option<PathBuf>,
+    oidc: Option<OidcSection>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OidcSection {
+    #[serde(deserialize_with = "issuer")]
+    issuer: String,
+    credentials_file: PathBuf,
+    #[serde(default, deserialize_with = "some_non_empty")]
+    bootstrap_admin: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OidcCredentials {
+    client_id: String,
+    client_secret: String,
 }
 
 fn default_part_size() -> u64 {
@@ -351,6 +415,27 @@ fn bare_url<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Url, D::Error>
         ));
     }
     Ok(url)
+}
+
+/// An issuer identifier: an http or https URL without a query or a
+/// fragment. It is kept as it is spelled, because that is how the provider
+/// has to spell it too.
+fn issuer<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    let url = Url::parse(&text).map_err(de::Error::custom)?;
+    let valid = matches!(url.scheme(), "http" | "https")
+        && url.query().is_none()
+        && url.fragment().is_none();
+    if !valid {
+        return Err(de::Error::custom(
+            "expected an http or https URL without a query or a fragment",
+        ));
+    }
+    Ok(text)
+}
+
+fn some_non_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    non_empty(deserializer).map(Some)
 }
 
 fn non_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
@@ -492,6 +577,7 @@ mod tests {
         assert_eq!(config.auth.secret.expose(), SECRET);
         assert!(config.auth.previous_secret.is_none());
         assert!(config.auth.principals_file.is_none());
+        assert!(config.auth.oidc.is_none());
     }
 
     #[test]
@@ -705,6 +791,74 @@ mod tests {
         let dir = dir(&format!("{CONFIG}principals_file = \"principals.toml\"\n"));
         let path = load(&dir).unwrap().auth.principals_file.unwrap();
         assert_eq!(path, dir.path().join("principals.toml"));
+    }
+
+    const OIDC: &str = "[auth.oidc]\nissuer = \"https://auth.example.com\"\n\
+                        credentials_file = \"oidc-credentials.json\"\n";
+
+    const OIDC_CREDENTIALS: &str = r#"{"client_id": "shelter", "client_secret": "oidc-secret"}"#;
+
+    fn oidc(section: &str, credentials: &str) -> Result<Oidc> {
+        let dir = dir(&format!("{CONFIG}{section}"));
+        fs::write(dir.path().join("oidc-credentials.json"), credentials).unwrap();
+        load(&dir).map(|config| config.auth.oidc.unwrap())
+    }
+
+    #[test]
+    fn reads_the_oidc_provider_and_its_credentials() {
+        let provider = oidc(OIDC, OIDC_CREDENTIALS).unwrap();
+        assert_eq!(provider.issuer, "https://auth.example.com");
+        assert_eq!(provider.client_id, "shelter");
+        assert_eq!(provider.client_secret.expose(), "oidc-secret");
+        assert_eq!(provider.bootstrap_admin, None);
+        assert!(!format!("{provider:?}").contains("oidc-secret"));
+
+        let section = format!("{OIDC}bootstrap_admin = \"admin@example.com\"\n");
+        let section = section.replace("auth.example.com\"", "auth.example.com/realms/main/\"");
+        let provider = oidc(&section, OIDC_CREDENTIALS).unwrap();
+        assert_eq!(provider.issuer, "https://auth.example.com/realms/main/");
+        assert_eq!(
+            provider.bootstrap_admin.as_deref(),
+            Some("admin@example.com")
+        );
+    }
+
+    #[test]
+    fn rejects_an_oidc_section_it_cannot_use() {
+        for issuer in [
+            "auth.example.com",
+            "ftp://auth.example.com",
+            "https://auth.example.com?realm=main",
+            "https://auth.example.com#main",
+            "",
+        ] {
+            let section = OIDC.replace("https://auth.example.com", issuer);
+            assert!(oidc(&section, OIDC_CREDENTIALS).is_err(), "{issuer}");
+        }
+        for section in [
+            format!("{OIDC}bootstrap_admin = \"\"\n"),
+            format!("{OIDC}client_id = \"shelter\"\n"),
+            "[auth.oidc]\nissuer = \"https://auth.example.com\"\n".to_owned(),
+        ] {
+            assert!(oidc(&section, OIDC_CREDENTIALS).is_err(), "{section}");
+        }
+    }
+
+    #[test]
+    fn rejects_oidc_credentials_without_quoting_them() {
+        for credentials in [
+            "",
+            "shelter:oidc-secret",
+            r#"{"client_id": "shelter"}"#,
+            r#"{"client_id": "", "client_secret": "oidc-secret"}"#,
+            r#"{"client_id": "shelter", "client_secret": ""}"#,
+            r#"{"client_id": "shelter", "client_secret": "oidc-secret", "oidc-secret": 1}"#,
+            r#"{"client_id": "shelter", "client_secret": oidc-secret}"#,
+        ] {
+            let error = format!("{:#}", oidc(OIDC, credentials).unwrap_err());
+            assert!(error.contains("oidc-credentials.json"), "{error}");
+            assert!(!error.contains("oidc-secret"), "{error}");
+        }
     }
 
     #[test]

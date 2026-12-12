@@ -120,7 +120,8 @@ grants         (namespace_id, principal_id,
                 perms TEXT[],                       -- pull|push|delete|admin
                 PRIMARY KEY (namespace_id, principal_id))
 retention      (namespace_id PK, rules JSONB)
-sessions       (hash PK, principal_id, created_at, expires_at)  -- UI sign-ins
+sessions       (hash PK, principal_id, token_id NULL,   -- UI sign-ins
+                created_at, expires_at)
 
 -- uploads, deletion, history
 uploads        (id PK, repo_id, algorithm, size, hash_state,
@@ -170,8 +171,9 @@ Notes:
 - **A repository keeps its namespace.** `repos.namespace_id` is a
   reference of the same kind: a namespace can't go while a repository
   names it (§7.2). What belongs to a namespace or a principal goes with
-  it: a namespace's grants and retention rules, and a principal's tokens
-  and grants.
+  it: a namespace's grants and retention rules, and a principal's tokens,
+  grants and sessions. A session goes with the token that signed it in,
+  too.
 - **Names sort by bytes.** `repos.name` and `tags.name` use the `C`
   collation. Byte order is what the reference implementation produces for
   tag lists and one of the two orders the spec allows, and it makes
@@ -507,10 +509,28 @@ S3 endpoint reachable by clients.
 ### 7.1 Principals and credentials
 
 - **Users** come from OIDC. Their first sign-in creates the principal, keyed
-  by `sub`, with the email as its name. The UI uses an authorization code
-  flow with PKCE, handled by the backend. The session is a row in `sessions`,
-  and the cookie (`HttpOnly; Secure; SameSite=Lax`) carries a random id that
-  is stored hashed.
+  by `sub`, with the email as its name, and the name follows the address
+  when a later sign-in finds that it has changed. An address that another
+  principal has as its name refuses the sign-in: like a name in the file
+  of managed principals, it is an error, not a takeover. So does an
+  account without an address, or with one that can't be a name.
+- The UI uses an authorization code flow with PKCE, handled by the backend.
+  shelter reads the provider's discovery document when a user signs in, not
+  when it starts, so a registry starts and serves without its provider. It
+  proves itself to the token endpoint with its secret, as Basic credentials
+  or, where the document names only that way, in the form. The ID token
+  comes straight from that endpoint, over a connection that shelter made:
+  its issuer, audience, expiry and nonce are checked and its signature is
+  not, which OpenID Connect Core (§3.1.3.7) allows a client in that
+  position. An address that the token lacks is asked of the userinfo
+  endpoint.
+- A sign-in opens a session, a row in `sessions`, and the cookie
+  (`HttpOnly; Secure; SameSite=Lax`) carries a random id that is stored
+  hashed. A session lasts 7 days and nothing extends it, so a request
+  with one writes nothing (§10.1). Signing in again ends the session that
+  the browser had. Where `external_url` is https, the
+  cookie is named `__Host-shelter-session`, which ties it to the host.
+  Over http, as in development, it has neither the prefix nor `Secure`.
 - `docker login` can't do OIDC, so users create **access tokens** in the UI
   and log in with their name plus the token. A principal's tokens are told
   apart by the names it gives them.
@@ -524,6 +544,10 @@ S3 endpoint reachable by clients.
   which it finds nobody.
 - A token also signs in to the UI and authenticates `/api` requests as
   `Authorization: Bearer`. A registry without OIDC is run entirely this way.
+  The session of a token ends with it, when the token expires or is
+  deleted. A managed principal signs in with its name and its password,
+  and its session ends when it leaves the file, though not when its
+  password changes there.
   `/api` takes the Basic credentials of the token service as well (§7.3),
   which is how a managed principal, having no token to begin with, uses
   it.
@@ -558,8 +582,11 @@ S3 endpoint reachable by clients.
   one, never checked against a hash. A managed principal is deleted only
   after it has left the file.
 - The first admin is either the OIDC user named by `bootstrap_admin`, who
-  becomes a global admin on first sign-in if the provider says the email is
-  verified, or a managed principal with the admin flag.
+  becomes a global admin by signing in if the provider says the email is
+  verified, or a managed principal with the admin flag. The address is
+  compared without regard to case, and at every sign-in: the setting can
+  name a user that the registry already has, and for as long as it names
+  one, that user gets the flag back with its next sign-in.
 - Disabling a principal ends its UI sessions and its `/api` access at
   once. Disabling it, or deleting a token, ends registry access at the next
   `/token` call, so within the token lifetime (§7.3). A change of a grant
@@ -662,6 +689,11 @@ aren't accepted. All mainstream clients do the bearer flow.
   of an address. An access token can't be guessed, so a wrong one counts
   against its address only, and a name at its limit still logs in with a
   token.
+- A sign-in to the UI with a token or a password is a credential check
+  like the others. A request with the cookie of a session that is over
+  gets `401` and counts towards no limit, since a browser goes on sending
+  a cookie that it has. The way through the OIDC provider counts towards
+  none either.
 - Passwords are hashed a few at a time, as many as the machine has cores,
   and each only once the ones before it have left its address and its name
   under their limits. A burst of them costs no more than the limits allow.
@@ -891,8 +923,24 @@ OIDC, when configured, or by pasting a token. Pages:
 
 Everything the UI does goes through `/api/v1`, which is also the automation
 surface. A browser authenticates with the session cookie, and CSRF protection
-is `SameSite` cookies plus a required custom header on mutating requests.
-Automation sends a token and needs neither.
+is `SameSite` cookies plus a required custom header on mutating requests:
+`X-Shelter-CSRF`, with any value, on every request that isn't a `GET` or a
+`HEAD` and that a cookie says who sends. Another site can make a browser
+send its cookies, but not that header. Automation sends a token and needs
+neither.
+
+A browser gets and loses its cookie under `/auth`:
+
+| Request                | What                                                |
+| ---------------------- | --------------------------------------------------- |
+| `GET /auth/methods`    | `{"oidc": true}` where there is a provider to sign in with |
+| `POST /auth/session`   | sign in with `{"token": "…"}`, or with `{"name": "…", "password": "…"}` as the token service takes them |
+| `DELETE /auth/session` | sign out                                            |
+| `GET /auth/oidc`       | to the provider, and from there to `/auth/oidc/callback`, which signs the user in and goes on to the path that `return_to` named, or to `/` |
+
+The two that sign in and out need the header as well. The two that lead
+through the provider are followed by a person, so they answer what goes
+wrong in plain text. The others answer as the API does.
 
 The API speaks JSON and names what it manages by id:
 
@@ -953,7 +1001,7 @@ principals_file = "/etc/shelter/principals.toml"   # optional, §7.1
 [auth.oidc]                                        # optional
 issuer = "https://auth.example.com"
 credentials_file = "/etc/shelter/oidc-credentials.json"
-bootstrap_admin = "admin@example.com"
+bootstrap_admin = "admin@example.com"              # optional, §7.1
 ```
 
 shelter reads `/etc/shelter/config.toml`, or the file that `--config` names.
@@ -963,6 +1011,11 @@ relative path in the file is taken from the file's directory.
 - Secrets are read from files, so systemd credentials and container secret
   mounts both work. The `credentials_file` of `[storage]` is in the format
   of the AWS shared credentials file, and its `default` profile is used.
+- The `credentials_file` of `[auth.oidc]` is a JSON object with the
+  `client_id` and the `client_secret` that the provider knows the registry
+  by. The provider has to take `/auth/oidc/callback` at `external_url` as
+  a redirect URI, and `issuer` is spelled the way the provider spells it,
+  down to a slash at its end.
 - Logs go to standard error. The `RUST_LOG` environment variable sets the
   level, which is `info` by default, and can filter by module.
 - shelter ships as `.deb` and Arch packages with a hardened systemd unit

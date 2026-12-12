@@ -284,8 +284,8 @@ fn parse(text: &str) -> Result<HashMap<String, Arc<Robot>>> {
 
 /// Makes the managed principals of the database the robots named `names`,
 /// in one transaction: `admins` has the admin flag of each. A robot that
-/// is gone from the file stays, disabled. A name that a principal outside
-/// the file has already is an error.
+/// is gone from the file stays, disabled, and its sessions end. A name
+/// that a principal outside the file has already is an error.
 async fn sync(db: &PgPool, names: &[String], admins: &[bool]) -> Result<()> {
     let mut tx = db.begin().await?;
     let upserted = sqlx::query_scalar!(
@@ -313,8 +313,12 @@ async fn sync(db: &PgPool, names: &[String], admins: &[bool]) -> Result<()> {
         );
     }
     sqlx::query!(
-        "UPDATE principals SET disabled = true
-         WHERE managed AND NOT disabled AND name <> ALL($1)",
+        "WITH gone AS (
+             UPDATE principals SET disabled = true
+             WHERE managed AND NOT disabled AND name <> ALL($1)
+             RETURNING id
+         )
+         DELETE FROM sessions USING gone WHERE sessions.principal_id = gone.id",
         names
     )
     .execute(&mut *tx)

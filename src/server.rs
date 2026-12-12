@@ -27,6 +27,8 @@ use self::proxy::Listener;
 use crate::access::bearer::Signer;
 use crate::access::limits::Limits;
 use crate::access::managed::Principals;
+use crate::access::oidc::Provider;
+use crate::access::sessions;
 use crate::access::tokens::{self, Uses};
 use crate::api;
 use crate::api::uploads::janitor;
@@ -41,7 +43,7 @@ use crate::scrub;
 use crate::source::{Proxies, Source};
 use crate::storage::Store;
 use crate::token;
-use crate::web;
+use crate::web::{self, Cookies};
 
 /// How long requests in flight get to finish once the server is told to stop.
 pub const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
@@ -70,6 +72,10 @@ pub struct AppState {
     pub limits: Arc<Limits>,
     /// The uses of access tokens that the database is yet to learn of.
     pub token_uses: Arc<Uses>,
+    /// The OIDC provider that users sign in with, if there is one.
+    pub oidc: Option<Arc<Provider>>,
+    /// How the cookies of the UI are named and sent.
+    pub cookies: Cookies,
     /// The proxies that are believed about where a request comes from.
     pub proxies: Arc<Proxies>,
     /// What the server counts about itself.
@@ -99,6 +105,8 @@ impl Server {
         if let Some(path) = path {
             info!(path = %path.display(), robots = managed.len(), "read the managed principals");
         }
+        let oidc = config.auth.oidc.as_ref();
+        let oidc = oidc.map(|oidc| Provider::new(oidc, &config.external_url));
         let state = AppState {
             db,
             store,
@@ -110,6 +118,8 @@ impl Server {
             managed: Arc::new(managed),
             limits: Arc::new(Limits::new(config.anonymous_requests_per_minute)),
             token_uses: Arc::default(),
+            oidc: oidc.transpose()?.map(Arc::new),
+            cookies: Cookies::new(&config.external_url),
             proxies: Arc::new(Proxies::new(config.trusted_proxies.clone())),
             metrics: Arc::new(Metrics::new()),
         };
@@ -167,9 +177,10 @@ impl Server {
     /// after [`SHUTDOWN_DEADLINE`] if they haven't. Until it returns, it
     /// also applies the retention rules, collects garbage, ends stale
     /// upload sessions, scrubs the bucket, deletes the objects that the
-    /// deletion queue names, records when access tokens were used, keeps
-    /// the managed principals of the database in step with their file and
-    /// serves the metrics.
+    /// deletion queue names, records when access tokens were used, deletes
+    /// the sessions of the UI that have expired, keeps the managed
+    /// principals of the database in step with their file and serves the
+    /// metrics.
     pub async fn run(self, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<()> {
         let AppState {
             db,
@@ -219,6 +230,7 @@ impl Server {
             token_uses,
             tokens::RECORD_INTERVAL,
         ));
+        jobs.spawn(sessions::sweep(db.clone(), sessions::SWEEP_INTERVAL));
         jobs.spawn(async move { managed.follow(db::RECHECK).await });
         jobs.spawn(deletions::run(db, store, metrics, deletions::INTERVAL));
         serve(self.listener, self.router, shutdown, SHUTDOWN_DEADLINE).await

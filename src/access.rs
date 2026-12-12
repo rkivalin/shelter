@@ -6,7 +6,10 @@ pub mod credentials;
 pub mod limits;
 pub mod managed;
 pub mod namespaces;
+pub mod oidc;
+pub mod sessions;
 pub mod tokens;
+pub mod users;
 
 use std::fmt;
 
