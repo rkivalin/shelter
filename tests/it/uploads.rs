@@ -1420,15 +1420,21 @@ async fn refuses_a_request_that_another_one_got_ahead_of(db: PgPool) {
                 is_claimed(&db, &location).await
             })
             .await;
+            // The change of the other request is committed once this one
+            // waits for it with a change of its own. Until then this one
+            // reads the session as it was, whenever it gets to read it.
+            let mut other = db.begin().await.unwrap();
             sqlx::query!(
                 "UPDATE uploads SET size = 1 WHERE id = $1",
                 id_of(&location)
             )
-            .execute(&db)
+            .execute(&mut *other)
             .await
             .unwrap();
             pieces.send(Ok(data.clone().into())).await.unwrap();
             drop(pieces);
+            held_up(&db).await;
+            other.commit().await.unwrap();
         };
         let (response, ()) = tokio::join!(request, get_ahead);
         assert_eq!(
