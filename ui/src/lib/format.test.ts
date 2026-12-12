@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
 	formatAge,
+	formatDay,
 	formatSize,
 	formatTime,
+	formatUse,
 	kindOf,
 	layerFormat,
 	platformName,
@@ -70,6 +72,30 @@ describe('formatAge', () => {
 
 	it('writes a time to the second in UTC', () => {
 		expect(formatTime('2026-12-12T21:40:07.390508Z')).toBe('2026-12-12 21:40:07 UTC');
+	});
+
+	it('writes the day of a time in UTC', () => {
+		expect(formatDay('2026-12-12T23:40:07.390508Z')).toBe('2026-12-12');
+		expect(formatDay('2026-12-13T00:30:00+01:00')).toBe('2026-12-12');
+	});
+});
+
+describe('formatUse', () => {
+	const now = new Date('2026-12-12T12:00:00Z');
+	it('says when a token was last used, no closer than the hour', () => {
+		const uses: [string | null, string][] = [
+			[null, 'never'],
+			['2026-12-12T12:00:00Z', 'in the last hour'],
+			['2026-12-12T11:01:00Z', 'in the last hour'],
+			['2026-12-12T11:00:00Z', '1 hour ago'],
+			['2026-12-12T09:30:00Z', '2 hours ago'],
+			['2026-12-11T11:00:00Z', '1 day ago'],
+			['2026-11-20T12:00:00Z', '22 days ago'],
+			['2026-10-01T08:00:00Z', '2026-10-01']
+		];
+		for (const [at, written] of uses) {
+			expect(formatUse(at, now), String(at)).toBe(written);
+		}
 	});
 });
 

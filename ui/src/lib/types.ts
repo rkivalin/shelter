@@ -2,6 +2,9 @@
 
 export type Visibility = 'private' | 'public';
 
+/** A permission in a namespace, as a grant names it. */
+export type Permission = 'pull' | 'push' | 'delete' | 'admin';
+
 export interface Principal {
 	id: number;
 	name: string;
@@ -12,8 +15,71 @@ export interface Principal {
 	created_at: string;
 }
 
+export interface Principals {
+	principals: Principal[];
+}
+
 export interface Session {
 	principal: Principal | null;
+}
+
+export interface Namespace {
+	id: number;
+	prefix: string;
+	visibility: Visibility;
+	created_at: string;
+	/** What the viewer may do there, with what each grant includes. */
+	permissions: Permission[];
+}
+
+export interface Namespaces {
+	namespaces: Namespace[];
+}
+
+export interface Grant {
+	principal: Pick<Principal, 'id' | 'name' | 'kind'>;
+	/** The permissions as they were granted, without what they include. */
+	permissions: Permission[];
+}
+
+export interface Grants {
+	grants: Grant[];
+}
+
+/** A retention rule that keeps the tags it matches and that meet its conditions. */
+export interface Keep {
+	pattern: string;
+	most_recent?: number;
+	younger_than?: string;
+}
+
+/** The retention rules of a namespace: `{}` for a namespace that keeps everything. */
+export interface Rules {
+	keep?: Keep[];
+	delete_untagged_after?: string;
+}
+
+/** The tags that retention rules would delete: the first 1000, and how many there are. */
+export interface DryRun {
+	tags: { repository: string; tag: string; digest: string; pushed_at: string }[];
+	total: number;
+}
+
+export interface Token {
+	id: number;
+	name: string;
+	created_at: string;
+	expires_at: string | null;
+	last_used_at: string | null;
+}
+
+export interface Tokens {
+	tokens: Token[];
+}
+
+/** A token that was just created, with the secret that it is, which no other answer has. */
+export interface CreatedToken extends Token {
+	token: string;
 }
 
 export interface Methods {

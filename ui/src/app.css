@@ -116,12 +116,14 @@ pre {
 }
 
 button,
-input {
+input,
+select {
 	font: inherit;
 	color: inherit;
 }
 
-input {
+input,
+select {
 	width: 100%;
 	padding: 0.45rem 0.65rem;
 	border: 1px solid var(--border);
@@ -129,10 +131,64 @@ input {
 	background: var(--background);
 }
 
+input:disabled,
+select:disabled {
+	opacity: 0.6;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+	width: auto;
+	margin: 0;
+	padding: 0;
+	accent-color: var(--accent);
+}
+
 label {
 	display: block;
 	font-weight: 500;
 	margin: 0.75rem 0 0.25rem;
+}
+
+label.check {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.45rem;
+	font-weight: 400;
+	margin: 0.35rem 0;
+}
+
+fieldset {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	min-width: 0;
+}
+
+legend {
+	padding: 0;
+	font-weight: 600;
+}
+
+.hint {
+	font-size: 0.9rem;
+	color: var(--muted);
+}
+
+.notice {
+	padding: 0.5rem 0.75rem;
+	border: 1px solid var(--border);
+	border-left: 3px solid var(--accent);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem 0.75rem;
+	margin-top: 1rem;
 }
 
 .button {
@@ -159,6 +215,14 @@ label {
 	background: var(--accent);
 	border-color: var(--accent);
 	color: var(--accent-text);
+}
+
+.button.danger {
+	color: var(--danger);
+}
+
+.button.danger:hover {
+	border-color: var(--danger);
 }
 
 .button:disabled {

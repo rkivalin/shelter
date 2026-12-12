@@ -55,6 +55,34 @@ export function formatAge(at: string, now: Date = new Date()): string {
 	return at.slice(0, 10);
 }
 
+/**
+ * When a token was last used, from its `last_used_at`. shelter writes the
+ * first use in an hour only, and a while after it, so this says no more
+ * than the hour.
+ */
+export function formatUse(at: string | null, now: Date = new Date()): string {
+	if (at === null) {
+		return 'never';
+	}
+	const seconds = (now.getTime() - new Date(at).getTime()) / 1000;
+	const ago = (count: number, unit: string) => `${count} ${unit}${count === 1 ? '' : 's'} ago`;
+	if (seconds < HOUR) {
+		return 'in the last hour';
+	}
+	if (seconds < DAY) {
+		return ago(Math.floor(seconds / HOUR), 'hour');
+	}
+	if (seconds < 30 * DAY) {
+		return ago(Math.floor(seconds / DAY), 'day');
+	}
+	return at.slice(0, 10);
+}
+
+/** The day of the time `at`, in UTC, as in `2026-12-12`. */
+export function formatDay(at: string): string {
+	return new Date(at).toISOString().slice(0, 10);
+}
+
 /** The time `at` to the second, in UTC, as in `2026-12-12 21:40:07 UTC`. */
 export function formatTime(at: string): string {
 	return `${new Date(at).toISOString().slice(0, 19).replace('T', ' ')} UTC`;

@@ -943,10 +943,19 @@ public, as an anonymous pull gets it. Pages:
   config of an image or a chart, layers with sizes, the manifests of an
   index with their platforms, annotations, referrers, the indexes that
   list it, and the manifest as JSON.
-- **Namespaces** (admin): visibility, grants editor, retention editor with dry
-  run.
-- **Principals** (admin): users and robots, disable, global admin flag.
-- **Tokens:** your own access tokens; admins also manage robot tokens.
+- **Namespaces:** those the viewer has a grant in, all of them for a global
+  admin, with what the viewer may do in each. An admin of a namespace sets
+  its visibility, edits its grants and its retention rules, and sees what
+  the rules would delete before saving them. A global admin creates and
+  deletes namespaces.
+- **Principals** (global admin): users and robots, create robots, disable,
+  global admin flag, delete, and a principal's tokens. A managed principal
+  is read-only there.
+- **Tokens:** your own access tokens. A new one is shown once, with the
+  command that logs in with it. Global admins manage the tokens of robots
+  on their pages, and delete those of users.
+- A change that a read-only database refuses (§10.1) keeps what was typed,
+  and the page says that the registry is read-only for now.
 - **Activity:** recent pushes, deletions, retention runs and administrative
   changes, read from `events`.
 

@@ -10,6 +10,21 @@
 
 	let failed = $state<string | null>(null);
 
+	let sections = $derived([
+		{ path: '/', label: 'Repositories', shown: true },
+		{ path: '/namespaces', label: 'Namespaces', shown: data.viewer !== null },
+		{ path: '/principals', label: 'Principals', shown: data.viewer?.admin === true },
+		{ path: '/tokens', label: 'Tokens', shown: data.viewer !== null }
+	]);
+
+	function current(path: string): boolean {
+		const at = page.url.pathname;
+		if (path === '/') {
+			return at === '/' || at.startsWith('/repositories/');
+		}
+		return at === path || at.startsWith(`${path}/`);
+	}
+
 	async function signOut() {
 		failed = null;
 		try {
@@ -24,7 +39,16 @@
 
 <header>
 	<div class="bar">
-		<a class="brand" href="/">shelter</a>
+		<div class="start">
+			<a class="brand" href="/">shelter</a>
+			<nav class="sections" aria-label="Sections">
+				{#each sections.filter((section) => section.shown) as section (section.path)}
+					<a href={section.path} aria-current={current(section.path) ? 'page' : undefined}>
+						{section.label}
+					</a>
+				{/each}
+			</nav>
+		</div>
 		<nav aria-label="Account">
 			{#if data.viewer}
 				<span class="viewer">
@@ -62,10 +86,20 @@
 
 	.bar {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: 1rem;
+		gap: 0.25rem 1rem;
 		min-height: 3.25rem;
+		padding-top: 0.5rem;
+		padding-bottom: 0.5rem;
+	}
+
+	.start {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.25rem 1.75rem;
 	}
 
 	.brand {
@@ -77,8 +111,18 @@
 
 	nav {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 1rem;
+		gap: 0.25rem 1rem;
+	}
+
+	.sections a {
+		color: var(--muted);
+	}
+
+	.sections a[aria-current='page'] {
+		color: var(--text);
+		font-weight: 600;
 	}
 
 	.viewer {
