@@ -28,11 +28,13 @@ use crate::access::bearer::Signer;
 use crate::access::limits::Limits;
 use crate::access::managed::Principals;
 use crate::api;
+use crate::api::uploads::janitor;
 use crate::config::Config;
 use crate::db;
 use crate::deletions;
 use crate::gc;
 use crate::name::RepoName;
+use crate::scrub;
 use crate::source::{Proxies, Source};
 use crate::storage::Store;
 use crate::token;
@@ -71,6 +73,8 @@ pub struct Server {
     router: Router,
     state: AppState,
     gc_grace: Duration,
+    upload_ttl: Duration,
+    scrub_sample: u32,
 }
 
 impl Server {
@@ -106,6 +110,8 @@ impl Server {
             router: router(state.clone()),
             state,
             gc_grace: config.gc_grace,
+            upload_ttl: config.upload_ttl,
+            scrub_sample: config.scrub_sample,
         })
     }
 
@@ -122,12 +128,25 @@ impl Server {
     /// Serves requests until `shutdown` completes. Then it stops accepting
     /// connections and returns once the requests in flight have finished, or
     /// after [`SHUTDOWN_DEADLINE`] if they haven't. Until it returns, it
-    /// also collects garbage and deletes the objects that the deletion
-    /// queue names.
+    /// also collects garbage, ends stale upload sessions, scrubs the
+    /// bucket and deletes the objects that the deletion queue names.
     pub async fn run(self, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<()> {
         let AppState { db, store, .. } = self.state;
         let mut jobs = JoinSet::new();
         jobs.spawn(gc::run(db.clone(), self.gc_grace, gc::INTERVAL));
+        jobs.spawn(janitor::run(
+            db.clone(),
+            store.clone(),
+            self.upload_ttl,
+            janitor::INTERVAL,
+        ));
+        jobs.spawn(scrub::run(
+            db.clone(),
+            store.clone(),
+            self.scrub_sample,
+            scrub::DELAY,
+            scrub::INTERVAL,
+        ));
         jobs.spawn(deletions::run(db, store, deletions::INTERVAL));
         serve(self.listener, self.router, shutdown, SHUTDOWN_DEADLINE).await
     }

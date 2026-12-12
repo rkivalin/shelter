@@ -73,12 +73,44 @@ impl Claim {
             .await?;
             return Err(if exists { claimed() } else { unknown() });
         }
+        Ok(Self::renewed(db, upload, id, lifetime, renewal))
+    }
+
+    /// Claims session `upload` like [`Claim::take`], but only if nothing
+    /// has changed the session for `idle` or longer. There is no claim
+    /// when something has, when a request has the session, and when the
+    /// session is gone.
+    pub async fn take_idle(
+        db: &PgPool,
+        upload: Uuid,
+        idle: Duration,
+        lifetime: Duration,
+        renewal: Duration,
+    ) -> sqlx::Result<Option<Self>> {
+        let id = Uuid::new_v4();
+        let taken = sqlx::query!(
+            "UPDATE uploads SET claim = $2, claimed_until = now() + make_interval(secs => $3)
+             WHERE id = $1
+               AND updated_at <= now() - make_interval(secs => $4)
+               AND (claimed_until IS NULL OR claimed_until < now())",
+            upload,
+            id,
+            lifetime.as_secs_f64(),
+            idle.as_secs_f64()
+        )
+        .execute(db)
+        .await?
+        .rows_affected();
+        Ok((taken == 1).then(|| Self::renewed(db, upload, id, lifetime, renewal)))
+    }
+
+    fn renewed(db: &PgPool, upload: Uuid, id: Uuid, lifetime: Duration, renewal: Duration) -> Self {
         let renewal = tokio::spawn(renew(db.clone(), upload, id, lifetime, renewal));
-        Ok(Self {
+        Self {
             upload,
             id,
             renewal,
-        })
+        }
     }
 
     /// Gives the claim up, so that the next request doesn't have to wait

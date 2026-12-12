@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO blobs (digest, size, storage_key, created_at)\n         VALUES ('sha256:' || encode(sha256($1::text::bytea), 'hex'), 7, $1,\n                 now() - make_interval(secs => $2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2bbb4a1ded11847f22784540618f11eecbca3e5ba4b8cb6984744e72eae47286"
+}

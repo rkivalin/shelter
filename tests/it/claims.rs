@@ -114,3 +114,28 @@ async fn claims_no_session_that_the_repository_does_not_have(db: PgPool) {
     assert_eq!(refusal(&db, &other, id).await, UNKNOWN);
     assert_eq!(refusal(&db, &repo(), id).await, None);
 }
+
+#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
+async fn claims_a_session_only_once_it_has_idled(db: PgPool) {
+    let id = session(&db).await;
+    let hour = Duration::from_secs(3600);
+    let idle = |idle| Claim::take_idle(&db, id, idle, NEVER, NEVER);
+
+    assert!(idle(hour).await.unwrap().is_none());
+    sqlx::query!("UPDATE uploads SET updated_at = now() - interval '1 hour'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let claim = idle(hour).await.unwrap().unwrap();
+    assert_eq!(refusal(&db, &repo(), id).await, CLAIMED);
+    assert!(idle(hour).await.unwrap().is_none());
+
+    claim.release(&db).await;
+    let held = Claim::take(&db, &repo(), id, NEVER, NEVER).await.unwrap();
+    assert!(idle(hour).await.unwrap().is_none());
+    held.release(&db).await;
+    assert!(idle(hour).await.unwrap().is_some());
+
+    let unknown = Claim::take_idle(&db, Uuid::new_v4(), Duration::ZERO, NEVER, NEVER);
+    assert!(unknown.await.unwrap().is_none());
+}

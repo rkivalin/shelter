@@ -455,12 +455,21 @@ than `part_size` (§5.2).
 
 ### 5.5 Stale uploads
 
-A janitor task ends sessions untouched for `upload_ttl` (default 24h): it
-aborts the multipart upload, queues the rest object for deletion and deletes
-the rows. A multipart upload that was created but never recorded, because the
-process died between the two steps, is invisible to shelter. A bucket
-lifecycle rule that aborts incomplete multipart uploads after a few days
-catches those, and should be set wherever the store supports one.
+A janitor task ends the sessions that have taken no bytes for `upload_ttl`
+(default 24h, written like `gc_grace`, §8.2): it aborts the multipart
+upload, queues the rest object for deletion and deletes the rows. Every
+instance runs a pass an hour.
+
+The janitor claims a session before it ends it (§5.3). So it passes over a
+session that a request is working on, however long ago the row last
+advanced, and no request goes on with a session that is being ended. A
+session whose multipart upload the store didn't abort stays for the next
+pass.
+
+A multipart upload that was created but never recorded, because the process
+died between the two steps, is invisible to shelter. A bucket lifecycle rule
+that aborts incomplete multipart uploads after a few days catches those, and
+should be set wherever the store supports one.
 
 ## 6. Blob serving
 
@@ -785,11 +794,30 @@ Races, and why they're safe:
 
 A periodic scrub compares the bucket listing with the keys the database
 knows: `blobs.storage_key`, the keys of upload sessions, and `deletions`.
+Every instance scrubs an hour after it starts and once a day from then on.
 
 - An object with no row and older than a day is an orphan. It's queued for
-  deletion.
-- A row with no object is reported loudly and never auto-fixed.
-- Optionally, the scrub also re-hashes a sample of objects.
+  deletion. A request writes an object before it records it, and the day
+  keeps the scrub away from an object in between.
+- A row with no object is reported loudly and never auto-fixed: a blob
+  whose object is not in the listing is logged as an error, with its
+  digest and its key. Blobs that are newer than the scrub's start are left
+  out, since the listing may be older than they are.
+- Optionally, the scrub also re-hashes a sample of objects. With
+  `scrub_sample` set, which is 0 by default, it reads that many blobs
+  back, picked at random each time, and logs an error for one whose bytes
+  don't have its digest.
+
+The scrub goes through the listing a page at a time and compares each page
+with the rows whose keys fall into its range, so it never holds the listing
+or the table in memory. It counts on a listing in the order of the keys,
+which is how S3 lists, and gives up on a store that lists in another order.
+
+Only the objects under `blobs/` that are named the way shelter names them
+are compared. Anything else in the bucket is left alone. Those objects,
+though, belong to one database: to a second registry on the same bucket,
+or to this one started on an empty database or on an old backup, they are
+orphans, and its scrub queues them.
 
 ## 9. UI
 
@@ -848,6 +876,8 @@ proxy_protocol = false                  # optional: they name it in a PROXY prot
 max_concurrent_uploads = 16             # optional, §5.4
 anonymous_requests_per_minute = 3000    # optional, §7.4
 gc_grace = "6h"                         # optional, §8.2
+upload_ttl = "24h"                      # optional, §5.5
+scrub_sample = 100                      # optional, §8.3
 
 [database]
 url_file = "/etc/shelter/database-url"

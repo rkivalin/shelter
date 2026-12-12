@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT uploads.repo_id, uploads.algorithm, uploads.size, uploads.hash_state,\n                      uploads.multipart_key, uploads.multipart_id, uploads.rest_key,\n                      (SELECT count(*) FROM upload_parts WHERE upload_id = uploads.id) AS \"parts!\"\n               FROM uploads JOIN repos ON repos.id = uploads.repo_id\n               WHERE uploads.id = $1 AND repos.name = $2",
+  "query": "SELECT uploads.repo_id, uploads.algorithm, uploads.size, uploads.hash_state,\n                      uploads.multipart_key, uploads.multipart_id, uploads.rest_key,\n                      (SELECT count(*) FROM upload_parts WHERE upload_id = uploads.id) AS \"parts!\"\n               FROM uploads JOIN repos ON repos.id = uploads.repo_id\n               WHERE uploads.id = $1 AND ($2::text IS NULL OR repos.name = $2)",
   "describe": {
     "columns": [
       {
@@ -104,5 +104,5 @@
       null
     ]
   },
-  "hash": "23c60b7777c6189e11b9b71cbfb6b0e5bddcb1993563e4865aa86979c5ea0aa2"
+  "hash": "1445a8138f59a5d6cd24fface731e51d1931cfb941890d8af6aa678ec00aff9c"
 }

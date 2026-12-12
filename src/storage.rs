@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use bytes::Bytes;
+use chrono::{DateTime, Utc};
 use futures_util::stream::BoxStream;
 use futures_util::{StreamExt, TryStreamExt};
 use object_store::aws::AmazonS3Builder;
@@ -16,6 +17,8 @@ use object_store::{ClientOptions, GetOptions, ObjectStore, ObjectStoreExt};
 use uuid::Uuid;
 
 use crate::config;
+use crate::hash::Hasher;
+use crate::name::{Algorithm, Digest};
 
 /// The smallest part S3 takes in a multipart upload, except as the last one.
 pub const MIN_PART_SIZE: u64 = 5 * 1024 * 1024;
@@ -61,6 +64,16 @@ impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
+}
+
+/// An object of the bucket, as a listing has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    /// The key of the object.
+    pub key: Key,
+    /// When the object was written. For an object that a multipart upload
+    /// made, S3 gives the time the upload was started.
+    pub modified: DateTime<Utc>,
 }
 
 /// A part of a multipart upload that the store has taken.
@@ -130,6 +143,35 @@ impl Store {
             .into_stream()
             .map_err(move |err| anyhow!(err).context(reading.clone()))
             .boxed())
+    }
+
+    /// The digest that `algorithm` gives the object at `key`, which is read
+    /// for it from beginning to end.
+    pub async fn digest(&self, key: &Key, algorithm: Algorithm) -> Result<Digest> {
+        let mut object = self.get(key, None).await?;
+        let mut hasher = Hasher::new(algorithm);
+        while let Some(piece) = object.try_next().await? {
+            hasher.update(&piece);
+        }
+        Ok(hasher.finish())
+    }
+
+    /// Lists the objects of the bucket that have a [`Key`], in the order
+    /// the store lists them in: S3 goes by the bytes of the keys. Whatever
+    /// else the bucket holds is passed over. A multipart upload is no
+    /// object until it is completed.
+    pub fn list(&self) -> BoxStream<'static, Result<Listed>> {
+        let prefix = Path::from(KEY_PREFIX);
+        self.backend
+            .list(Some(&prefix))
+            .map_err(|err| anyhow!(err).context("listing the objects in the bucket"))
+            .try_filter_map(|object| async move {
+                Ok(Key::parse(object.location.as_ref()).map(|key| Listed {
+                    key,
+                    modified: object.last_modified,
+                }))
+            })
+            .boxed()
     }
 
     /// Deletes the object at `key`. An object that isn't there is as good
@@ -323,6 +365,59 @@ mod tests {
         let key = Key::random();
         let error = read(&store(), &key, None).await.unwrap_err();
         assert_eq!(error.to_string(), format!("reading object {key}"));
+    }
+
+    #[tokio::test]
+    async fn hashes_an_object() -> Result<()> {
+        let store = store();
+        let key = Key::random();
+        store.put(&key, Bytes::from_static(b"abc")).await?;
+
+        let sha256 = store.digest(&key, Algorithm::Sha256).await?;
+        assert_eq!(
+            sha256.as_str(),
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let sha512 = store.digest(&key, Algorithm::Sha512).await?;
+        assert_eq!(sha512.algorithm(), Algorithm::Sha512);
+        assert!(
+            store
+                .digest(&Key::random(), Algorithm::Sha256)
+                .await
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn lists_the_objects_that_have_a_key() -> Result<()> {
+        let store = store();
+        assert!(store.list().try_next().await?.is_none());
+
+        let before = Utc::now();
+        let (key, other) = (Key::random(), Key::random());
+        store.put(&key, Bytes::from_static(b"content")).await?;
+        store.put(&other, Bytes::new()).await?;
+        store.create_multipart(&Key::random()).await?;
+        for name in [
+            UUID.to_owned(),
+            format!("uploads/{UUID}"),
+            format!("blobs/{UUID}/part"),
+            format!("blobs/{}", UUID.to_uppercase()),
+            "blobs/notes.txt".to_owned(),
+        ] {
+            let data = Bytes::from_static(b"not a blob");
+            store.backend.put(&Path::from(name), data.into()).await?;
+        }
+
+        let listed: Vec<Listed> = store.list().try_collect().await?;
+        let mut keys: Vec<&Key> = listed.iter().map(|object| &object.key).collect();
+        keys.sort_by_key(|key| key.as_str());
+        let mut expected = [&key, &other];
+        expected.sort_by_key(|key| key.as_str());
+        assert_eq!(keys, expected);
+        assert!(listed.iter().all(|object| object.modified >= before));
+        Ok(())
     }
 
     #[tokio::test]

@@ -98,18 +98,29 @@ impl Session {
     /// Finds session `id` of repository `name`. Without one, the error is
     /// `BLOB_UPLOAD_UNKNOWN`.
     pub async fn find(db: &PgPool, name: &RepoName, id: Uuid) -> Result<Self, Error> {
+        Self::read(db, id, Some(name)).await?.ok_or_else(unknown)
+    }
+
+    /// Finds session `id`, whatever repository has it.
+    pub async fn get(db: &PgPool, id: Uuid) -> anyhow::Result<Option<Self>> {
+        Self::read(db, id, None).await
+    }
+
+    async fn read(db: &PgPool, id: Uuid, name: Option<&RepoName>) -> anyhow::Result<Option<Self>> {
         let row = sqlx::query!(
             r#"SELECT uploads.repo_id, uploads.algorithm, uploads.size, uploads.hash_state,
                       uploads.multipart_key, uploads.multipart_id, uploads.rest_key,
                       (SELECT count(*) FROM upload_parts WHERE upload_id = uploads.id) AS "parts!"
                FROM uploads JOIN repos ON repos.id = uploads.repo_id
-               WHERE uploads.id = $1 AND repos.name = $2"#,
+               WHERE uploads.id = $1 AND ($2::text IS NULL OR repos.name = $2)"#,
             id,
-            name.as_str()
+            name.map(RepoName::as_str)
         )
         .fetch_optional(db)
-        .await?
-        .ok_or_else(unknown)?;
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
 
         let algorithm = Algorithm::parse(&row.algorithm)
             .with_context(|| format!("upload {id} has the unknown algorithm {}", row.algorithm))?;
@@ -122,7 +133,7 @@ impl Session {
             }),
             _ => None,
         };
-        Ok(Self {
+        Ok(Some(Self {
             id,
             repo_id: row.repo_id,
             size: u64::try_from(row.size)?,
@@ -130,7 +141,7 @@ impl Session {
             multipart,
             parts: u32::try_from(row.parts)?,
             rest: row.rest_key.as_deref().map(parse_key).transpose()?,
-        })
+        }))
     }
 
     /// The id of the session, as a client names it.
@@ -192,7 +203,7 @@ impl Session {
         if hashed {
             let hasher = hash(self.hasher.clone(), data.slice(tail.stored..)).await?;
             if hasher.finish() != *digest {
-                self.discard(state).await?;
+                self.discard(&state.db, &state.store).await?;
                 return Err(mismatch());
             }
         }
@@ -227,7 +238,7 @@ impl Session {
         };
         let made_here = self.rest.as_ref() != Some(&key);
         let spare_rest = self.rest.as_ref().filter(|_| made_here);
-        let matches = hashed || digest_of(&state.store, &key, digest.algorithm()).await? == *digest;
+        let matches = hashed || state.store.digest(&key, digest.algorithm()).await? == *digest;
 
         let mut tx = state.db.begin().await?;
         let ended = sqlx::query!(
@@ -285,15 +296,13 @@ impl Session {
     }
 
     /// Ends the session without a blob: aborts its multipart upload, queues
-    /// its rest object for deletion and deletes its rows.
-    pub async fn discard(self, state: &AppState) -> Result<(), Error> {
+    /// its rest object for deletion and deletes its rows. A session that
+    /// the store didn't abort the upload of is still there.
+    pub async fn discard(self, db: &PgPool, store: &Store) -> anyhow::Result<()> {
         if let Some(multipart) = &self.multipart {
-            state
-                .store
-                .abort_multipart(&multipart.key, &multipart.id)
-                .await?;
+            store.abort_multipart(&multipart.key, &multipart.id).await?;
         }
-        let mut tx = state.db.begin().await?;
+        let mut tx = db.begin().await?;
         sqlx::query!("DELETE FROM uploads WHERE id = $1", self.id)
             .execute(&mut *tx)
             .await?;
@@ -554,16 +563,6 @@ async fn fetch(store: &Store, key: &Key) -> anyhow::Result<BytesMut> {
         data.extend_from_slice(&piece);
     }
     Ok(data)
-}
-
-/// The digest that `algorithm` gives the object at `key`.
-async fn digest_of(store: &Store, key: &Key, algorithm: Algorithm) -> anyhow::Result<Digest> {
-    let mut object = store.get(key, None).await?;
-    let mut hasher = Hasher::new(algorithm);
-    while let Some(piece) = object.try_next().await? {
-        hasher.update(&piece);
-    }
-    Ok(hasher.finish())
 }
 
 /// Gives `data` to `hasher` on a thread that may block, since a part takes

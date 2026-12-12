@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE uploads SET claim = $2, claimed_until = now() + make_interval(secs => $3)\n             WHERE id = $1\n               AND updated_at <= now() - make_interval(secs => $4)\n               AND (claimed_until IS NULL OR claimed_until < now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Float8",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "defd079de6968b1f77767b059fc1ba929dbf223ee2d8608d62db3b2cb299e577"
+}

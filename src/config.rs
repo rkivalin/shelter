@@ -25,6 +25,8 @@ const DEFAULT_ANONYMOUS_REQUESTS_PER_MINUTE: NonZeroU32 = NonZeroU32::new(3000).
 
 const DEFAULT_GC_GRACE: Duration = Duration::from_secs(6 * 60 * 60);
 
+const DEFAULT_UPLOAD_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// The longest time a setting can name: 100 years.
 const MAX_DURATION: Duration = Duration::from_secs(36500 * 24 * 60 * 60);
 
@@ -56,6 +58,12 @@ pub struct Config {
     /// has found that no manifest uses it, and an empty repository after
     /// its last push.
     pub gc_grace: Duration,
+    /// How long an upload session may go without taking bytes before it is
+    /// ended.
+    pub upload_ttl: Duration,
+    /// The number of blobs that a scrub reads back from the object store
+    /// to hash them again.
+    pub scrub_sample: u32,
     /// The PostgreSQL database.
     pub database: Database,
     /// The object store that holds the blobs.
@@ -183,6 +191,8 @@ impl Config {
             max_concurrent_uploads: file.max_concurrent_uploads.get() as usize,
             anonymous_requests_per_minute: file.anonymous_requests_per_minute.get(),
             gc_grace: file.gc_grace,
+            upload_ttl: file.upload_ttl,
+            scrub_sample: file.scrub_sample,
             database: Database {
                 url: Secret::new(url),
             },
@@ -255,6 +265,10 @@ struct ConfigFile {
     anonymous_requests_per_minute: NonZeroU32,
     #[serde(default = "default_gc_grace", deserialize_with = "duration")]
     gc_grace: Duration,
+    #[serde(default = "default_upload_ttl", deserialize_with = "duration")]
+    upload_ttl: Duration,
+    #[serde(default)]
+    scrub_sample: u32,
     database: DatabaseSection,
     storage: StorageSection,
     auth: AuthSection,
@@ -302,6 +316,10 @@ fn default_anonymous_requests_per_minute() -> NonZeroU32 {
 
 fn default_gc_grace() -> Duration {
     DEFAULT_GC_GRACE
+}
+
+fn default_upload_ttl() -> Duration {
+    DEFAULT_UPLOAD_TTL
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -462,6 +480,8 @@ mod tests {
         assert!(!config.proxy_protocol);
         assert_eq!(config.anonymous_requests_per_minute, 3000);
         assert_eq!(config.gc_grace, Duration::from_secs(6 * 60 * 60));
+        assert_eq!(config.upload_ttl, Duration::from_secs(24 * 60 * 60));
+        assert_eq!(config.scrub_sample, 0);
         assert_eq!(config.auth.secret.expose(), SECRET);
         assert!(config.auth.previous_secret.is_none());
         assert!(config.auth.principals_file.is_none());
@@ -603,6 +623,32 @@ mod tests {
             "6",
         ] {
             assert!(grace(value).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn reads_how_long_an_upload_may_idle() {
+        let ttl = |value: &str| {
+            let config = format!("upload_ttl = {value}\n{CONFIG}");
+            load(&dir(&config)).map(|config| config.upload_ttl)
+        };
+        assert_eq!(ttl("\"45m\"").unwrap(), Duration::from_secs(45 * 60));
+        assert_eq!(ttl("\"7d\"").unwrap(), Duration::from_secs(7 * 86400));
+        for value in ["\"0s\"", "\"24\"", "24", "\"1 day\""] {
+            assert!(ttl(value).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn reads_the_number_of_blobs_a_scrub_hashes_again() {
+        let sample = |value: &str| {
+            let config = format!("scrub_sample = {value}\n{CONFIG}");
+            load(&dir(&config)).map(|config| config.scrub_sample)
+        };
+        assert_eq!(sample("0").unwrap(), 0);
+        assert_eq!(sample("100").unwrap(), 100);
+        for value in ["-1", "1.5", "\"100\"", "4294967296"] {
+            assert!(sample(value).is_err(), "{value}");
         }
     }
 

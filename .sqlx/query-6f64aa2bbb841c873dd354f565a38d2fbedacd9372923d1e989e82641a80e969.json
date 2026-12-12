@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT rest_key, multipart_key, multipart_id FROM uploads WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rest_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "uploads",
+            "name": "rest_key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "multipart_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "uploads",
+            "name": "multipart_key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "multipart_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "uploads",
+            "name": "multipart_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "6f64aa2bbb841c873dd354f565a38d2fbedacd9372923d1e989e82641a80e969"
+}

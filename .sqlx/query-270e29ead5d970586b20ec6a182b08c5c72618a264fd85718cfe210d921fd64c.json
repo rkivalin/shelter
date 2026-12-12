@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO deletions (storage_key)\n             SELECT key FROM UNNEST($1::text[]) AS listed (key)\n             WHERE NOT EXISTS (SELECT FROM blobs WHERE blobs.storage_key = listed.key)\n               AND NOT EXISTS (SELECT FROM uploads WHERE uploads.rest_key = listed.key)\n               AND NOT EXISTS (SELECT FROM uploads WHERE uploads.multipart_key = listed.key)\n             ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "270e29ead5d970586b20ec6a182b08c5c72618a264fd85718cfe210d921fd64c"
+}

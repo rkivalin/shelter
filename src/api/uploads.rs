@@ -2,6 +2,7 @@
 //! make a blob of it, and the ones that get a blob without a session.
 
 pub mod claim;
+pub mod janitor;
 mod session;
 
 use std::sync::Arc;
@@ -143,7 +144,7 @@ async fn push(
         return created(name, digest);
     };
     let ended = match Session::find(&state.db, name, id).await {
-        Ok(session) => session.discard(state).await,
+        Ok(session) => Ok(session.discard(&state.db, &state.store).await?),
         Err(gone) if gone.code() == Code::BlobUploadUnknown => Ok(()),
         Err(err) => Err(err),
     };
@@ -275,9 +276,10 @@ pub async fn cancel(state: &AppState, name: &RepoName, id: &str) -> Result<Respo
     let claim = take_claim(state, name, id).await?;
     let discarded = async {
         let session = Session::find(&state.db, name, id).await?;
-        session.discard(state).await
+        session.discard(&state.db, &state.store).await?;
+        Ok(())
     };
-    let Err(failure) = discarded.await else {
+    let Err(failure): Result<(), Error> = discarded.await else {
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
     claim.release(&state.db).await;

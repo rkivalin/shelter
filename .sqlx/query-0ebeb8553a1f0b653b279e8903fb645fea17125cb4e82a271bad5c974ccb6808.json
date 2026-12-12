@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM uploads\n             WHERE ($1::uuid IS NULL OR id > $1)\n               AND updated_at <= now() - make_interval(secs => $2)\n               AND (claimed_until IS NULL OR claimed_until < now())\n             ORDER BY id\n             LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "uploads",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Float8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0ebeb8553a1f0b653b279e8903fb645fea17125cb4e82a271bad5c974ccb6808"
+}
