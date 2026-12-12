@@ -4,13 +4,17 @@
 //! principal or with none, and gets a bearer token that allows what the
 //! principal may do of that. Bad credentials are refused, never taken for
 //! no credentials.
+//!
+//! A source address that has sent too many bad credentials, or too many
+//! requests without any, gets `429` until it has waited: see
+//! [`Limits`](crate::access::limits::Limits).
 
 use std::time::SystemTime;
 
 use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{RawQuery, State};
+use axum::extract::{Extension, RawQuery, State};
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, WWW_AUTHENTICATE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -19,11 +23,12 @@ use serde::Serialize;
 use url::form_urlencoded;
 
 use crate::access::bearer::{Access, LIFETIME, Scope};
-use crate::access::tokens::{self, AccessToken};
+use crate::access::tokens::AccessToken;
 use crate::access::{self, Permission, Principal, credentials};
 use crate::api::{Code, Error};
 use crate::name::RepoName;
 use crate::server::AppState;
+use crate::source::Source;
 
 /// The most resources a client may ask for in one request.
 pub const MAX_SCOPES: usize = 100;
@@ -44,6 +49,7 @@ struct Issued {
 
 async fn get_token(
     State(state): State<AppState>,
+    Extension(source): Extension<Source>,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Result<Response, Error> {
@@ -51,9 +57,12 @@ async fn get_token(
         Some(authorization) => {
             let credentials = authorization.to_str().ok().and_then(credentials::basic);
             let (user, password) = credentials.ok_or_else(bad_credentials)?;
-            Some(password_principal(&state, &user, &password).await?)
+            Some(password_principal(&state, source, &user, &password).await?)
         }
-        None => None,
+        None => {
+            state.limits.anonymous(source.0)?;
+            None
+        }
     };
     let query = query.unwrap_or_default();
     let scopes = form_urlencoded::parse(query.as_bytes())
@@ -65,7 +74,11 @@ async fn get_token(
 /// The OAuth 2 form that containerd and newer docker versions send. There
 /// are no refresh tokens: `refresh_token` is an access token, which some
 /// clients keep as an identity token.
-async fn post_token(State(state): State<AppState>, body: Bytes) -> Result<Response, Error> {
+async fn post_token(
+    State(state): State<AppState>,
+    Extension(source): Extension<Source>,
+    body: Bytes,
+) -> Result<Response, Error> {
     let mut grant_type = None;
     let mut username = None;
     let mut password = None;
@@ -87,13 +100,14 @@ async fn post_token(State(state): State<AppState>, body: Bytes) -> Result<Respon
             let (Some(username), Some(password)) = (username, password) else {
                 return Err(bad_credentials());
             };
-            password_principal(&state, &username, &password).await?
+            password_principal(&state, source, &username, &password).await?
         }
         Some("refresh_token") => {
             let token = refresh_token.as_deref().and_then(AccessToken::parse);
             let token = token.ok_or_else(bad_credentials)?;
-            let principal = tokens::principal(&state.db, &token).await?;
-            principal.ok_or_else(bad_credentials)?
+            let principal =
+                credentials::token_principal::<Error>(&state.db, &state.limits, source, &token);
+            principal.await?.ok_or_else(bad_credentials)?
         }
         _ => {
             return Err(Error::new(
@@ -106,15 +120,22 @@ async fn post_token(State(state): State<AppState>, body: Bytes) -> Result<Respon
     issue(&state, Some(&principal), scopes).await
 }
 
-/// The principal that logs in as `user` with `password`: see
+/// The principal that logs in from `source` as `user` with `password`: see
 /// [`credentials::principal`].
 async fn password_principal(
     state: &AppState,
+    source: Source,
     user: &str,
     password: &str,
 ) -> Result<Principal, Error> {
-    let principal = credentials::principal(&state.db, &state.managed, user, password).await?;
-    principal.ok_or_else(bad_credentials)
+    let AppState {
+        db,
+        managed,
+        limits,
+        ..
+    } = state;
+    let principal = credentials::principal::<Error>(db, managed, limits, source, user, password);
+    principal.await?.ok_or_else(bad_credentials)
 }
 
 fn bad_credentials() -> Error {

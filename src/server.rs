@@ -1,6 +1,7 @@
 //! The HTTP server.
 
 mod linger;
+mod proxy;
 
 use std::future::{Future, IntoFuture};
 use std::io;
@@ -10,23 +11,28 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::Router;
+use axum::extract::{ConnectInfo, Request, State};
+use axum::middleware::map_request_with_state;
 use axum::routing::get;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::sleep;
-use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
-use tracing::{Level, info, warn};
+use tower_http::trace::{DefaultOnResponse, TraceLayer};
+use tracing::{Level, info, info_span, warn};
 
-use self::linger::Lingering;
+use self::linger::{Lingering, Peer};
+use self::proxy::Listener;
 use crate::access::bearer::Signer;
+use crate::access::limits::Limits;
 use crate::access::managed::Principals;
 use crate::api;
 use crate::config::Config;
 use crate::db;
 use crate::deletions;
 use crate::name::RepoName;
+use crate::source::{Proxies, Source};
 use crate::storage::Store;
 use crate::token;
 use crate::web;
@@ -52,11 +58,15 @@ pub struct AppState {
     pub signer: Arc<Signer>,
     /// The managed principals and their password hashes.
     pub managed: Arc<Principals>,
+    /// The limits on failed credential checks and on anonymous requests.
+    pub limits: Arc<Limits>,
+    /// The proxies that are believed about where a request comes from.
+    pub proxies: Arc<Proxies>,
 }
 
 /// A server that has migrated its database and bound its listen address.
 pub struct Server {
-    listener: TcpListener,
+    listener: Listener,
     router: Router,
     state: AppState,
 }
@@ -80,14 +90,17 @@ impl Server {
             uploads: Arc::new(Semaphore::new(config.max_concurrent_uploads)),
             signer: Arc::new(Signer::new(&config.auth, &config.external_url)),
             managed: Arc::new(managed),
+            limits: Arc::new(Limits::new(config.anonymous_requests_per_minute)),
+            proxies: Arc::new(Proxies::new(config.trusted_proxies.clone())),
         };
 
         let listener = TcpListener::bind(config.listen)
             .await
             .with_context(|| format!("listening on {}", config.listen))?;
         info!(address = %listener.local_addr()?, "listening");
+        let announced = config.proxy_protocol.then(|| Arc::clone(&state.proxies));
         Ok(Self {
-            listener,
+            listener: Listener::new(listener, announced),
             router: router(state.clone()),
             state,
         })
@@ -115,19 +128,41 @@ impl Server {
     }
 }
 
-/// Builds the routes of the server. Every request is logged, except the
-/// health checks.
+/// Builds the routes of the server. Every request has the address it
+/// comes from as a [`Source`] among its extensions and is logged with it,
+/// except the health checks. The router is served with the [`Peer`] of
+/// each connection as its `ConnectInfo`.
 pub fn router(state: AppState) -> Router {
     let log = TraceLayer::new_for_http()
-        .make_span_with(DefaultMakeSpan::new().level(Level::INFO))
+        .make_span_with(|request: &Request| {
+            let source = request.extensions().get::<Source>();
+            info_span!(
+                "request",
+                method = %request.method(),
+                uri = %request.uri(),
+                version = ?request.version(),
+                source = source.map(|source| tracing::field::display(source.0)),
+            )
+        })
         .on_response(DefaultOnResponse::new().level(Level::INFO));
     Router::new()
         .merge(api::router())
         .merge(token::router())
         .merge(web::router())
         .layer(log)
+        .layer(map_request_with_state(state.clone(), locate))
         .route("/healthz", get(healthz))
         .with_state(state)
+}
+
+async fn locate(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<Peer>,
+    mut request: Request,
+) -> Request {
+    let source = state.proxies.source(peer.0.ip(), request.headers());
+    request.extensions_mut().insert(source);
+    request
 }
 
 async fn healthz() -> &'static str {
@@ -135,13 +170,14 @@ async fn healthz() -> &'static str {
 }
 
 async fn serve(
-    listener: TcpListener,
+    listener: Listener,
     router: Router,
     shutdown: impl Future<Output = ()> + Send + 'static,
     deadline: Duration,
 ) -> Result<()> {
     let (stopping, stopped) = oneshot::channel();
-    let server = axum::serve(Lingering(listener), router).with_graceful_shutdown(async move {
+    let service = router.into_make_service_with_connect_info::<Peer>();
+    let server = axum::serve(Lingering(listener), service).with_graceful_shutdown(async move {
         shutdown.await;
         info!("shutting down");
         stopping.send(()).ok();
@@ -189,6 +225,7 @@ mod tests {
         let shutdown = async move {
             stopped.await.ok();
         };
+        let listener = Listener::new(listener, None);
         let server = tokio::spawn(serve(listener, router, shutdown, deadline));
         Running { url, stop, server }
     }

@@ -635,11 +635,43 @@ aren't accepted. All mainstream clients do the bearer flow.
 
 ### 7.4 Rate limiting
 
-- Failed credential checks are limited per source IP and per username, with a
-  fixed delay.
-- Anonymous pulls are limited per IP.
-- The real client IP comes from the reverse proxy via PROXY protocol or
-  `X-Forwarded-For`, believed only from the addresses in `trusted_proxies`.
+- A credential check that fails counts against the source address it came
+  from, at `/token` and under `/api` alike. An address with 10 of them in a
+  minute gets `429` with `Retry-After` for whatever credentials it sends
+  next, unchecked, until the minute that began with the first one is over.
+  The delay is fixed: it doesn't grow with what the address goes on to
+  send.
+- A password that fails also counts against the name it was sent for,
+  whatever its source, and a name with 30 of them in a minute has every
+  password refused the same way. That bounds what guessing from many
+  addresses gets, and how much password hashing a name can cost. It also
+  lets whoever sends enough wrong passwords keep a managed principal out,
+  which takes more than one address, as the limit of a name is above that
+  of an address. An access token can't be guessed, so a wrong one counts
+  against its address only, and a name at its limit still logs in with a
+  token.
+- Passwords are hashed a few at a time, as many as the machine has cores,
+  and each only once the ones before it have left its address and its name
+  under their limits. A burst of them costs no more than the limits allow.
+- Anonymous requests are limited per source address: a token request
+  without credentials and a `/v2/` request with the token of one count
+  alike, 3000 of them a minute unless `anonymous_requests_per_minute` says
+  otherwise. Past that the address gets `429` until the minute is over,
+  and what it sends with credentials is served as before. The `401` that
+  sends a client to the token service counts towards no limit.
+- The source address is that of the peer, unless the peer is one of
+  `trusted_proxies`. A trusted proxy names it as the last address of
+  `X-Forwarded-For`. If that is a trusted proxy too, the address before it
+  counts, and so on: the source is the first address from the end that
+  isn't a proxy's, and what a client wrote into the header itself is never
+  looked at. With `proxy_protocol`, every connection from a trusted proxy
+  begins with a PROXY protocol header, version 1 or 2, whose source
+  address stands for the peer, and one that doesn't is closed. A
+  connection from anywhere else is taken as it comes, and its
+  `X-Forwarded-For` is ignored. `proxy_protocol` without
+  `trusted_proxies` is an error.
+- An IPv6 source is counted as its `/64`, which is what one client
+  usually has to itself.
 - Counters are per instance and in memory. They are the one thing here that
   is lost on a restart, and nothing depends on them.
 
@@ -794,8 +826,10 @@ The config file holds only what the process needs to start:
 listen = "127.0.0.1:5000"
 external_url = "https://registry.example.com"
 metrics_listen = "127.0.0.1:9090"       # optional: /metrics
-trusted_proxies = ["127.0.0.1/32"]      # whose X-Forwarded-For to believe
+trusted_proxies = ["127.0.0.1/32"]      # optional: who names the client address, §7.4
+proxy_protocol = false                  # optional: they name it in a PROXY protocol header
 max_concurrent_uploads = 16             # optional, §5.4
+anonymous_requests_per_minute = 3000    # optional, §7.4
 
 [database]
 url_file = "/etc/shelter/database-url"

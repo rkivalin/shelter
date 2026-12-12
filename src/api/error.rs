@@ -1,10 +1,13 @@
 //! The errors of the Distribution API.
 
 use axum::Json;
+use axum::http::header::RETRY_AFTER;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use tracing::error;
+
+use crate::access::limits::Exceeded;
 
 /// An error code of the Distribution Spec.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,6 +158,14 @@ impl<E: Into<anyhow::Error>> From<E> for Error {
     }
 }
 
+/// A limit that was reached is answered with `429` and the time to wait.
+impl From<Exceeded> for Error {
+    fn from(exceeded: Exceeded) -> Self {
+        Self::new(Code::TooManyRequests, exceeded.message())
+            .with_header(RETRY_AFTER, HeaderValue::from(exceeded.retry_after_secs()))
+    }
+}
+
 #[derive(Serialize)]
 struct Body<'a> {
     errors: [Entry<'a>; 1],
@@ -184,14 +195,30 @@ impl IntoResponse for Error {
 #[cfg(test)]
 mod tests {
     use anyhow::anyhow;
+    use std::time::Duration;
+
     use axum::body::to_bytes;
-    use axum::http::header::{CONTENT_TYPE, RETRY_AFTER};
+    use axum::http::header::CONTENT_TYPE;
 
     use super::*;
+    use crate::access::limits::Limit;
 
     async fn text(response: Response) -> String {
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         String::from_utf8(body.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn tells_a_client_over_a_limit_how_long_to_wait() {
+        let error = Error::from(Exceeded {
+            limit: Limit::Anonymous,
+            retry_after: Duration::from_millis(12_500),
+        });
+        assert_eq!(error.code(), Code::TooManyRequests);
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.headers()[RETRY_AFTER], "13");
+        assert!(text(response).await.contains("too many anonymous requests"));
     }
 
     #[tokio::test]

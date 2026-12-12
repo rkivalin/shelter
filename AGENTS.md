@@ -19,20 +19,23 @@ it in the same commit when a decision changes.
   rest is the library crate, which the tests use to run a server in
   process: `config.rs` reads the configuration file and its secrets,
   `db.rs` connects to the database and migrates it, and `server.rs` starts
-  the server, routes requests and shuts it down. `api.rs` serves the
-  Distribution API under `/v2/`, with its endpoints, its errors and the
-  check of a request's bearer token in `api/`, and `name.rs` has the grammar of repository names, tags and
-  digests. `access.rs` has the principals and what their grants allow them
-  in a repository, with namespaces, access tokens, the managed principals
-  of the principals file and the bearer tokens of the token service in
-  `access/`. `token.rs` serves that token service at
-  `/token`. `web.rs` serves the JSON API under `/api/v1/`, which manages
-  namespaces, grants, principals and access tokens, with a file for each
-  of them in `web/`.
-  `hash.rs` computes a digest over several requests. `storage.rs` reads
-  and writes the objects in the bucket, and `deletions.rs` has the queue
-  of objects to delete and the worker that drains it. `events.rs` appends
-  to the history of what was pushed and deleted.
+  the server, routes requests and shuts it down, with what it does to a
+  connection in `server/`. `source.rs` finds the address a request comes
+  from, behind the proxies that are trusted to name it. `api.rs` serves
+  the Distribution API under `/v2/`, with its endpoints, its errors and
+  the check of a request's bearer token in `api/`, and `name.rs` has the
+  grammar of repository names, tags and digests. `access.rs` has the
+  principals and what their grants allow them in a repository, with
+  namespaces, access tokens, the managed principals of the principals
+  file, the bearer tokens of the token service and the limits on failed
+  logins and anonymous requests in `access/`. `token.rs` serves that token
+  service at `/token`. `web.rs` serves the JSON API under `/api/v1/`,
+  which manages namespaces, grants, principals and access tokens, with a
+  file for each of them in `web/`. `hash.rs` computes a digest over
+  several requests. `storage.rs` reads and writes the objects in the
+  bucket, and `deletions.rs` has the queue of objects to delete and the
+  worker that drains it. `events.rs` appends to the history of what was
+  pushed and deleted.
 - `migrations/` holds the database schema as sqlx migrations. They are
   embedded in the binary and applied when shelter starts.
 - `tests/it/` holds the integration tests, built as one binary. Its

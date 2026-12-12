@@ -11,7 +11,7 @@ pub mod uploads;
 
 use axum::Router;
 use axum::body::HttpBody;
-use axum::extract::{Request, State};
+use axum::extract::{Extension, Request, State};
 use axum::http::header::{ALLOW, CONNECTION, CONTENT_TYPE};
 use axum::http::{HeaderName, HeaderValue, Method, Version};
 use axum::response::{IntoResponse, Response};
@@ -25,6 +25,7 @@ pub use self::error::{Code, Error};
 use crate::access::namespaces;
 use crate::name::RepoName;
 use crate::server::AppState;
+use crate::source::Source;
 
 /// The header that names the API version. The spec doesn't ask for it:
 /// older docker versions look for it in the answer to their `/v2/` ping.
@@ -42,6 +43,10 @@ const DOCKER_CONTENT_DIGEST: HeaderName = HeaderName::from_static("docker-conten
 /// [`authorize`]. A request that can't be right, because its path names
 /// no endpoint, has a malformed name, reference or digest, or a method that
 /// the endpoint doesn't take, is refused before its token is looked at.
+///
+/// A request with the token of an anonymous client counts towards the
+/// limit on the anonymous requests of its source address, and gets `429`
+/// past it.
 ///
 /// A request is handled in a task of its own, which goes on to its end when
 /// the client goes away: what a handler has written to the object store, it
@@ -78,9 +83,13 @@ fn no_namespace() -> Error {
     )
 }
 
-async fn serve(State(state): State<AppState>, request: Request) -> Response {
+async fn serve(
+    State(state): State<AppState>,
+    Extension(source): Extension<Source>,
+    request: Request,
+) -> Response {
     let has_body = request.version() < Version::HTTP_2 && !request.body().is_end_stream();
-    let handled = tokio::spawn(respond(state, request).in_current_span()).await;
+    let handled = tokio::spawn(respond(state, source, request).in_current_span()).await;
     let mut response = handled
         .map_err(Error::from)
         .flatten()
@@ -96,7 +105,7 @@ async fn serve(State(state): State<AppState>, request: Request) -> Response {
     response
 }
 
-async fn respond(state: AppState, request: Request) -> Result<Response, Error> {
+async fn respond(state: AppState, source: Source, request: Request) -> Result<Response, Error> {
     let endpoint = Endpoint::parse(request.uri().path(), state.max_name_len)?;
     let methods = endpoint.methods();
     if !methods.contains(request.method()) {
@@ -106,16 +115,19 @@ async fn respond(state: AppState, request: Request) -> Result<Response, Error> {
                 .with_header(ALLOW, HeaderValue::from_str(&allow.join(", "))?),
         );
     }
-    let source = match &endpoint {
+    let mounted = match &endpoint {
         Endpoint::Uploads { .. } => uploads::mount_source(&request),
         _ => None,
     };
     let needs = Needs {
         action: endpoint.action(request.method()),
-        optional_pull: source.as_ref(),
+        optional_pull: mounted.as_ref(),
         catalog: endpoint == Endpoint::Catalog,
     };
     let caller = authorize(&state.signer, request.headers(), &needs)?;
+    if caller.name().is_none() {
+        state.limits.anonymous(source.0)?;
+    }
     match (endpoint, request.method()) {
         (Endpoint::Base, _) => Ok(([(CONTENT_TYPE, "application/json")], "{}").into_response()),
         (Endpoint::Uploads { name }, _) => uploads::start(&state, &caller, &name, request).await,

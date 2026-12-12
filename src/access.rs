@@ -3,6 +3,7 @@
 
 pub mod bearer;
 pub mod credentials;
+pub mod limits;
 pub mod managed;
 pub mod namespaces;
 pub mod tokens;

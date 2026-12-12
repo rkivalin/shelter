@@ -9,6 +9,7 @@ pub mod events;
 pub mod hash;
 pub mod name;
 pub mod server;
+pub mod source;
 pub mod storage;
 pub mod token;
 pub mod web;

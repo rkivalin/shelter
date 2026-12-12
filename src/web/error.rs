@@ -1,10 +1,13 @@
 //! The errors of the JSON API.
 
 use axum::Json;
+use axum::http::header::RETRY_AFTER;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use tracing::error;
+
+use crate::access::limits::Exceeded;
 
 /// A request that failed. As a response it has a JSON body with a message
 /// for whoever sent the request: `{"error": "no such namespace"}`.
@@ -77,6 +80,14 @@ impl<E: Into<anyhow::Error>> From<E> for Error {
     }
 }
 
+/// A limit that was reached is answered with `429` and the time to wait.
+impl From<Exceeded> for Error {
+    fn from(exceeded: Exceeded) -> Self {
+        Self::new(StatusCode::TOO_MANY_REQUESTS, exceeded.message())
+            .with_header(RETRY_AFTER, HeaderValue::from(exceeded.retry_after_secs()))
+    }
+}
+
 #[derive(Serialize)]
 struct Body<'a> {
     error: &'a str,
@@ -96,15 +107,33 @@ impl IntoResponse for Error {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use anyhow::anyhow;
     use axum::body::to_bytes;
     use axum::http::header::CONTENT_TYPE;
 
     use super::*;
+    use crate::access::limits::Limit;
 
     async fn text(response: Response) -> String {
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         String::from_utf8(body.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn tells_a_caller_over_a_limit_how_long_to_wait() {
+        let error = Error::from(Exceeded {
+            limit: Limit::SourceFailures,
+            retry_after: Duration::from_secs(60),
+        });
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.headers()[RETRY_AFTER], "60");
+        assert_eq!(
+            text(response).await,
+            r#"{"error":"too many failed logins from this address: try again later"}"#
+        );
     }
 
     #[tokio::test]

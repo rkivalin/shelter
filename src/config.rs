@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Deserializer, de};
 use url::Url;
 
+use crate::source::Network;
 use crate::storage::MIN_PART_SIZE;
 
 const DEFAULT_PART_SIZE: u64 = 16 * 1024 * 1024;
@@ -18,6 +19,8 @@ const DEFAULT_PART_SIZE: u64 = 16 * 1024 * 1024;
 const MIN_SECRET_LEN: usize = 32;
 
 const DEFAULT_MAX_CONCURRENT_UPLOADS: NonZeroU32 = NonZeroU32::new(16).unwrap();
+
+const DEFAULT_ANONYMOUS_REQUESTS_PER_MINUTE: NonZeroU32 = NonZeroU32::new(3000).unwrap();
 
 /// The largest `part_size`. S3 takes parts of up to 5 GiB, and the last part
 /// of a blob can be almost `MIN_PART_SIZE` larger than `part_size`.
@@ -31,9 +34,18 @@ pub struct Config {
     pub listen: SocketAddr,
     /// The URL clients reach the registry at. It has no path.
     pub external_url: Url,
+    /// The proxies in front of the registry, whose word on where a request
+    /// comes from is believed.
+    pub trusted_proxies: Vec<Network>,
+    /// Whether the trusted proxies begin every connection with a PROXY
+    /// protocol header.
+    pub proxy_protocol: bool,
     /// The most requests that bring the bytes of a blob at a time. Each of
     /// them holds up to a part of the blob in memory.
     pub max_concurrent_uploads: usize,
+    /// The most requests without credentials that one source address may
+    /// make in a minute.
+    pub anonymous_requests_per_minute: u32,
     /// The PostgreSQL database.
     pub database: Database,
     /// The object store that holds the blobs.
@@ -148,10 +160,18 @@ impl Config {
             principals_file: file.auth.principals_file.map(|path| dir.join(path)),
         };
 
+        ensure!(
+            !file.proxy_protocol || !file.trusted_proxies.is_empty(),
+            "proxy_protocol needs trusted_proxies, the addresses to expect the header from"
+        );
+
         Ok(Self {
             listen: file.listen,
             external_url: file.external_url,
+            trusted_proxies: file.trusted_proxies,
+            proxy_protocol: file.proxy_protocol,
             max_concurrent_uploads: file.max_concurrent_uploads.get() as usize,
+            anonymous_requests_per_minute: file.anonymous_requests_per_minute.get(),
             database: Database {
                 url: Secret::new(url),
             },
@@ -214,8 +234,14 @@ struct ConfigFile {
     listen: SocketAddr,
     #[serde(deserialize_with = "bare_url")]
     external_url: Url,
+    #[serde(default)]
+    trusted_proxies: Vec<Network>,
+    #[serde(default)]
+    proxy_protocol: bool,
     #[serde(default = "default_max_concurrent_uploads")]
     max_concurrent_uploads: NonZeroU32,
+    #[serde(default = "default_anonymous_requests_per_minute")]
+    anonymous_requests_per_minute: NonZeroU32,
     database: DatabaseSection,
     storage: StorageSection,
     auth: AuthSection,
@@ -255,6 +281,10 @@ fn default_part_size() -> u64 {
 
 fn default_max_concurrent_uploads() -> NonZeroU32 {
     DEFAULT_MAX_CONCURRENT_UPLOADS
+}
+
+fn default_anonymous_requests_per_minute() -> NonZeroU32 {
+    DEFAULT_ANONYMOUS_REQUESTS_PER_MINUTE
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -384,6 +414,9 @@ mod tests {
         assert_eq!(credentials.secret_access_key.expose(), "s3-secret");
         assert_eq!(config.storage.part_size, 16 * 1024 * 1024);
         assert_eq!(config.max_concurrent_uploads, 16);
+        assert!(config.trusted_proxies.is_empty());
+        assert!(!config.proxy_protocol);
+        assert_eq!(config.anonymous_requests_per_minute, 3000);
         assert_eq!(config.auth.secret.expose(), SECRET);
         assert!(config.auth.previous_secret.is_none());
         assert!(config.auth.principals_file.is_none());
@@ -451,6 +484,51 @@ mod tests {
         assert_eq!(uploads("64").unwrap(), 64);
         for value in ["0", "-1", "1.5", "\"16\"", "4294967296"] {
             assert!(uploads(value).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn reads_the_trusted_proxies() {
+        let proxies = |value: &str| {
+            let config = format!("trusted_proxies = {value}\n{CONFIG}");
+            load(&dir(&config)).map(|config| config.trusted_proxies)
+        };
+        let ranges = proxies(r#"["127.0.0.1", "10.0.0.0/8", "fd00::/8"]"#).unwrap();
+        let expected = ["127.0.0.1/32", "10.0.0.0/8", "fd00::/8"];
+        assert_eq!(ranges, expected.map(|range| range.parse().unwrap()));
+        assert!(proxies("[]").unwrap().is_empty());
+        for value in [
+            r#"["10.0.0.1/8"]"#,
+            r#"["proxy"]"#,
+            r#""10.0.0.0/8""#,
+            "[10]",
+        ] {
+            assert!(proxies(value).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn takes_the_proxy_protocol_from_trusted_proxies_only() {
+        let config = format!("proxy_protocol = true\n{CONFIG}");
+        let error = error(&config);
+        assert!(
+            error.contains("proxy_protocol needs trusted_proxies"),
+            "{error}"
+        );
+        let config = format!("trusted_proxies = [\"10.0.0.0/8\"]\n{config}");
+        assert!(load(&dir(&config)).unwrap().proxy_protocol);
+    }
+
+    #[test]
+    fn reads_the_limit_on_anonymous_requests() {
+        let limit = |value: &str| {
+            let config = format!("anonymous_requests_per_minute = {value}\n{CONFIG}");
+            load(&dir(&config)).map(|config| config.anonymous_requests_per_minute)
+        };
+        assert_eq!(limit("1").unwrap(), 1);
+        assert_eq!(limit("60000").unwrap(), 60_000);
+        for value in ["0", "-1", "1.5", "\"600\""] {
+            assert!(limit(value).is_err(), "{value}");
         }
     }
 

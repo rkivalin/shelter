@@ -2,15 +2,17 @@
 
 use std::ops::Deref;
 
+use anyhow::Context;
 use axum::extract::FromRequestParts;
 use axum::http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode};
 
 use super::Error;
-use crate::access::tokens::{self, AccessToken};
+use crate::access::tokens::AccessToken;
 use crate::access::{Principal, credentials};
 use crate::server::AppState;
+use crate::source::Source;
 
 /// The principal that sent a request, as its row says it is now.
 ///
@@ -18,7 +20,8 @@ use crate::server::AppState;
 /// or whoever logs in with the Basic credentials of the request, which
 /// are those the token service takes: a name with an access token or,
 /// for a managed principal, with its password. A request without
-/// credentials, or with ones that the registry doesn't take, gets `401`.
+/// credentials, or with ones that the registry doesn't take, gets `401`,
+/// and `429` once its source address has sent too many of those.
 #[derive(Debug)]
 pub struct Caller(Principal);
 
@@ -48,10 +51,18 @@ impl FromRequestParts<AppState> for Caller {
             return Err(unauthorized(false));
         };
         let authorization = authorization.to_str().unwrap_or_default();
+        let source = parts.extensions.get::<Source>().copied();
+        let source = source.context("the request has no source address")?;
+        let AppState {
+            db,
+            managed,
+            limits,
+            ..
+        } = state;
         let principal = if let Some(token) = bearer(authorization) {
-            tokens::principal(&state.db, &token).await?
+            credentials::token_principal::<Error>(db, limits, source, &token).await?
         } else if let Some((user, password)) = credentials::basic(authorization) {
-            credentials::principal(&state.db, &state.managed, &user, &password).await?
+            credentials::principal::<Error>(db, managed, limits, source, &user, &password).await?
         } else {
             None
         };

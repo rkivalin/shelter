@@ -1,14 +1,15 @@
 //! The credentials that a principal logs in with: its name with one of
 //! its access tokens or, for a managed principal, with its password.
 
-use anyhow::Result;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use sqlx::PgPool;
 
 use super::Principal;
+use super::limits::{Exceeded, Limits};
 use super::managed::Principals;
 use super::tokens::{self, AccessToken};
+use crate::source::Source;
 
 /// The user name and the password of Basic credentials, the value of an
 /// `Authorization` header.
@@ -26,19 +27,61 @@ pub fn basic(authorization: &str) -> Option<(String, String)> {
 /// The principal named `user` whose access token `password` is, or the
 /// managed principal whose password it is, unless the principal is
 /// disabled. A password of the form of an access token is taken for one.
-pub async fn principal(
+///
+/// Credentials that find nobody count against `source`, and a password
+/// against `user` as well. Once either has reached a limit of `limits`,
+/// the credentials aren't checked, and the error is the limit that was
+/// [`Exceeded`].
+pub async fn principal<E>(
     db: &PgPool,
     managed: &Principals,
+    limits: &Limits,
+    source: Source,
     user: &str,
     password: &str,
-) -> Result<Option<Principal>> {
-    match AccessToken::parse(password) {
-        Some(token) => {
-            let principal = tokens::principal(db, &token).await?;
-            Ok(principal.filter(|principal| principal.name == user))
+) -> Result<Option<Principal>, E>
+where
+    E: From<Exceeded> + From<anyhow::Error>,
+{
+    let Some(token) = AccessToken::parse(password) else {
+        let _turn = limits.password_turn(source.0, user).await?;
+        let principal = managed.principal(user, password).await?;
+        if principal.is_none() {
+            limits.failed(source.0, Some(user));
         }
-        None => managed.principal(user, password).await,
+        return Ok(principal);
+    };
+    match token_principal::<E>(db, limits, source, &token).await? {
+        Some(principal) if principal.name != user => {
+            limits.failed(source.0, None);
+            Ok(None)
+        }
+        principal => Ok(principal),
     }
+}
+
+/// The principal that access token `token` belongs to, for a request that
+/// names nobody: see [`tokens::principal`].
+///
+/// A token that finds nobody counts against `source`. Once that has
+/// reached a limit of `limits`, the token isn't looked up, and the error
+/// is the limit that was [`Exceeded`].
+pub async fn token_principal<E>(
+    db: &PgPool,
+    limits: &Limits,
+    source: Source,
+    token: &AccessToken,
+) -> Result<Option<Principal>, E>
+where
+    E: From<Exceeded> + From<anyhow::Error>,
+{
+    limits.check(source.0, None)?;
+    let principal = tokens::principal(db, token).await;
+    let principal = principal.map_err(anyhow::Error::from)?;
+    if principal.is_none() {
+        limits.failed(source.0, None);
+    }
+    Ok(principal)
 }
 
 #[cfg(test)]
