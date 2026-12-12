@@ -17,6 +17,7 @@ use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
+use sqlx::PgPool;
 
 use super::input::Input;
 use super::{Caller, Error, principal_id};
@@ -137,6 +138,11 @@ pub async fn read(
     if id != caller.id {
         require_reader(&state, &caller).await?;
     }
+    find(&state.db, id).await?.map(Json).ok_or_else(unknown)
+}
+
+/// Reads principal `id`, if there is one.
+pub async fn find(db: &PgPool, id: i64) -> Result<Option<Principal>, Error> {
     let principal = sqlx::query_as!(
         Principal,
         "SELECT id, name, kind, admin, disabled, managed, created_at
@@ -144,9 +150,9 @@ pub async fn read(
          WHERE id = $1",
         id
     )
-    .fetch_optional(&state.db)
+    .fetch_optional(db)
     .await?;
-    principal.map(Json).ok_or_else(unknown)
+    Ok(principal)
 }
 
 /// The body of a request that changes a principal: what it sets, of

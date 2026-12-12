@@ -1,0 +1,300 @@
+:root {
+	--text: #1d2329;
+	--muted: #5c6670;
+	--faint: #8a939c;
+	--background: #ffffff;
+	--surface: #f5f7f9;
+	--border: #dde2e7;
+	--accent: #1f6f8b;
+	--accent-text: #ffffff;
+	--danger: #b42318;
+	--success: #1a7f37;
+	--focus: #2f8fb3;
+	--mono: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', 'Menlo', 'Consolas', monospace;
+	--sans: system-ui, -apple-system, 'Segoe UI', 'Roboto', 'Noto Sans', sans-serif;
+	--radius: 6px;
+	color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--text: #e3e7eb;
+		--muted: #a2acb5;
+		--faint: #77818b;
+		--background: #111417;
+		--surface: #1a1f24;
+		--border: #2d343b;
+		--accent: #5bb3d1;
+		--accent-text: #0b1417;
+		--danger: #f97066;
+		--success: #4ac26b;
+		--focus: #7cc8e3;
+	}
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html {
+	font-family: var(--sans);
+	font-size: 15px;
+	line-height: 1.5;
+	color: var(--text);
+	background: var(--background);
+	-webkit-text-size-adjust: 100%;
+}
+
+body {
+	margin: 0;
+}
+
+.app {
+	min-height: 100vh;
+	display: flex;
+	flex-direction: column;
+}
+
+a {
+	color: var(--accent);
+	text-decoration: none;
+}
+
+a:hover {
+	text-decoration: underline;
+}
+
+:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+h1,
+h2,
+h3 {
+	line-height: 1.25;
+	margin: 0;
+}
+
+h1 {
+	font-size: 1.6rem;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+h2 {
+	font-size: 1.15rem;
+	font-weight: 600;
+	margin: 2rem 0 0.75rem;
+}
+
+h3 {
+	font-size: 1rem;
+	font-weight: 600;
+	margin: 1.25rem 0 0.5rem;
+}
+
+p {
+	margin: 0.5rem 0;
+}
+
+code,
+pre,
+kbd {
+	font-family: var(--mono);
+	font-size: 0.9em;
+}
+
+pre {
+	margin: 0;
+	padding: 0.75rem 1rem;
+	overflow: auto;
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	max-height: 32rem;
+}
+
+button,
+input {
+	font: inherit;
+	color: inherit;
+}
+
+input {
+	width: 100%;
+	padding: 0.45rem 0.65rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--background);
+}
+
+label {
+	display: block;
+	font-weight: 500;
+	margin: 0.75rem 0 0.25rem;
+}
+
+.button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.4rem;
+	padding: 0.45rem 0.9rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface);
+	cursor: pointer;
+	font-weight: 500;
+	text-decoration: none;
+	color: var(--text);
+}
+
+.button:hover {
+	border-color: var(--faint);
+	text-decoration: none;
+}
+
+.button.primary {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: var(--accent-text);
+}
+
+.button:disabled {
+	cursor: default;
+	opacity: 0.6;
+}
+
+.link {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--accent);
+	cursor: pointer;
+}
+
+.link:hover {
+	text-decoration: underline;
+}
+
+.muted {
+	color: var(--muted);
+}
+
+.mono {
+	font-family: var(--mono);
+	font-size: 0.9em;
+}
+
+.error {
+	color: var(--danger);
+}
+
+.chip {
+	display: inline-block;
+	padding: 0 0.45rem;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	font-size: 0.8rem;
+	line-height: 1.5;
+	white-space: nowrap;
+	color: var(--muted);
+}
+
+.chip.strong {
+	color: var(--accent);
+	border-color: var(--accent);
+}
+
+.chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3rem;
+}
+
+.table {
+	width: 100%;
+	border-collapse: collapse;
+}
+
+.table th {
+	text-align: left;
+	font-size: 0.8rem;
+	font-weight: 600;
+	color: var(--muted);
+	padding: 0.4rem 0.75rem 0.4rem 0;
+	border-bottom: 1px solid var(--border);
+	white-space: nowrap;
+}
+
+.table td {
+	padding: 0.55rem 0.75rem 0.55rem 0;
+	border-bottom: 1px solid var(--border);
+	vertical-align: baseline;
+}
+
+.table .number {
+	text-align: right;
+	white-space: nowrap;
+}
+
+.scroll {
+	overflow-x: auto;
+}
+
+.facts {
+	display: grid;
+	grid-template-columns: max-content 1fr;
+	gap: 0.35rem 1.5rem;
+	align-items: baseline;
+	margin: 0;
+}
+
+.facts dt {
+	color: var(--muted);
+}
+
+.facts dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.crumbs {
+	font-size: 0.9rem;
+	color: var(--muted);
+	margin-bottom: 0.35rem;
+	overflow-wrap: anywhere;
+}
+
+.crumbs a {
+	color: var(--muted);
+}
+
+.more {
+	margin-top: 1rem;
+}
+
+.empty {
+	padding: 2rem 0;
+	color: var(--muted);
+}
+
+details > summary {
+	cursor: pointer;
+	color: var(--accent);
+	margin: 0.5rem 0;
+}
+
+.offscreen {
+	position: fixed;
+	top: -100px;
+	left: -100px;
+	opacity: 0;
+}
+
+@media (max-width: 640px) {
+	.wide {
+		display: none;
+	}
+}

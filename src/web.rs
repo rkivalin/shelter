@@ -1,12 +1,15 @@
 //! The JSON API under `/api/v1/`, which the UI and automation manage the
 //! registry with: its namespaces with their grants and retention rules,
-//! its principals and their access tokens. With it comes `/auth/`, where
-//! a browser signs in to the UI and out of it.
+//! its principals and their access tokens. The UI reads the repositories
+//! there too. With it comes `/auth/`, where a browser signs in to the UI
+//! and out of it.
 //!
 //! A request carries the credentials of a principal, or the cookie of a
 //! session that a sign-in gave a browser: see [`Caller`]. A
 //! global admin may do everything, the admin of a namespace what concerns
-//! that namespace, and every principal manages its own access tokens.
+//! that namespace, and every principal manages its own access tokens. The
+//! repositories are read without credentials too, for what is public: see
+//! [`Viewer`].
 //! Every change appends to the history of the registry, in the transaction
 //! that makes it.
 //!
@@ -25,6 +28,7 @@ mod grants;
 mod input;
 mod namespaces;
 mod principals;
+mod repositories;
 mod retention;
 mod tokens;
 
@@ -35,7 +39,7 @@ use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{delete, get, post, put};
 
-pub use self::caller::{CSRF_HEADER, Caller};
+pub use self::caller::{CSRF_HEADER, Caller, Viewer};
 pub use self::cookies::Cookies;
 pub use self::error::Error;
 use crate::server::AppState;
@@ -84,7 +88,9 @@ pub fn router() -> Router<AppState> {
         .route(
             "/principals/{principal}/tokens/{token}",
             delete(tokens::delete),
-        );
+        )
+        .route("/repositories", get(repositories::list))
+        .route("/repositories/{*path}", get(repositories::read));
     Router::new()
         .nest("/api", complete(Router::new().nest("/v1", v1)))
         .nest("/auth", complete(auth::router()))

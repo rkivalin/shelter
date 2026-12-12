@@ -43,6 +43,7 @@ use crate::scrub;
 use crate::source::{Proxies, Source};
 use crate::storage::Store;
 use crate::token;
+use crate::ui;
 use crate::web::{self, Cookies};
 
 /// How long requests in flight get to finish once the server is told to stop.
@@ -237,10 +238,11 @@ impl Server {
     }
 }
 
-/// Builds the routes of the server. Every request has the address it
-/// comes from as a [`Source`] among its extensions, is logged with it and
-/// is counted in the metrics, except the health checks. The router is
-/// served with the [`Peer`] of each connection as its `ConnectInfo`.
+/// Builds the routes of the server, where the UI has every path that the
+/// APIs leave. Every request has the address it comes from as a
+/// [`Source`] among its extensions, is logged with it and is counted in
+/// the metrics, except the health checks. The router is served with the
+/// [`Peer`] of each connection as its `ConnectInfo`.
 pub fn router(state: AppState) -> Router {
     let log = TraceLayer::new_for_http()
         .make_span_with(|request: &Request| {
@@ -258,6 +260,7 @@ pub fn router(state: AppState) -> Router {
         .merge(api::router())
         .merge(token::router())
         .merge(web::router())
+        .fallback(ui::serve)
         .layer(log)
         .layer(from_fn_with_state(state.clone(), metrics::count))
         .layer(map_request_with_state(state.clone(), locate))

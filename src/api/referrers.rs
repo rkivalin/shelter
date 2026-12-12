@@ -209,7 +209,7 @@ impl<'de> Deserialize<'de> for Text {
 /// The annotations of a manifest as it wrote them, if it has any that a
 /// client can read. Go's JSON decoder, which most clients use, fails on a
 /// whole list for one annotation that isn't a string.
-fn annotations(raw: &[u8]) -> Option<&RawValue> {
+pub fn annotations(raw: &[u8]) -> Option<&RawValue> {
     let annotations = serde_json::from_slice::<Annotated>(raw).ok()?.annotations?;
     serde_json::from_str::<Annotations>(annotations.get()).ok()?;
     Some(annotations)

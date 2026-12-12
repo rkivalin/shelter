@@ -387,6 +387,35 @@ async fn takes_credentials_before_a_cookie(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn says_who_signed_in(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let mut browser = Browser::at(&server);
+    let response = browser.get("/auth/session").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+    assert_eq!(json_of(response).await, json!({"principal": null}));
+
+    browser
+        .sign_in(json!({"name": ADMIN, "password": PASSWORD}))
+        .await;
+    let response = browser.get("/auth/session").await;
+    let session = json_of(response).await;
+    assert_eq!(session["principal"], browser.whoami().await.unwrap());
+    assert_eq!(session["principal"]["name"], ADMIN);
+
+    sqlx::query!("DELETE FROM sessions")
+        .execute(&db)
+        .await
+        .unwrap();
+    let (status, message) = refusal(browser.get("/auth/session").await).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(message, "the session is over: sign in again");
+    assert!(browser.cookies.is_empty());
+    let response = browser.get("/auth/session").await;
+    assert_eq!(json_of(response).await, json!({"principal": null}));
+}
+
+#[sqlx::test(migrations = false)]
 async fn signs_out(db: PgPool) {
     let server = TestServer::start(&db).await;
     let mut browser = Browser::at(&server);
@@ -823,7 +852,8 @@ async fn says_whether_users_sign_in_with_a_provider(db: PgPool) {
     }
     let (status, _) = refusal(browser.get("/auth/sessions").await).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = refusal(browser.get("/auth/session").await).await;
+    let response = browser.send(Method::PUT, "/auth/session", true, None);
+    let (status, _) = refusal(response.await).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     drop(server);
 

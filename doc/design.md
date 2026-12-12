@@ -69,7 +69,7 @@ A single Rust binary (`axum` + `tokio`) serves:
 | `/token`    | the Docker token endpoint                                 |
 | `/api/v1/…` | JSON API for the UI and automation                        |
 | `/auth/…`   | sign-in, OIDC callback and sign-out for the UI            |
-| `/`         | the SvelteKit UI, static build embedded in the binary     |
+| `/`         | the SvelteKit UI, static build embedded in the binary: every path that no other row takes |
 | `/healthz`  | liveness, for the reverse proxy                           |
 
 `/metrics` (Prometheus) is served on a second listener that is off unless
@@ -154,8 +154,9 @@ Notes:
   client sent, so they're never re-serialized, and fields shelter doesn't know
   survive. Indexed fields (`media_type`, `artifact_type`, `subject`,
   references) are extracted at push time. Beyond them shelter reads only
-  the annotations of a manifest, when it lists it as a referrer: it has no
-  model of the image spec for a manifest to fall short of. `artifact_type`
+  the annotations of a manifest, when it lists it as a referrer, and the
+  platforms that an index lists, which the UI shows (§9): it has no model
+  of the image spec for a manifest to fall short of. `artifact_type`
   is the type the Referrers API reports: the manifest's `artifactType`, or
   else the media type of an image manifest's config. Manifests are capped
   at 4 MiB, the size the spec asks registries to accept, and a larger one
@@ -179,7 +180,8 @@ Notes:
   tag lists and one of the two orders the spec allows, and it makes
   `n`/`last` pagination and prefix matches plain index range scans whatever
   the database's locale is. Listing tags costs the same whether a repo has
-  10 tags or 50 000.
+  10 tags or 50 000, and so does the UI's list of them by push time, which
+  an index on `(repo_id, pushed_at, name)` keeps in order.
 - **Digests are text** with their algorithm prefix. `sha256` and `sha512` are
   accepted, in lower-case hex only, and check constraints keep any other
   spelling out. Digests and storage keys use the `C` collation as names do:
@@ -698,9 +700,10 @@ aren't accepted. All mainstream clients do the bearer flow.
   and each only once the ones before it have left its address and its name
   under their limits. A burst of them costs no more than the limits allow.
 - Anonymous requests are limited per source address: a token request
-  without credentials and a `/v2/` request with the token of one count
-  alike, 3000 of them a minute unless `anonymous_requests_per_minute` says
-  otherwise. Past that the address gets `429` until the minute is over,
+  without credentials, a `/v2/` request with the token of one and a request
+  that reads the repositories under `/api/v1` without credentials (§9)
+  count alike, 3000 of them a minute unless `anonymous_requests_per_minute`
+  says otherwise. Past that the address gets `429` until the minute is over,
   and what it sends with credentials is served as before. The `401` that
   sends a client to the token service counts towards no limit.
 - The source address is that of the peer, unless the peer is one of
@@ -907,13 +910,39 @@ orphans, and its scrub queues them.
 
 ## 9. UI
 
-SvelteKit 5 with `adapter-static`, embedded in the binary. Sign-in is by
-OIDC, when configured, or by pasting a token. Pages:
+SvelteKit with Svelte 5 and `adapter-static`, in `ui/`. Its build is one
+page, `index.html`, and the scripts and styles it loads under `/_app/`: an
+app that renders in the browser whatever path it was loaded at. A release
+build of shelter embeds `ui/build` and refuses to build without it. A debug
+build reads `ui/build` from the disk while it runs, and answers a request
+for the UI with a note that it isn't built where there is none.
 
-- **Repositories:** a list filtered by what the viewer can pull, with search.
-  A repo page shows tags (paginated, sortable by push time), digest, size,
-  platforms for indexes, and referrers (signatures, SBOMs).
-- **Manifest view:** config, layers with sizes, and copyable pull commands.
+- Every `GET` and `HEAD` that no other route takes gets a file of the
+  build, or else the page, so that a link to any page of the UI loads the
+  app. A file under `/_app/` that the build doesn't have gets `404`
+  instead, and another method `405`. Files under `/_app/immutable/` have
+  hashes in their names and are cached for a year. The rest is revalidated
+  every time, by an `ETag` over its contents.
+- The page carries a content security policy that allows scripts and
+  styles from shelter only: the one inline script that starts the app and
+  the style attribute of SvelteKit's route announcer are allowed by their
+  hashes, which the build computes. Every response of the UI also refuses
+  framing (`frame-ancestors 'none'`), content sniffing and referrers to
+  other sites.
+
+Sign-in is by OIDC, when configured, by pasting a token, or with the name
+and the password of a robot. Without signing in, the UI shows what is
+public, as an anonymous pull gets it. Pages:
+
+- **Repositories:** the repositories the viewer can pull, with search. A
+  repository page lists its tags, newest first or by name, with their kind
+  (image, index, chart, other artifact), digest, size, platforms and
+  referrers (signatures, SBOMs), and a pull command to copy.
+- **Manifest view:** by tag or by digest, with copyable pull commands
+  (docker for images and indexes, helm for charts, oras for the rest), the
+  config of an image or a chart, layers with sizes, the manifests of an
+  index with their platforms, annotations, referrers, the indexes that
+  list it, and the manifest as JSON.
 - **Namespaces** (admin): visibility, grants editor, retention editor with dry
   run.
 - **Principals** (admin): users and robots, disable, global admin flag.
@@ -934,13 +963,15 @@ A browser gets and loses its cookie under `/auth`:
 | Request                | What                                                |
 | ---------------------- | --------------------------------------------------- |
 | `GET /auth/methods`    | `{"oidc": true}` where there is a provider to sign in with |
+| `GET /auth/session`    | `{"principal": {…}}` for the principal that signed in, as `principals/self` has it, or `{"principal": null}` |
 | `POST /auth/session`   | sign in with `{"token": "…"}`, or with `{"name": "…", "password": "…"}` as the token service takes them |
 | `DELETE /auth/session` | sign out                                            |
 | `GET /auth/oidc`       | to the provider, and from there to `/auth/oidc/callback`, which signs the user in and goes on to the path that `return_to` named, or to `/` |
 
 The two that sign in and out need the header as well. The two that lead
 through the provider are followed by a person, so they answer what goes
-wrong in plain text. The others answer as the API does.
+wrong in plain text. The others answer as the API does: the cookie of a
+session that is over gets `401`, which takes the cookie away.
 
 The API speaks JSON and names what it manages by id:
 
@@ -951,6 +982,9 @@ The API speaks JSON and names what it manages by id:
 | `namespaces/{id}/retention`, `…/retention/dry-run` | read and set the rules, list the tags that rules would delete |
 | `principals`, `principals/{id}`        | create robots, list, disable, make admin, delete |
 | `principals/{id}/tokens`, `…/tokens/{token}` | list, create and delete tokens |
+| `repositories`                         | list the repositories that the caller may pull, by name, with `search` for a part of the name |
+| `repositories/{name}`, `…/-/tags`      | read a repository, and list its tags newest first or by name (`sort=name`) |
+| `…/-/manifests/{reference}`, `…/-/manifests/{reference}/config` | read a manifest by tag or digest, and the config of an image |
 
 - A global admin may do all of it. The admin of a namespace sets its
   visibility, edits its grants and its retention rules, and lists the
@@ -962,6 +996,23 @@ The API speaks JSON and names what it manages by id:
   the state of the registry rules out gets `409`: a prefix or a name that
   is taken, a namespace that repositories still need, a change to a
   managed principal.
+- A repository is named by its name, which has `/` in it: the path goes
+  on after `/-/`, which no repository name has as a component. The
+  repositories are what an anonymous pull and the catalog take them to
+  be: the API reads them without credentials too, for what is public, and
+  answers for one that the caller may not pull from as for one that
+  doesn't exist.
+- The repositories and the tags come in pages of at most 100, which
+  `limit` makes smaller. A page that isn't the last has `next`, which
+  `after` takes to read the page after it.
+- The size of a manifest is that of the blobs it uses, and for an index
+  that of the blobs of the manifests it lists as well, each blob counted
+  once, from what the database knows. The platforms of an index are read
+  from its manifest, up to 256 KiB of it. The manifest view gets the
+  manifest as it was pushed, with what the database knows of it: its
+  tags, the manifests it lists that the repository has, its referrers and
+  the indexes that list it, at most 100 of each. The config of an image is
+  read from the bucket, and served if it is JSON of at most 1 MiB.
 - An error is `{"error": "…"}` with a message for a person. A request
   body with a member the API doesn't know is refused, as a config key is.
 - A token is in the response that creates it and nowhere afterwards. No

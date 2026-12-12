@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name, manifest, pushed_at FROM tags\n                   WHERE repo_id = $1\n                     AND (pushed_at, name) < (COALESCE($2::timestamptz, 'infinity'), $3::text)\n                   ORDER BY pushed_at DESC, name DESC\n                   LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tags",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "manifest",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tags",
+            "name": "manifest"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "pushed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tags",
+            "name": "pushed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9e9ec202dbd920540d4aa6faa11adba44c7a3d1d18b98a35361bec9a895cd598"
+}

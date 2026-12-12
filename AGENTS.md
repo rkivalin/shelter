@@ -32,8 +32,10 @@ it in the same commit when a decision changes.
   users that sign in through it and the sessions of the UI in `access/`.
   `token.rs` serves that token service at `/token`. `web.rs` serves the
   JSON API under `/api/v1/`, which manages namespaces, grants, retention
-  rules, principals and access tokens, with a file for each of them in
-  `web/`, and the sign-in of the UI under `/auth/`. `hash.rs`
+  rules, principals and access tokens and reads the repositories for the
+  UI, with a file for each of them in `web/`, and the sign-in of the UI
+  under `/auth/`. `ui.rs` serves the UI on every path that the APIs leave.
+  `hash.rs`
   computes a digest over several requests. `storage.rs` reads, writes and
   lists the objects in the bucket, `retention.rs` has the retention rules
   of a namespace and deletes the tags and the manifests that they don't
@@ -44,6 +46,8 @@ it in the same commit when a decision changes.
   `events.rs` appends to the history of what was pushed and deleted.
   `metrics.rs` has what the server counts about itself, and serves it at
   `/metrics` on a listener of its own.
+- `ui/` holds the UI, a SvelteKit app. Its build in `ui/build` is
+  embedded in a release build of shelter.
 - `migrations/` holds the database schema as sqlx migrations. They are
   embedded in the binary and applied when shelter starts.
 - `tests/it/` holds the integration tests, built as one binary. Its
@@ -59,7 +63,8 @@ it in the same commit when a decision changes.
 - `.sqlx/` holds the query metadata, and `.env` the settings of the
   development tools. Both are described below.
 - `.github/workflows/ci.yml` runs the checks, the distribution-spec
-  conformance suite and `tests/clients.sh`.
+  conformance suite and `tests/clients.sh`, and checks and builds the UI
+  into a release build.
 - `doc/design.md` is the design.
 
 ## Build and test
@@ -69,6 +74,7 @@ docker compose up -d --wait             # the dev stack; `down` discards its dat
 cargo test
 cargo run -- --config dev/config.toml   # serves http://127.0.0.1:5000
 curl http://127.0.0.1:5001/metrics      # its metrics, on their own listener
+(cd ui && npm ci && npm run build)      # the UI, which a release build needs
 ```
 
 - The integration tests need the dev stack. It is published on `127.0.0.1`.
@@ -106,6 +112,12 @@ curl http://127.0.0.1:5001/metrics      # its metrics, on their own listener
 - `cargo sqlx` comes from
   `cargo install sqlx-cli --no-default-features --features postgres,rustls`,
   in the version `Cargo.lock` has for `sqlx`.
+- The UI needs Node 24 or later. A debug build of shelter serves
+  `ui/build` as the disk has it, so a `npm run build` in `ui/` shows at
+  `http://127.0.0.1:5000` without a rebuild, and without a build the UI
+  is a note that it isn't built. `npm run dev` serves the UI with live
+  reloading at `http://127.0.0.1:5173` and passes the APIs on to a shelter
+  at `SHELTER_URL`, by default the one of `cargo run`.
 - CI also runs the distribution-spec conformance suite and
   `tests/clients.sh` against shelter on the dev stack, and both must pass.
   The script needs every client it names, so it mostly runs in CI. A
@@ -126,6 +138,11 @@ such as `library/app` instead.
 - Rust edition 2024 with the default `rustfmt` style. `cargo fmt --check`,
   `cargo clippy --all-targets -- -D warnings` and `cargo test` pass before
   a commit.
+- The UI is TypeScript and Svelte 5 with runes, formatted by Prettier.
+  `npm run lint`, `npm run check` and `npm test` in `ui/` pass before a
+  commit that changes it, and `npm run format` formats it. It reaches
+  shelter through the JSON API only, and its pages render in the browser:
+  the content security policy allows no inline script or style.
 - The OCI Distribution Spec and the Docker token authentication spec define
   the registry's behavior. Where code exists only because a client depends
   on it, name the client in a comment.

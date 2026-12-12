@@ -22,6 +22,8 @@ use tracing::Instrument;
 pub use self::caller::{Caller, Needs, authorize};
 pub use self::endpoint::{Action, Endpoint};
 pub use self::error::{Code, Error};
+pub use self::manifests::index_types;
+pub use self::referrers::annotations;
 use crate::access::namespaces;
 use crate::metrics;
 use crate::name::RepoName;

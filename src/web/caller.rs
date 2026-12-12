@@ -60,49 +60,100 @@ impl FromRequestParts<AppState> for Caller {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Error> {
-        let AppState {
-            db,
-            managed,
-            limits,
-            token_uses,
-            cookies,
-            ..
-        } = state;
-        let Some(authorization) = parts.headers.get(AUTHORIZATION) else {
-            let Some(id) = cookies::read(&parts.headers, cookies.session()) else {
-                return Err(unauthorized(false));
-            };
-            let principal = match SessionId::parse(id) {
-                Some(id) => sessions::principal(db, &id).await?,
-                None => None,
-            };
-            let Some(principal) = principal else {
-                let challenge = HeaderValue::from_static(CHALLENGE);
-                return Err(Error::new(
-                    StatusCode::UNAUTHORIZED,
-                    "the session is over: sign in again",
-                )
-                .with_header(WWW_AUTHENTICATE, challenge)
-                .with_header(SET_COOKIE, cookies.clear(cookies.session())?));
-            };
-            require_csrf_header(&parts.method, &parts.headers)?;
-            return Ok(Self(principal));
-        };
-        let authorization = authorization.to_str().unwrap_or_default();
-        let source = parts.extensions.get::<Source>().copied();
-        let source = source.context("the request has no source address")?;
-        let principal = if let Some(token) = bearer(authorization) {
-            credentials::token_principal::<Error>(db, limits, token_uses, source, &token).await?
-        } else if let Some((user, password)) = credentials::basic(authorization) {
-            let principal = credentials::principal::<Error>(
-                db, managed, limits, token_uses, source, &user, &password,
-            );
-            principal.await?
-        } else {
-            None
-        };
-        principal.map(Self).ok_or_else(|| unauthorized(true))
+        let principal = identify(parts, state).await?;
+        principal.map(Self).ok_or_else(|| unauthorized(false))
     }
+}
+
+/// Whoever sends a request that a client without credentials may send
+/// too: the principal that a [`Caller`] would be, or nobody.
+///
+/// A request with credentials or a session cookie is refused as one of a
+/// [`Caller`] when they don't name a principal. One with neither comes
+/// from nobody, counts towards the limit on the anonymous requests of its
+/// source address, and gets `429` past it.
+#[derive(Debug)]
+pub struct Viewer(Option<Principal>);
+
+impl Viewer {
+    /// The principal that sent the request, or nothing for a client
+    /// without credentials.
+    pub fn principal(&self) -> Option<&Principal> {
+        self.0.as_ref()
+    }
+
+    /// The id of the principal that sent the request, if one did.
+    pub fn id(&self) -> Option<i64> {
+        self.0.as_ref().map(|principal| principal.id)
+    }
+
+    /// Whether a global admin sent the request.
+    pub fn admin(&self) -> bool {
+        self.0.as_ref().is_some_and(|principal| principal.admin)
+    }
+}
+
+impl FromRequestParts<AppState> for Viewer {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Error> {
+        let principal = identify(parts, state).await?;
+        if principal.is_none() {
+            state.limits.anonymous(source(parts)?.0)?;
+        }
+        Ok(Self(principal))
+    }
+}
+
+/// The principal that a request comes from, as its credentials or the
+/// cookie of its session say, or nothing for a request with neither.
+async fn identify(parts: &mut Parts, state: &AppState) -> Result<Option<Principal>, Error> {
+    let AppState {
+        db,
+        managed,
+        limits,
+        token_uses,
+        cookies,
+        ..
+    } = state;
+    let Some(authorization) = parts.headers.get(AUTHORIZATION) else {
+        let Some(id) = cookies::read(&parts.headers, cookies.session()) else {
+            return Ok(None);
+        };
+        let principal = match SessionId::parse(id) {
+            Some(id) => sessions::principal(db, &id).await?,
+            None => None,
+        };
+        let Some(principal) = principal else {
+            let challenge = HeaderValue::from_static(CHALLENGE);
+            return Err(Error::new(
+                StatusCode::UNAUTHORIZED,
+                "the session is over: sign in again",
+            )
+            .with_header(WWW_AUTHENTICATE, challenge)
+            .with_header(SET_COOKIE, cookies.clear(cookies.session())?));
+        };
+        require_csrf_header(&parts.method, &parts.headers)?;
+        return Ok(Some(principal));
+    };
+    let authorization = authorization.to_str().unwrap_or_default();
+    let source = source(parts)?;
+    let principal = if let Some(token) = bearer(authorization) {
+        credentials::token_principal::<Error>(db, limits, token_uses, source, &token).await?
+    } else if let Some((user, password)) = credentials::basic(authorization) {
+        let principal = credentials::principal::<Error>(
+            db, managed, limits, token_uses, source, &user, &password,
+        );
+        principal.await?
+    } else {
+        None
+    };
+    principal.map(Some).ok_or_else(|| unauthorized(true))
+}
+
+fn source(parts: &Parts) -> Result<Source, Error> {
+    let source = parts.extensions.get::<Source>().copied();
+    Ok(source.context("the request has no source address")?)
 }
 
 /// Refuses a request that changes something and lacks the

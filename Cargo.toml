@@ -23,6 +23,7 @@ object_store = { version = "0.14", default-features = false, features = ["aws"] 
 percent-encoding = "2"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+rust-embed = "8"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"

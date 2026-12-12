@@ -8,6 +8,10 @@
 //! - `POST /auth/session` signs in with credentials: `{"token": "…"}`
 //!   with an access token, or `{"name": "…", "password": "…"}` with what
 //!   the token service takes, which is how a managed principal signs in.
+//! - `GET /auth/session` says who signed in, as
+//!   `{"principal": {…}}` with the principal as `/api/v1/principals/self`
+//!   has it, and as `{"principal": null}` without a session. A session
+//!   that is over is refused as the JSON API refuses it.
 //! - `DELETE /auth/session` signs out.
 //! - `GET /auth/oidc` sends the browser to the OIDC provider, which sends
 //!   it back to `GET /auth/oidc/callback`, and that to the path that
@@ -20,7 +24,7 @@ use axum::extract::{Extension, RawQuery, State};
 use axum::http::header::{LOCATION, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::get;
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -30,7 +34,7 @@ use url::form_urlencoded;
 
 use super::caller::{require_csrf_header, unauthorized};
 use super::input::Input;
-use super::{Error, cookies};
+use super::{Error, Viewer, cookies, principals};
 use crate::access::oidc::Pending;
 use crate::access::sessions::{self, SessionId};
 use crate::access::tokens::AccessToken;
@@ -50,7 +54,7 @@ const MAX_REFUSAL_LEN: usize = 200;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/methods", get(methods))
-        .route("/session", post(sign_in).delete(sign_out))
+        .route("/session", get(session).post(sign_in).delete(sign_out))
         .route("/oidc", get(begin))
         .route("/oidc/callback", get(callback))
 }
@@ -65,6 +69,20 @@ async fn methods(State(state): State<AppState>) -> Json<Methods> {
     Json(Methods {
         oidc: state.oidc.is_some(),
     })
+}
+
+/// Who signed in, as `GET /auth/session` answers.
+#[derive(Serialize)]
+struct Session {
+    principal: Option<principals::Principal>,
+}
+
+async fn session(State(state): State<AppState>, viewer: Viewer) -> Result<Json<Session>, Error> {
+    let principal = match viewer.id() {
+        Some(id) => principals::find(&state.db, id).await?,
+        None => None,
+    };
+    Ok(Json(Session { principal }))
 }
 
 /// The body of a request that signs in with credentials: a token alone,

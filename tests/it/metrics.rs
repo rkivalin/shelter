@@ -53,7 +53,13 @@ async fn serves_the_metrics_on_a_listener_of_their_own(db: PgPool) {
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(
+        !response
+            .text()
+            .await
+            .unwrap()
+            .contains("shelter_build_info")
+    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -88,7 +94,11 @@ async fn counts_requests_by_endpoint_method_and_status(db: PgPool) {
     assert_eq!(response.unwrap().status(), StatusCode::UNAUTHORIZED);
     let response = client().get(url("/api/v1/nothing-here")).send().await;
     assert_eq!(response.unwrap().status(), StatusCode::NOT_FOUND);
-    let response = client().get(url("/nothing-here")).send().await.unwrap();
+    let response = client()
+        .get(url("/_app/nothing-here"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let response = client().get(url("/healthz")).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -102,7 +112,8 @@ async fn counts_requests_by_endpoint_method_and_status(db: PgPool) {
         ("/v2/{*path}", "GET", 400, 1.0),
         ("/token", "GET", 200, 1.0),
         ("/api/v1/namespaces/{namespace}", "GET", 401, 1.0),
-        ("unmatched", "GET", 404, 2.0),
+        ("unmatched", "GET", 404, 1.0),
+        ("/{*path}", "GET", 404, 1.0),
     ] {
         assert_eq!(
             requests(&metrics, endpoint, method, status),
@@ -111,7 +122,7 @@ async fn counts_requests_by_endpoint_method_and_status(db: PgPool) {
         );
     }
     let counted = |line: &&str| line.starts_with("shelter_http_requests_total{");
-    assert_eq!(metrics.lines().filter(counted).count(), 8, "{metrics}");
+    assert_eq!(metrics.lines().filter(counted).count(), 9, "{metrics}");
 }
 
 #[sqlx::test(migrations = false)]

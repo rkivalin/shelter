@@ -1,0 +1,69 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT manifests.digest, manifests.media_type, manifests.artifact_type,\n                  CASE WHEN manifests.media_type = ANY($3) AND manifests.size <= $4\n                       THEN manifests.raw END AS raw,\n                  (SELECT COALESCE(sum(blobs.size), 0) FROM blobs\n                   WHERE blobs.digest IN (\n                       SELECT used.blob FROM manifest_blobs AS used\n                       WHERE used.repo_id = manifests.repo_id\n                         AND used.manifest = manifests.digest\n                       UNION\n                       SELECT used.blob\n                       FROM manifest_children AS listed\n                       JOIN manifest_blobs AS used\n                         ON used.repo_id = listed.repo_id AND used.manifest = listed.child\n                       WHERE listed.repo_id = manifests.repo_id\n                         AND listed.parent = manifests.digest\n                   ))::bigint AS \"blob_size!\"\n           FROM manifests\n           WHERE manifests.repo_id = $1 AND manifests.digest = ANY($2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "digest",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "manifests",
+            "name": "digest"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "media_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "manifests",
+            "name": "media_type"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "artifact_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "manifests",
+            "name": "artifact_type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "raw",
+        "type_info": "Bytea",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "blob_size!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "e723c207821fc4cdbf5f886a0cb9d065fa22dd8c78bbc8a759f7e198e520d99c"
+}

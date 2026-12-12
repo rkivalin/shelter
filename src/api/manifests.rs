@@ -58,6 +58,15 @@ const MEDIA_TYPES: [(&str, Shape); 4] = [
     ),
 ];
 
+/// The media types of the manifests that list other manifests: an OCI
+/// image index and a Docker manifest list.
+pub fn index_types() -> impl Iterator<Item = &'static str> {
+    let indexes = MEDIA_TYPES
+        .iter()
+        .filter(|(_, shape)| *shape == Shape::Index);
+    indexes.map(|&(media_type, _)| media_type)
+}
+
 /// The media types of the layers that clients fetch from the URLs in their
 /// descriptors, and may not have pushed.
 const FOREIGN_LAYERS: [&str; 4] = [

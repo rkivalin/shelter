@@ -177,6 +177,16 @@ pub enum Reference {
     Digest(Digest),
 }
 
+impl Reference {
+    /// Takes a digest, which has a `:`, or else a tag.
+    pub fn parse(reference: &str) -> Option<Self> {
+        match reference.contains(':') {
+            true => Digest::parse(reference).map(Self::Digest),
+            false => Tag::parse(reference).map(Self::Tag),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,6 +265,22 @@ mod tests {
             &format!(" {sha256}"),
         ] {
             assert_eq!(Digest::parse(digest), None, "{digest}");
+        }
+    }
+
+    #[test]
+    fn takes_a_digest_or_a_tag_as_a_reference() {
+        let digest = format!("sha256:{}", "0123456789abcdef".repeat(4));
+        assert_eq!(
+            Reference::parse(&digest),
+            Some(Reference::Digest(Digest::parse(&digest).unwrap()))
+        );
+        assert_eq!(
+            Reference::parse("v1.2"),
+            Some(Reference::Tag(Tag::parse("v1.2").unwrap()))
+        );
+        for reference in ["", "a:b", "sha256:00", "-a", "a/b"] {
+            assert_eq!(Reference::parse(reference), None, "{reference}");
         }
     }
 

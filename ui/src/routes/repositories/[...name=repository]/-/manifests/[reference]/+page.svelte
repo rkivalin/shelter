@@ -1,0 +1,343 @@
+<script lang="ts">
+	import ChartConfig from '#lib/components/ChartConfig.svelte';
+	import Command from '#lib/components/Command.svelte';
+	import Copy from '#lib/components/Copy.svelte';
+	import ImageConfig from '#lib/components/ImageConfig.svelte';
+	import Time from '#lib/components/Time.svelte';
+	import { attestationOf } from '#lib/document.js';
+	import {
+		formatSize,
+		formatTime,
+		isIndex,
+		kindOf,
+		layerFormat,
+		platformName,
+		pullCommands,
+		referrerLabel,
+		sentence,
+		shortDigest
+	} from '#lib/format.js';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+
+	let repository = $derived(data.repository);
+	let manifest = $derived(data.manifest);
+	let document = $derived(data.document);
+	let path = $derived(`/repositories/${repository.name}`);
+	let kind = $derived(kindOf(manifest.media_type, manifest.artifact_type));
+	let index = $derived(isIndex(manifest.media_type));
+	let commands = $derived(
+		pullCommands(
+			repository.registry,
+			repository.name,
+			{
+				mediaType: manifest.media_type,
+				artifactType: manifest.artifact_type,
+				digest: manifest.digest
+			},
+			data.tag
+		)
+	);
+	let listed = $derived(
+		document.manifests.map((entry) => ({
+			entry,
+			child: manifest.children.find((child) => child.digest === entry.digest) ?? null,
+			platform: platformName(entry.platform),
+			attests: attestationOf(entry)
+		}))
+	);
+	let layersSize = $derived(document.layers.reduce((sum, layer) => sum + (layer.size ?? 0), 0));
+	let annotations = $derived(Object.entries(document.annotations));
+	let raw = $derived(JSON.stringify(manifest.manifest, null, 2));
+</script>
+
+<svelte:head>
+	<title
+		>{repository.name}{data.tag === null ? `@${shortDigest(manifest.digest)}` : `:${data.tag}`} · shelter</title
+	>
+</svelte:head>
+
+<div class="crumbs">
+	<a href="/">Repositories</a> / <a href={path}>{repository.name}</a>
+</div>
+<div class="title">
+	<h1>
+		{#if data.tag === null}
+			{repository.name}<span class="muted">@{shortDigest(manifest.digest)}</span>
+		{:else}
+			{repository.name}<span class="muted">:</span>{data.tag}
+		{/if}
+	</h1>
+	<span class="chip strong">{kind}</span>
+</div>
+
+<section>
+	<h2>Pull</h2>
+	{#each commands as command (command)}
+		<Command {command} />
+	{/each}
+</section>
+
+<section>
+	<h2>Details</h2>
+	<dl class="facts">
+		<dt>Digest</dt>
+		<dd class="digest">
+			<span class="mono">{manifest.digest}</span>
+			<Copy text={manifest.digest} />
+		</dd>
+		<dt>Pushed</dt>
+		<dd>
+			<Time at={manifest.pushed_at} /> <span class="muted">({formatTime(manifest.pushed_at)})</span>
+		</dd>
+		<dt>Size</dt>
+		<dd>
+			{formatSize(manifest.blob_size)}
+			<span class="muted">
+				{index ? 'in the blobs of its manifests in this repository' : 'in its blobs'}
+			</span>
+		</dd>
+		<dt>Media type</dt>
+		<dd class="mono">{manifest.media_type}</dd>
+		{#if manifest.artifact_type && kind !== 'image'}
+			<dt>Artifact type</dt>
+			<dd class="mono">{manifest.artifact_type}</dd>
+		{/if}
+		{#if manifest.subject}
+			<dt>Refers to</dt>
+			<dd class="mono">
+				<a href={`${path}/-/manifests/${manifest.subject}`} title={manifest.subject}>
+					{shortDigest(manifest.subject)}
+				</a>
+			</dd>
+		{/if}
+		{#if manifest.tags.length > 0}
+			<dt>Tags</dt>
+			<dd class="chips">
+				{#each manifest.tags as tag (tag)}
+					<a class="chip" href={`${path}/-/manifests/${tag}`}>{tag}</a>
+				{/each}
+			</dd>
+		{/if}
+		{#if manifest.indexes.length > 0}
+			<dt>Listed in</dt>
+			<dd class="chips mono">
+				{#each manifest.indexes as listing (listing)}
+					<a href={`${path}/-/manifests/${listing}`} title={listing}>{shortDigest(listing)}</a>
+				{/each}
+			</dd>
+		{/if}
+	</dl>
+</section>
+
+{#if index}
+	<section>
+		<h2>Manifests</h2>
+		<div class="scroll">
+			<table class="table">
+				<thead>
+					<tr>
+						<th>Platform</th>
+						<th>Kind</th>
+						<th>Digest</th>
+						<th class="number">Size</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each listed as { entry, child, platform, attests }, position (position)}
+						<tr>
+							<td class="mono">
+								{#if attests !== null}
+									<span class="muted">attestation</span>
+									{#if attests !== ''}
+										of <a href={`${path}/-/manifests/${attests}`} title={attests}>
+											{shortDigest(attests)}
+										</a>
+									{/if}
+								{:else}
+									{platform ?? '—'}
+								{/if}
+							</td>
+							<td>
+								<span class="chip">
+									{attests === null
+										? kindOf(entry.mediaType ?? child?.media_type ?? '', entry.artifactType)
+										: 'attestation'}
+								</span>
+							</td>
+							<td class="mono">
+								{#if child}
+									<a href={`${path}/-/manifests/${entry.digest}`} title={entry.digest}>
+										{shortDigest(entry.digest)}
+									</a>
+								{:else}
+									<span title={entry.digest}>{shortDigest(entry.digest)}</span>
+								{/if}
+							</td>
+							<td class="number">
+								{#if child}
+									{formatSize(child.blob_size)}
+								{:else}
+									<span class="muted">not in this repository</span>
+								{/if}
+							</td>
+						</tr>
+					{:else}
+						<tr><td colspan="4" class="muted">The index lists no manifest.</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	</section>
+{:else}
+	{#if data.config !== null}
+		<section>
+			<h2>{kind === 'Helm chart' ? 'Chart' : kind === 'image' ? 'Image' : 'Config'}</h2>
+			{#await data.config}
+				<p class="muted">Loading the config…</p>
+			{:then config}
+				{#if 'missing' in config}
+					<p class="muted">{sentence(config.missing)}</p>
+				{:else if kind === 'image'}
+					<ImageConfig value={config.value} />
+				{:else if kind === 'Helm chart'}
+					<ChartConfig value={config.value} />
+				{:else}
+					<pre>{JSON.stringify(config.value, null, 2)}</pre>
+				{/if}
+			{/await}
+		</section>
+	{/if}
+
+	<section>
+		<h2>
+			{document.layers.length === 1 ? '1 layer' : `${document.layers.length} layers`}
+			<span class="muted total">{formatSize(layersSize)}</span>
+		</h2>
+		{#if document.layers.length > 0}
+			<div class="scroll">
+				<table class="table">
+					<thead>
+						<tr>
+							<th class="number">#</th>
+							<th>Digest</th>
+							<th>Format</th>
+							<th class="number">Size</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each document.layers as layer, position (position)}
+							<tr>
+								<td class="number muted">{position + 1}</td>
+								<td class="mono" title={layer.digest}>{shortDigest(layer.digest)}</td>
+								<td class="mono muted" title={layer.mediaType}>{layerFormat(layer.mediaType)}</td>
+								<td class="number">{layer.size === null ? '—' : formatSize(layer.size)}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{/if}
+	</section>
+{/if}
+
+{#if annotations.length > 0}
+	<section>
+		<h2>Annotations</h2>
+		<dl class="facts">
+			{#each annotations as [key, annotation] (key)}
+				<dt class="mono">{key}</dt>
+				<dd>{annotation}</dd>
+			{/each}
+		</dl>
+	</section>
+{/if}
+
+<section>
+	<h2>Referrers</h2>
+	{#if manifest.referrers.length === 0}
+		<p class="muted">Nothing in this repository refers to this manifest.</p>
+	{:else}
+		<div class="scroll">
+			<table class="table">
+				<thead>
+					<tr>
+						<th>Kind</th>
+						<th>Digest</th>
+						<th class="number">Size</th>
+						<th>Pushed</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each manifest.referrers as referrer (referrer.digest)}
+						<tr>
+							<td>
+								<span class="chip" title={referrer.artifact_type ?? referrer.media_type}>
+									{referrerLabel(referrer.artifact_type, 1)}
+								</span>
+								{#if referrer.annotations}
+									{#each Object.entries(referrer.annotations).slice(0, 3) as [key, annotation] (key)}
+										<div class="annotation muted">
+											<span class="mono">{key}</span>: {annotation}
+										</div>
+									{/each}
+								{/if}
+							</td>
+							<td class="mono">
+								<a href={`${path}/-/manifests/${referrer.digest}`} title={referrer.digest}>
+									{shortDigest(referrer.digest)}
+								</a>
+							</td>
+							<td class="number">{formatSize(referrer.size)}</td>
+							<td class="muted"><Time at={referrer.pushed_at} /></td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{/if}
+</section>
+
+<section>
+	<details>
+		<summary>The manifest as JSON ({formatSize(manifest.size)})</summary>
+		<pre>{raw}</pre>
+	</details>
+</section>
+
+<style>
+	.title {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.6rem;
+	}
+
+	section {
+		margin-top: 0.5rem;
+	}
+
+	.digest {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+
+	.digest .mono {
+		overflow-wrap: anywhere;
+	}
+
+	.total {
+		font-weight: 400;
+		font-size: 0.9rem;
+		margin-left: 0.4rem;
+	}
+
+	.annotation {
+		font-size: 0.8rem;
+		margin-top: 0.2rem;
+		overflow-wrap: anywhere;
+	}
+</style>

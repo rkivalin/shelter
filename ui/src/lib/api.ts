@@ -1,0 +1,97 @@
+import { error, redirect } from '@sveltejs/kit';
+
+/** What the load of who the viewer is depends on, to be run again. */
+export const VIEWER = 'shelter:viewer';
+
+/** A request to the JSON API that failed, with the message it answered. */
+export class ApiError extends Error {
+	constructor(
+		readonly status: number,
+		message: string
+	) {
+		super(message);
+	}
+}
+
+/**
+ * Sends a request to the JSON API and returns the JSON of the answer, or
+ * nothing when it has none. A request that changes something carries the
+ * header that shelter asks a browser for, which no other site can make it
+ * send. A failure throws an {@link ApiError}.
+ */
+export async function api<T>(
+	fetcher: typeof fetch,
+	path: string,
+	init: RequestInit = {}
+): Promise<T> {
+	const method = init.method ?? 'GET';
+	const headers = new Headers(init.headers);
+	headers.set('Accept', 'application/json');
+	if (method !== 'GET' && method !== 'HEAD') {
+		headers.set('X-Shelter-CSRF', '1');
+	}
+	if (typeof init.body === 'string') {
+		headers.set('Content-Type', 'application/json');
+	}
+	const response = await fetcher(path, { ...init, method, headers, credentials: 'same-origin' });
+	if (!response.ok) {
+		throw new ApiError(response.status, await message(response));
+	}
+	if (response.status === 204) {
+		return undefined as T;
+	}
+	return (await response.json()) as T;
+}
+
+async function message(response: Response): Promise<string> {
+	try {
+		const body: unknown = await response.json();
+		if (typeof body === 'object' && body !== null && 'error' in body) {
+			const error = (body as { error: unknown }).error;
+			if (typeof error === 'string') {
+				return error;
+			}
+		}
+	} catch {
+		// The answer has no message of its own, as one from a proxy.
+	}
+	return response.statusText || `the request failed with ${response.status}`;
+}
+
+/** The path of the sign-in page that leads back to `url` once it is done. */
+export function signInPath(url: { pathname: string; search: string }): string {
+	const back = url.pathname + url.search;
+	return back === '/' ? '/sign-in' : `/sign-in?return_to=${encodeURIComponent(back)}`;
+}
+
+/**
+ * Whether `path` leads to a page of the UI and to nowhere else, as shelter
+ * checks the path it returns to after a sign-in.
+ */
+export function isLocal(path: string): boolean {
+	return (
+		path.startsWith('/') &&
+		!path.startsWith('//') &&
+		!path.includes('\\') &&
+		![...path].some((c) => c < ' ' || (c >= '\x7f' && c <= '\x9f'))
+	);
+}
+
+/**
+ * {@link api} for the `load` of a page at `url`: a session that is over
+ * sends the browser to sign in again, and any other failure shows as the
+ * error of the page.
+ */
+export async function read<T>(fetcher: typeof fetch, path: string, url: URL): Promise<T> {
+	try {
+		return await api<T>(fetcher, path);
+	} catch (err) {
+		if (err instanceof ApiError) {
+			if (err.status === 401) {
+				redirect(303, signInPath(url));
+			}
+			error(err.status, err.message);
+		}
+		throw err;
+	}
+}

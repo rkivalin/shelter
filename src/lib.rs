@@ -16,4 +16,5 @@ pub mod server;
 pub mod source;
 pub mod storage;
 pub mod token;
+pub mod ui;
 pub mod web;

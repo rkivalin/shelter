@@ -185,11 +185,21 @@ async fn answers_what_the_api_reads_on_a_standby(db: PgPool) {
     let primary = TestServer::start(&db).await;
     let ci = robot(&db, "ci", false).await;
     let secret = token(&db, &ci, None).await;
+    let manifest = image_in(&primary, REPO, 1).await;
+    push(&primary, REPO, "latest", &manifest).await;
     standby(&db).await;
     let server = TestServer::serve(standby_config(&db)).await;
     let url = |path: &str| format!("{}/api/v1/{path}", server.url);
 
-    for path in ["namespaces", "principals", "namespaces/1/retention"] {
+    for path in [
+        "namespaces",
+        "principals",
+        "namespaces/1/retention",
+        "repositories",
+        "repositories/library/app",
+        "repositories/library/app/-/tags",
+        "repositories/library/app/-/manifests/latest",
+    ] {
         let request = client().get(url(path));
         let request = request.basic_auth(ADMIN, Some(ADMIN_PASSWORD));
         let response = request.send().await.unwrap();
@@ -199,6 +209,7 @@ async fn answers_what_the_api_reads_on_a_standby(db: PgPool) {
     let response = request.bearer_auth(secret.expose()).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(json(response).await["tokens"].as_array().unwrap().len(), 1);
+    common::sweep(&db).await;
     drop(primary);
 }
 
