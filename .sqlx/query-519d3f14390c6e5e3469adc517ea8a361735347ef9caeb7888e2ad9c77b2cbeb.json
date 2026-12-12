@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT FROM tags WHERE name = 'v1' FOR UPDATE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "519d3f14390c6e5e3469adc517ea8a361735347ef9caeb7888e2ad9c77b2cbeb"
+}

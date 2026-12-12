@@ -718,7 +718,8 @@ any more. It works in the database first and touches the object store last:
    `orphaned_at = now()`. A marked link that is used again is unmarked.
 2. **Unlink.** Links marked for longer than `gc_grace` (default 6h) are
    deleted. GC first locks the candidates with `FOR UPDATE SKIP LOCKED`, then
-   deletes those that are still unused in a second statement.
+   deletes those that are still marked and still unused in a second
+   statement.
 3. **Delete blobs.** `blobs` rows with no link left are deleted the same
    two-step way, and in that transaction their `storage_key` goes into
    `deletions`.
@@ -730,9 +731,20 @@ any more. It works in the database first and touches the object store last:
    the mistake is logged.
 
 GC also removes repositories that are empty (no manifests, no blob links, no
-upload sessions) and haven't been pushed to for `gc_grace`. The push that
-counts is that of a manifest: `last_push_at` is the time of the last one,
-or of the repository's creation.
+upload sessions) and haven't been pushed to for `gc_grace`, the same
+two-step way. The push that counts is that of a manifest: `last_push_at` is
+the time of the last one, or of the repository's creation.
+
+Every instance runs a pass an hour. Passes may overlap: one of them marks at
+a time, and the other steps pass over what another pass has locked. Those
+steps work in batches of 1000 rows, each in a transaction of its own, so a
+pass with much to remove holds no lock for long. `gc_grace` is set in the
+config file as a whole number of `s`, `m`, `h` or `d`, as in `"90m"` or
+`"2d"`.
+
+GC appends nothing to `events`, and a pass logs how much it removed. What
+it removes was either never part of an image or lost its last use to a
+delete that is in the history already.
 
 The grace period runs from the moment a link was seen unused, not from the
 blob's age. And a pusher that finds a blob already present resets it: a
@@ -760,6 +772,11 @@ Races, and why they're safe:
   one level down, on `repo_blobs → blobs`. The request either locks the row
   first, and GC skips it, or loses and carries on as if the blob didn't
   exist: a mount opens a session, an upload keeps its own object.
+- **Push to an empty repository while GC removes it.** Again the same
+  shape, on the `repos` row. A manifest `PUT` updates the row first, and a
+  new upload session or a mount locks it. GC skips a repository that a push
+  holds. A push that comes later waits for GC, finds the repository gone
+  and creates it anew.
 - **Object deleted from the store while a `GET` streams it.** This can't
   happen to a live blob: objects are deleted only after their row is gone,
   and a row is only removed once nothing links to it.
@@ -830,6 +847,7 @@ trusted_proxies = ["127.0.0.1/32"]      # optional: who names the client address
 proxy_protocol = false                  # optional: they name it in a PROXY protocol header
 max_concurrent_uploads = 16             # optional, §5.4
 anonymous_requests_per_minute = 3000    # optional, §7.4
+gc_grace = "6h"                         # optional, §8.2
 
 [database]
 url_file = "/etc/shelter/database-url"

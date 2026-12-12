@@ -10,8 +10,8 @@ use shelter::storage::{Key, MIN_PART_SIZE};
 use sqlx::{PgConnection, PgPool};
 
 use crate::common::{
-    TestServer, content, dev_config, dev_store, events, failure, held_up, push_blob as push,
-    sha256, sha512, sweep,
+    TestServer, content, dev_config, dev_store, events, failure, held_up, marked,
+    push_blob as push, sha256, sha512, sweep,
 };
 
 const REPO: &str = "library/app";
@@ -27,21 +27,6 @@ async fn get_range(server: &TestServer, repo: &str, digest: &str, range: &str) -
     let url = format!("{}/v2/{repo}/blobs/{digest}", server.url);
     let request = server.client().get(url).header(RANGE, range);
     request.send().await.unwrap()
-}
-
-/// Whether garbage collection has marked the blob in repository `repo`, or
-/// nothing if the repository doesn't have the blob.
-async fn marked(db: &PgPool, repo: &str, digest: &str) -> Option<bool> {
-    sqlx::query_scalar!(
-        r#"SELECT repo_blobs.orphaned_at IS NOT NULL AS "marked!"
-           FROM repo_blobs JOIN repos ON repos.id = repo_blobs.repo_id
-           WHERE repos.name = $1 AND repo_blobs.digest = $2"#,
-        repo,
-        digest
-    )
-    .fetch_optional(db)
-    .await
-    .unwrap()
 }
 
 /// Pushes an image manifest of blobs `config` and `layer` to repository

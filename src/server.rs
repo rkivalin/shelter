@@ -31,6 +31,7 @@ use crate::api;
 use crate::config::Config;
 use crate::db;
 use crate::deletions;
+use crate::gc;
 use crate::name::RepoName;
 use crate::source::{Proxies, Source};
 use crate::storage::Store;
@@ -69,6 +70,7 @@ pub struct Server {
     listener: Listener,
     router: Router,
     state: AppState,
+    gc_grace: Duration,
 }
 
 impl Server {
@@ -103,6 +105,7 @@ impl Server {
             listener: Listener::new(listener, announced),
             router: router(state.clone()),
             state,
+            gc_grace: config.gc_grace,
         })
     }
 
@@ -119,10 +122,12 @@ impl Server {
     /// Serves requests until `shutdown` completes. Then it stops accepting
     /// connections and returns once the requests in flight have finished, or
     /// after [`SHUTDOWN_DEADLINE`] if they haven't. Until it returns, it
-    /// also deletes the objects that the deletion queue names.
+    /// also collects garbage and deletes the objects that the deletion
+    /// queue names.
     pub async fn run(self, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<()> {
         let AppState { db, store, .. } = self.state;
         let mut jobs = JoinSet::new();
+        jobs.spawn(gc::run(db.clone(), self.gc_grace, gc::INTERVAL));
         jobs.spawn(deletions::run(db, store, deletions::INTERVAL));
         serve(self.listener, self.router, shutdown, SHUTDOWN_DEADLINE).await
     }

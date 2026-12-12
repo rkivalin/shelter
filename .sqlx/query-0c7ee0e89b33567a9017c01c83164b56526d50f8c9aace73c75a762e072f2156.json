@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE repos SET last_push_at = last_push_at - $1::text::interval",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0c7ee0e89b33567a9017c01c83164b56526d50f8c9aace73c75a762e072f2156"
+}

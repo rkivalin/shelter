@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO repos (name, namespace_id)\n         SELECT 'library/app' || number, $2 FROM generate_series(1, $1) AS number",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "410d7b49d04504be046f14514fd375d4189a6a926b4d760f4e90a32724044201"
+}

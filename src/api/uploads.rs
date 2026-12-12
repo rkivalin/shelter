@@ -169,7 +169,10 @@ async fn link(
                    FROM repo_blobs JOIN repos ON repos.id = repo_blobs.repo_id
                    WHERE repos.name = $2 AND repo_blobs.digest = $3
                ), target AS (
-                   SELECT id FROM repos WHERE name = $1
+                   -- The lock waits for garbage collection to be done
+                   -- with the repository, which is not there if it was
+                   -- removed.
+                   SELECT id FROM repos WHERE name = $1 FOR KEY SHARE
                ), linked AS (
                    INSERT INTO repo_blobs (repo_id, digest)
                    SELECT target.id, source.digest FROM target, source

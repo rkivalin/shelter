@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO uploads (repo_id, algorithm, hash_state)\n                 SELECT id, $2, $3 FROM repos WHERE name = $1\n                 RETURNING id",
+  "query": "INSERT INTO uploads (repo_id, algorithm, hash_state)\n                 SELECT id, $2, $3 FROM repos WHERE name = $1\n                 -- The lock waits for garbage collection to be done with\n                 -- the repository, which is not there if it was removed.\n                 FOR KEY SHARE\n                 RETURNING id",
   "describe": {
     "columns": [
       {
@@ -26,5 +26,5 @@
       false
     ]
   },
-  "hash": "feeb668035884c8e70542402bae8d647b547e9ad4798437ad0d2811998e1d264"
+  "hash": "88f7c7522683df6db399fe151cd1b890c576d865430b829b36d2ec7175cc3f1c"
 }

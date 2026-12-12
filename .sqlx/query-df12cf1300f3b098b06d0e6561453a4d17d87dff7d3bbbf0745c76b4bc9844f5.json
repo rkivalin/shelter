@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE repo_blobs SET orphaned_at = now()\n         WHERE orphaned_at IS NULL\n           AND NOT EXISTS (\n               SELECT FROM manifest_blobs\n               WHERE manifest_blobs.repo_id = repo_blobs.repo_id\n                 AND manifest_blobs.blob = repo_blobs.digest\n           )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "df12cf1300f3b098b06d0e6561453a4d17d87dff7d3bbbf0745c76b4bc9844f5"
+}

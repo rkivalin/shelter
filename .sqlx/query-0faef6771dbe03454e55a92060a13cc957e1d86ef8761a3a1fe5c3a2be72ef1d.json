@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM repos\n         WHERE id = ANY($1)\n           AND last_push_at <= now() - make_interval(secs => $2)\n           AND NOT EXISTS (SELECT FROM manifests WHERE manifests.repo_id = repos.id)\n           AND NOT EXISTS (SELECT FROM repo_blobs WHERE repo_blobs.repo_id = repos.id)\n           AND NOT EXISTS (SELECT FROM uploads WHERE uploads.repo_id = repos.id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0faef6771dbe03454e55a92060a13cc957e1d86ef8761a3a1fe5c3a2be72ef1d"
+}

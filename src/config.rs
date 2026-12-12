@@ -5,6 +5,7 @@ use std::fs;
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Deserializer, de};
@@ -21,6 +22,11 @@ const MIN_SECRET_LEN: usize = 32;
 const DEFAULT_MAX_CONCURRENT_UPLOADS: NonZeroU32 = NonZeroU32::new(16).unwrap();
 
 const DEFAULT_ANONYMOUS_REQUESTS_PER_MINUTE: NonZeroU32 = NonZeroU32::new(3000).unwrap();
+
+const DEFAULT_GC_GRACE: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// The longest time a setting can name: 100 years.
+const MAX_DURATION: Duration = Duration::from_secs(36500 * 24 * 60 * 60);
 
 /// The largest `part_size`. S3 takes parts of up to 5 GiB, and the last part
 /// of a blob can be almost `MIN_PART_SIZE` larger than `part_size`.
@@ -46,6 +52,10 @@ pub struct Config {
     /// The most requests without credentials that one source address may
     /// make in a minute.
     pub anonymous_requests_per_minute: u32,
+    /// How long garbage collection leaves a blob in a repository once it
+    /// has found that no manifest uses it, and an empty repository after
+    /// its last push.
+    pub gc_grace: Duration,
     /// The PostgreSQL database.
     pub database: Database,
     /// The object store that holds the blobs.
@@ -172,6 +182,7 @@ impl Config {
             proxy_protocol: file.proxy_protocol,
             max_concurrent_uploads: file.max_concurrent_uploads.get() as usize,
             anonymous_requests_per_minute: file.anonymous_requests_per_minute.get(),
+            gc_grace: file.gc_grace,
             database: Database {
                 url: Secret::new(url),
             },
@@ -242,6 +253,8 @@ struct ConfigFile {
     max_concurrent_uploads: NonZeroU32,
     #[serde(default = "default_anonymous_requests_per_minute")]
     anonymous_requests_per_minute: NonZeroU32,
+    #[serde(default = "default_gc_grace", deserialize_with = "duration")]
+    gc_grace: Duration,
     database: DatabaseSection,
     storage: StorageSection,
     auth: AuthSection,
@@ -285,6 +298,10 @@ fn default_max_concurrent_uploads() -> NonZeroU32 {
 
 fn default_anonymous_requests_per_minute() -> NonZeroU32 {
     DEFAULT_ANONYMOUS_REQUESTS_PER_MINUTE
+}
+
+fn default_gc_grace() -> Duration {
+    DEFAULT_GC_GRACE
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -348,6 +365,33 @@ fn parse_size(text: &str) -> Option<u64> {
         _ => return None,
     };
     number.parse::<u64>().ok()?.checked_mul(unit)
+}
+
+fn duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    let duration = parse_duration(&text).ok_or_else(|| {
+        de::Error::custom("expected a duration such as \"90m\", \"6h\" or \"2d\"")
+    })?;
+    if duration.is_zero() || duration > MAX_DURATION {
+        return Err(de::Error::custom("expected a duration from 1s to 36500d"));
+    }
+    Ok(duration)
+}
+
+/// Parses a whole number of `s`, `m`, `h` or `d`: seconds, minutes, hours
+/// or days.
+fn parse_duration(text: &str) -> Option<Duration> {
+    let digits = text.find(|c: char| !c.is_ascii_digit())?;
+    let (number, unit) = text.split_at(digits);
+    let unit: u64 = match unit.trim_start() {
+        "s" => 1,
+        "m" => 60,
+        "h" => 60 * 60,
+        "d" => 24 * 60 * 60,
+        _ => return None,
+    };
+    let seconds = number.parse::<u64>().ok()?.checked_mul(unit)?;
+    Some(Duration::from_secs(seconds))
 }
 
 #[cfg(test)]
@@ -417,6 +461,7 @@ mod tests {
         assert!(config.trusted_proxies.is_empty());
         assert!(!config.proxy_protocol);
         assert_eq!(config.anonymous_requests_per_minute, 3000);
+        assert_eq!(config.gc_grace, Duration::from_secs(6 * 60 * 60));
         assert_eq!(config.auth.secret.expose(), SECRET);
         assert!(config.auth.previous_secret.is_none());
         assert!(config.auth.principals_file.is_none());
@@ -529,6 +574,35 @@ mod tests {
         assert_eq!(limit("60000").unwrap(), 60_000);
         for value in ["0", "-1", "1.5", "\"600\""] {
             assert!(limit(value).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn reads_the_grace_period_of_garbage_collection() {
+        let grace = |value: &str| {
+            let config = format!("gc_grace = {value}\n{CONFIG}");
+            load(&dir(&config)).map(|config| config.gc_grace)
+        };
+        assert_eq!(grace("\"90s\"").unwrap(), Duration::from_secs(90));
+        assert_eq!(grace("\"30m\"").unwrap(), Duration::from_secs(30 * 60));
+        assert_eq!(grace("\"12 h\"").unwrap(), Duration::from_secs(12 * 3600));
+        assert_eq!(grace("\"2d\"").unwrap(), Duration::from_secs(2 * 86400));
+        assert_eq!(
+            grace("\"36500d\"").unwrap(),
+            Duration::from_secs(36500 * 86400)
+        );
+        for value in [
+            "\"0s\"",
+            "\"36501d\"",
+            "\"6\"",
+            "\"6H\"",
+            "\"1.5h\"",
+            "\"-6h\"",
+            "\"1h30m\"",
+            "\"\"",
+            "6",
+        ] {
+            assert!(grace(value).is_err(), "{value}");
         }
     }
 

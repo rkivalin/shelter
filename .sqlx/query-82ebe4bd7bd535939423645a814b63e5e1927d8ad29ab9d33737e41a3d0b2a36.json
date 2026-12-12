@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE repo_blobs SET orphaned_at = orphaned_at - $1::text::interval",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "82ebe4bd7bd535939423645a814b63e5e1927d8ad29ab9d33737e41a3d0b2a36"
+}

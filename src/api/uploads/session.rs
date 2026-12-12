@@ -78,6 +78,9 @@ impl Session {
             let id = sqlx::query_scalar!(
                 "INSERT INTO uploads (repo_id, algorithm, hash_state)
                  SELECT id, $2, $3 FROM repos WHERE name = $1
+                 -- The lock waits for garbage collection to be done with
+                 -- the repository, which is not there if it was removed.
+                 FOR KEY SHARE
                  RETURNING id",
                 name.as_str(),
                 algorithm.as_str(),

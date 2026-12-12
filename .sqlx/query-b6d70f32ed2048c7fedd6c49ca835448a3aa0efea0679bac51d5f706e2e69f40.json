@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO blobs (digest, size, storage_key)\n         SELECT 'sha256:' || lpad(to_hex(id), 64, '0'), 0, 'blobs/' || gen_random_uuid()\n         FROM repos",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b6d70f32ed2048c7fedd6c49ca835448a3aa0efea0679bac51d5f706e2e69f40"
+}

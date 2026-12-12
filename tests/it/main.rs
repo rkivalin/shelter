@@ -8,6 +8,7 @@ mod claims;
 mod common;
 mod db;
 mod deletions;
+mod gc;
 mod limits;
 mod lists;
 mod managed;

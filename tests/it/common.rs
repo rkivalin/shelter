@@ -397,6 +397,11 @@ pub fn next_page(response: &Response) -> Option<String> {
 
 /// Waits until a lock holds a statement of the server up.
 pub async fn held_up(db: &PgPool) {
+    all_held_up(db, 1).await;
+}
+
+/// Waits until locks hold `count` statements up.
+pub async fn all_held_up(db: &PgPool, count: i64) {
     let waiting = async {
         loop {
             let held_up = sqlx::query_scalar!(
@@ -406,7 +411,7 @@ pub async fn held_up(db: &PgPool) {
             .fetch_one(db)
             .await
             .unwrap();
-            if held_up > 0 {
+            if held_up >= count {
                 break;
             }
             sleep(Duration::from_millis(10)).await;
@@ -415,6 +420,21 @@ pub async fn held_up(db: &PgPool) {
     timeout(Duration::from_secs(10), waiting)
         .await
         .expect("no statement was held up by a lock");
+}
+
+/// Whether garbage collection has marked the blob in repository `repo`, or
+/// nothing if the repository doesn't have the blob.
+pub async fn marked(db: &PgPool, repo: &str, digest: &str) -> Option<bool> {
+    sqlx::query_scalar!(
+        r#"SELECT repo_blobs.orphaned_at IS NOT NULL AS "marked!"
+           FROM repo_blobs JOIN repos ON repos.id = repo_blobs.repo_id
+           WHERE repos.name = $1 AND repo_blobs.digest = $2"#,
+        repo,
+        digest
+    )
+    .fetch_optional(db)
+    .await
+    .unwrap()
 }
 
 /// Deletes from the bucket what the uploads to this database put there.
