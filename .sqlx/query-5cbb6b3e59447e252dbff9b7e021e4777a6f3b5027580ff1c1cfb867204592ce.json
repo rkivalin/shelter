@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH removed AS (\n                 DELETE FROM tags\n                 USING UNNEST($2::text[], $3::timestamptz[]) AS expired (name, pushed_at)\n                 WHERE tags.repo_id = $1\n                   AND tags.name = expired.name\n                   AND tags.pushed_at = expired.pushed_at\n                   AND EXISTS (\n                       SELECT FROM repos\n                       JOIN retention ON retention.namespace_id = repos.namespace_id\n                       WHERE repos.id = $1\n                         AND retention.namespace_id = $4\n                         AND retention.rules = $5\n                   )\n                 RETURNING tags.name, tags.manifest\n             )\n             INSERT INTO events (kind, repo, tag, digest, detail)\n             SELECT $6, $7, name, manifest, $8 FROM removed",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "TimestamptzArray",
+        "Int8",
+        "Jsonb",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5cbb6b3e59447e252dbff9b7e021e4777a6f3b5027580ff1c1cfb867204592ce"
+}

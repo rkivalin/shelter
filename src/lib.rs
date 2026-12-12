@@ -9,6 +9,7 @@ pub mod events;
 pub mod gc;
 pub mod hash;
 pub mod name;
+pub mod retention;
 pub mod scrub;
 pub mod server;
 pub mod source;

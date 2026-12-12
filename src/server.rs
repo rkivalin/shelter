@@ -34,6 +34,7 @@ use crate::db;
 use crate::deletions;
 use crate::gc;
 use crate::name::RepoName;
+use crate::retention;
 use crate::scrub;
 use crate::source::{Proxies, Source};
 use crate::storage::Store;
@@ -128,11 +129,13 @@ impl Server {
     /// Serves requests until `shutdown` completes. Then it stops accepting
     /// connections and returns once the requests in flight have finished, or
     /// after [`SHUTDOWN_DEADLINE`] if they haven't. Until it returns, it
-    /// also collects garbage, ends stale upload sessions, scrubs the
-    /// bucket and deletes the objects that the deletion queue names.
+    /// also applies the retention rules, collects garbage, ends stale
+    /// upload sessions, scrubs the bucket and deletes the objects that the
+    /// deletion queue names.
     pub async fn run(self, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<()> {
         let AppState { db, store, .. } = self.state;
         let mut jobs = JoinSet::new();
+        jobs.spawn(retention::run(db.clone(), retention::INTERVAL));
         jobs.spawn(gc::run(db.clone(), self.gc_grace, gc::INTERVAL));
         jobs.spawn(janitor::run(
             db.clone(),

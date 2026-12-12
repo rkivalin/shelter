@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pushed_at FROM tags WHERE name = 'pr-8'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pushed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tags",
+            "name": "pushed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4558c91b178a4036a6412e39470e8dbfcf80f766f4c1954ef1bdebdc7122a27a"
+}

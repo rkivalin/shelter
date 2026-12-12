@@ -40,6 +40,8 @@ pub enum Kind {
     TokenCreate,
     /// An access token was deleted.
     TokenDelete,
+    /// A namespace got retention rules, other ones than it had, or none.
+    RetentionSet,
 }
 
 impl Kind {
@@ -60,6 +62,7 @@ impl Kind {
             Self::PrincipalDelete => "principal.delete",
             Self::TokenCreate => "token.create",
             Self::TokenDelete => "token.delete",
+            Self::RetentionSet => "retention.set",
         }
     }
 }
@@ -91,9 +94,9 @@ pub async fn record(
 }
 
 /// Appends an event about an administrative change: one to a namespace, a
-/// grant, a principal or an access token. `actor` is the name of the
-/// principal who made the change, and `detail` a JSON object that names
-/// what changed and how, such as
+/// grant, a principal, an access token or the retention rules of a
+/// namespace. `actor` is the name of the principal who made the change,
+/// and `detail` a JSON object that names what changed and how, such as
 /// `{"namespace": "team/", "visibility": "public"}`. Do it in the
 /// transaction that makes the change.
 pub async fn record_change(

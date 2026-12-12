@@ -30,15 +30,17 @@ it in the same commit when a decision changes.
   file, the bearer tokens of the token service and the limits on failed
   logins and anonymous requests in `access/`. `token.rs` serves that token
   service at `/token`. `web.rs` serves the JSON API under `/api/v1/`,
-  which manages namespaces, grants, principals and access tokens, with a
-  file for each of them in `web/`. `hash.rs` computes a digest over
-  several requests. `storage.rs` reads, writes and lists the objects in
-  the bucket, `gc.rs` removes the blobs and the repositories that nothing
-  uses, `scrub.rs` compares the bucket with the database, and
-  `deletions.rs` has the queue of objects to delete and the worker that
-  drains it. The janitor that ends stale upload sessions is with the
-  uploads, in `api/uploads/`. `events.rs` appends to the history of what
-  was pushed and deleted.
+  which manages namespaces, grants, retention rules, principals and access
+  tokens, with a file for each of them in `web/`. `hash.rs` computes a
+  digest over several requests. `storage.rs` reads, writes and lists the
+  objects in the bucket, `retention.rs` has the retention rules of a
+  namespace and deletes the tags and the manifests that they don't keep,
+  `gc.rs` removes the blobs and the repositories that nothing uses,
+  `scrub.rs` compares the bucket with the database, and `deletions.rs` has
+  the queue of objects to delete and the worker that drains it. The
+  janitor that ends stale upload sessions is with the uploads, in
+  `api/uploads/`. `events.rs` appends to the history of what was pushed
+  and deleted.
 - `migrations/` holds the database schema as sqlx migrations. They are
   embedded in the binary and applied when shelter starts.
 - `tests/it/` holds the integration tests, built as one binary. Its

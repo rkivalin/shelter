@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO manifests (repo_id, digest, media_type, raw, pushed_at)\n         SELECT repos.id, 'sha256:' || lpad(to_hex(number), 64, '0'), $2, '{}',\n                now() - interval '2 days' - number * interval '1 second'\n         FROM repos\n         JOIN generate_series(1, $1) AS number ON repos.name = 'library/app1' OR number <= 2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d46e5936c3326e98425764a8ce4695a693f162410b55cc2208e691f4b43bdc9a"
+}

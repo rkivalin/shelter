@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE manifests SET pushed_at = pushed_at - $1::text::interval",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4c52eefaa4e39413a73d18208e00ae7f774a05cd2f19ea22bc7bf577235c6140"
+}

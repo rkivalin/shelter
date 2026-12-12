@@ -1,6 +1,6 @@
 //! The JSON API under `/api/v1/`, which the UI and automation manage the
-//! registry with: its namespaces and their grants, its principals and
-//! their access tokens.
+//! registry with: its namespaces with their grants and retention rules,
+//! its principals and their access tokens.
 //!
 //! A request carries the credentials of a principal: see [`Caller`]. A
 //! global admin may do everything, the admin of a namespace what concerns
@@ -21,6 +21,7 @@ mod grants;
 mod input;
 mod namespaces;
 mod principals;
+mod retention;
 mod tokens;
 
 use axum::Router;
@@ -28,7 +29,7 @@ use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::map_response;
 use axum::response::Response;
-use axum::routing::{delete, get, put};
+use axum::routing::{delete, get, post, put};
 
 pub use self::caller::Caller;
 pub use self::error::Error;
@@ -52,6 +53,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/namespaces/{namespace}/grants/{principal}",
             put(grants::set).delete(grants::delete),
+        )
+        .route(
+            "/namespaces/{namespace}/retention",
+            get(retention::read).put(retention::set),
+        )
+        .route(
+            "/namespaces/{namespace}/retention/dry-run",
+            post(retention::dry_run),
         )
         .route(
             "/principals",

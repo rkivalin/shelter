@@ -1,5 +1,6 @@
 //! What the schema guarantees by itself, whatever the code above it does.
 
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::error::ErrorKind::{self, CheckViolation, ForeignKeyViolation, UniqueViolation};
 use sqlx::postgres::PgQueryResult;
@@ -653,5 +654,48 @@ async fn deletes_grants_with_their_namespace(db: PgPool) -> sqlx::Result<()> {
 
     delete_namespace(&db, namespace).await?;
     assert_eq!(credentials(&db).await?, (1, 1));
+    Ok(())
+}
+
+async fn insert_rules(db: &PgPool, namespace: i64, rules: Value) -> Outcome {
+    sqlx::query!(
+        "INSERT INTO retention (namespace_id, rules) VALUES ($1, $2)",
+        namespace,
+        rules
+    )
+    .execute(db)
+    .await
+}
+
+#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
+async fn keeps_one_object_of_retention_rules_for_a_namespace(db: PgPool) -> sqlx::Result<()> {
+    let namespace = insert_namespace(&db, "library/").await?;
+    let other = insert_namespace(&db, "").await?;
+
+    for rules in [json!([]), json!("keep"), json!(null)] {
+        assert_violates(
+            insert_rules(&db, namespace, rules).await,
+            CheckViolation,
+            "retention_rules_check",
+        );
+    }
+    insert_rules(&db, namespace, json!({})).await?;
+    insert_rules(&db, other, json!({"delete_untagged_after": "24h"})).await?;
+    assert_violates(
+        insert_rules(&db, namespace, json!({})).await,
+        UniqueViolation,
+        "retention_pkey",
+    );
+    assert_violates(
+        insert_rules(&db, 0, json!({})).await,
+        ForeignKeyViolation,
+        "retention_namespace_id_fkey",
+    );
+
+    delete_namespace(&db, namespace).await?;
+    let left = sqlx::query_scalar!("SELECT namespace_id FROM retention")
+        .fetch_all(&db)
+        .await?;
+    assert_eq!(left, [other]);
     Ok(())
 }

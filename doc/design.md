@@ -170,7 +170,8 @@ Notes:
 - **A repository keeps its namespace.** `repos.namespace_id` is a
   reference of the same kind: a namespace can't go while a repository
   names it (§7.2). What belongs to a namespace or a principal goes with
-  it: a namespace's grants, and a principal's tokens and grants.
+  it: a namespace's grants and retention rules, and a principal's tokens
+  and grants.
 - **Names sort by bytes.** `repos.name` and `tags.name` use the `C`
   collation. Byte order is what the reference implementation produces for
   tag lists and one of the two orders the spec allows, and it makes
@@ -189,8 +190,10 @@ Notes:
   the history of a tag is complete, and a manifest pushed by digest alone
   appends none. A manifest or a blob deleted through the API appends one
   too (`manifest.delete`, `blob.delete`). The actor is the name of the
-  principal whose token allowed the change. An administrative change is
-  named after what it changed, as in `namespace.create`, `grant.set`,
+  principal whose token allowed the change. What retention deletes appends
+  the rows of a delete through the API, with no actor and a `detail` that
+  names retention (§8.1). An administrative change is named after what it
+  changed, as in `namespace.create`, `grant.set`, `retention.set`,
   `principal.update` or `token.delete`, and `detail` says which one and
   how. A token itself is never part of an event.
 
@@ -705,18 +708,69 @@ A rule keeps the tags of a repository that match its pattern and meet every
 condition it sets. `most_recent` counts among the matching tags, and both
 conditions go by when the tag was last pushed. Patterns are regular
 expressions that match anywhere in the tag, so anchor them; the engine is
-linear-time, so a pattern can't stall the job.
+linear-time, so a pattern can't stall the job. It has no look-around and
+no backreferences. A tag is ASCII, and so are the classes of a pattern:
+`\d` is `[0-9]` and `\w` is `[0-9A-Za-z_]`. The durations are spelled
+like `gc_grace` (§8.2).
 
 A tag survives if any rule keeps it. A namespace with no retention rules
-keeps everything. The job runs hourly:
+keeps everything, and both members are optional: without `keep` no tag is
+deleted, and without `delete_untagged_after` no manifest. A `keep` with no
+rule in it would keep no tag at all, and is refused. So are more than 100
+rules, a pattern of more than 1000 bytes and one that is too large once it
+is compiled.
 
-- It deletes the tags that no rule keeps and records each in `events`.
-- It deletes untagged manifests that are older than `delete_untagged_after`
-  and aren't listed by an index in the same repo.
+The rules of a namespace are for the repositories that belong to it
+(§7.2). A namespace inside it has rules of its own or none. So a new
+namespace takes its repositories out from under the rules they had, and
+the repositories of a deleted one come under the rules of the namespace
+that takes them.
+
+The job runs hourly in every instance, for each repository of a namespace
+with rules:
+
+- It deletes the tags that no rule keeps.
+- It deletes the manifests that no tag names, that were last pushed longer
+  ago than `delete_untagged_after` and that aren't listed by an index in
+  the same repo.
 - A referrer manifest (one with `subject`) is kept for as long as its subject
-  is.
+  is: while the repository has the subject.
+- What a deleted manifest kept goes in the same pass, if it is old enough
+  itself: the children of an index, the referrers of a subject.
 
-The UI offers a dry run that shows which tags a rule set would delete.
+Each deletion is recorded in `events` as a delete through the API is, as
+`tag.delete` or `manifest.delete`. It has no actor, and its `detail` says
+whose rules it was: `{"by": "retention", "namespace": "team/"}`. The blobs
+that the deleted manifests used are left to garbage collection (§8.2).
+
+The API answers which tags a rule set would delete at the moment, before
+the rule set is stored (§9). That is the dry run of the UI. It names the
+first 1000 tags and counts them all.
+
+Races, and why they're safe:
+
+- **Tag pushed again while the job applies the rules.** The job deletes a
+  tag as it found it: the delete names the time of the push that the rules
+  were applied to. A tag that was pushed since stays, and the next run
+  looks at it again.
+- **Manifest referred to while the job deletes it.** The job works like
+  garbage collection: it locks its candidates with `FOR UPDATE SKIP LOCKED`,
+  then deletes those that still have no tag, no index and no subject in a
+  second statement. A push that tags a manifest or lists it in an index
+  holds a lock on its row, from pushing it again or from the foreign key
+  check, and the job skips it. A push that comes later waits for the job.
+  If it brings the manifest itself, it stores it anew. If it is an index
+  that lists it, it fails the foreign key and returns
+  `MANIFEST_BLOB_UNKNOWN`, and the client pushes the child again.
+- **Old untagged manifest counted on by a new index.** A client that finds
+  such a manifest with a `HEAD` and skips its push can lose it to the job
+  before the index arrives. Pulls write nothing (§10.1), so the `HEAD`
+  can't protect it the way it protects a blob. The push of the index fails
+  as above, and works when it is repeated.
+- **Rules changed while the job runs.** Every delete checks in its own
+  statement that the rules it goes by are still the rules of the
+  repository's namespace. New rules, a new namespace or a deleted one count
+  from the moment they are committed, for a run that has started too.
 
 ### 8.2 Garbage collection
 
@@ -846,13 +900,15 @@ The API speaks JSON and names what it manages by id:
 | -------------------------------------- | ----------------------------------- |
 | `namespaces`, `namespaces/{id}`        | create, list, set visibility, delete |
 | `namespaces/{id}/grants`, `…/grants/{principal}` | list, set and delete grants |
+| `namespaces/{id}/retention`, `…/retention/dry-run` | read and set the rules, list the tags that rules would delete |
 | `principals`, `principals/{id}`        | create robots, list, disable, make admin, delete |
 | `principals/{id}/tokens`, `…/tokens/{token}` | list, create and delete tokens |
 
 - A global admin may do all of it. The admin of a namespace sets its
-  visibility and edits its grants, and lists the principals to know whom
-  to grant what. Every principal sees the namespaces it has a grant in,
-  and itself: `self` in place of a principal's id names the caller.
+  visibility, edits its grants and its retention rules, and lists the
+  principals to know whom to grant what. Every principal sees the
+  namespaces it has a grant in, and itself: `self` in place of a
+  principal's id names the caller.
 - What a principal may not know of is answered like what doesn't exist,
   with `404`. What it may know of but not do gets `403`, and a change that
   the state of the registry rules out gets `409`: a prefix or a name that

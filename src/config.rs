@@ -387,29 +387,31 @@ fn parse_size(text: &str) -> Option<u64> {
 
 fn duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
     let text = String::deserialize(deserializer)?;
-    let duration = parse_duration(&text).ok_or_else(|| {
-        de::Error::custom("expected a duration such as \"90m\", \"6h\" or \"2d\"")
-    })?;
-    if duration.is_zero() || duration > MAX_DURATION {
-        return Err(de::Error::custom("expected a duration from 1s to 36500d"));
-    }
-    Ok(duration)
+    parse_duration(&text).map_err(de::Error::custom)
 }
 
-/// Parses a whole number of `s`, `m`, `h` or `d`: seconds, minutes, hours
-/// or days.
-fn parse_duration(text: &str) -> Option<Duration> {
-    let digits = text.find(|c: char| !c.is_ascii_digit())?;
-    let (number, unit) = text.split_at(digits);
-    let unit: u64 = match unit.trim_start() {
-        "s" => 1,
-        "m" => 60,
-        "h" => 60 * 60,
-        "d" => 24 * 60 * 60,
-        _ => return None,
+/// Parses a duration as a setting spells it: a whole number of `s`, `m`,
+/// `h` or `d`, which are seconds, minutes, hours and days, from `1s` to
+/// `36500d`. The error says what is expected instead.
+pub fn parse_duration(text: &str) -> Result<Duration, &'static str> {
+    let spelled = || {
+        let digits = text.find(|c: char| !c.is_ascii_digit())?;
+        let (number, unit) = text.split_at(digits);
+        let unit: u64 = match unit.trim_start() {
+            "s" => 1,
+            "m" => 60,
+            "h" => 60 * 60,
+            "d" => 24 * 60 * 60,
+            _ => return None,
+        };
+        let seconds = number.parse::<u64>().ok()?.checked_mul(unit)?;
+        Some(Duration::from_secs(seconds))
     };
-    let seconds = number.parse::<u64>().ok()?.checked_mul(unit)?;
-    Some(Duration::from_secs(seconds))
+    let duration = spelled().ok_or("expected a duration such as \"90m\", \"6h\" or \"2d\"")?;
+    if duration.is_zero() || duration > MAX_DURATION {
+        return Err("expected a duration from 1s to 36500d");
+    }
+    Ok(duration)
 }
 
 #[cfg(test)]

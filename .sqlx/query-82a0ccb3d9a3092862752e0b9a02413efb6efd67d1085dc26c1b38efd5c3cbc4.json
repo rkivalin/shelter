@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tags SET pushed_at = tags.pushed_at - $3::text::interval\n         FROM repos\n         WHERE repos.id = tags.repo_id AND repos.name = $1 AND tags.name = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "82a0ccb3d9a3092862752e0b9a02413efb6efd67d1085dc26c1b38efd5c3cbc4"
+}

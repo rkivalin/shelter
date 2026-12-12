@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tags (repo_id, name, manifest)\n         SELECT repos.id, 'build-' || number, $1\n         FROM repos JOIN generate_series(1, 1200) AS number ON repos.name = 'team/tools/lint'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e9bdbcdc6af536903ddb698c5f98b48e52dbe792203755904385555bc06e7c46"
+}

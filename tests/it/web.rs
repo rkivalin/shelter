@@ -8,8 +8,8 @@ use shelter::access::tokens::AccessToken;
 use sqlx::PgPool;
 
 use crate::common::{
-    ADMIN, TestServer, client, grant, image_in, namespace, push, robot, root_namespace, sweep,
-    token,
+    ADMIN, TestServer, client, grant, image_in, index, namespace, push, robot, root_namespace,
+    sha256, sweep, token,
 };
 
 const PASSWORD: &str = "dev-admin-password";
@@ -1262,4 +1262,305 @@ async fn lets_a_global_admin_manage_the_tokens_of_others(db: PgPool) {
         kinds,
         expected.map(|(kind, actor)| (kind.to_owned(), actor.to_owned()))
     );
+}
+
+/// The tags of a repository, in order.
+async fn tags(db: &PgPool, repo: &str) -> Vec<String> {
+    sqlx::query_scalar!(
+        "SELECT tags.name FROM tags JOIN repos ON repos.id = tags.repo_id
+         WHERE repos.name = $1
+         ORDER BY tags.name",
+        repo
+    )
+    .fetch_all(db)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrations = false)]
+async fn sets_and_shows_the_retention_rules_of_a_namespace(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let team = namespace(&db, "team/", "private").await;
+    let path = format!("/namespaces/{team}/retention");
+    let get = || ok(as_admin(&server, Method::GET, &path), None, StatusCode::OK);
+    let put = |rules: Value| {
+        let request = as_admin(&server, Method::PUT, &path);
+        ok(request, Some(rules), StatusCode::OK)
+    };
+    let stored = || async {
+        let rules =
+            sqlx::query_scalar!("SELECT rules FROM retention WHERE namespace_id = $1", team);
+        rules.fetch_optional(&db).await.unwrap()
+    };
+
+    assert_eq!(get().await, json!({}));
+    let rules = json!({
+        "keep": [
+            {"pattern": "^latest$"},
+            {"pattern": "^[0-9a-f]{7}$", "most_recent": 5},
+            {"pattern": "^v\\d+", "younger_than": "180d"},
+        ],
+        "delete_untagged_after": "24h",
+    });
+    assert_eq!(put(rules.clone()).await, rules);
+    assert_eq!(get().await, rules);
+    assert_eq!(stored().await, Some(rules.clone()));
+    assert_eq!(put(rules.clone()).await, rules);
+
+    let fewer = json!({"keep": [{"pattern": "^v", "most_recent": 10}]});
+    let spelled = json!({
+        "keep": [{"younger_than": null, "most_recent": 10, "pattern": "^v"}],
+        "delete_untagged_after": null,
+    });
+    assert_eq!(put(spelled).await, fewer);
+    assert_eq!(get().await, fewer);
+
+    assert_eq!(put(json!({})).await, json!({}));
+    assert_eq!(get().await, json!({}));
+    assert_eq!(stored().await, None);
+    assert_eq!(put(json!({})).await, json!({}));
+
+    assert_eq!(put(fewer.clone()).await, fewer);
+    let delete = as_admin(&server, Method::DELETE, &format!("/namespaces/{team}"));
+    assert_eq!(status(delete, None).await, StatusCode::NO_CONTENT);
+    assert_eq!(stored().await, None);
+    assert_eq!(
+        status(as_admin(&server, Method::GET, &path), None).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        status(as_admin(&server, Method::PUT, &path), Some(fewer.clone())).await,
+        StatusCode::NOT_FOUND
+    );
+
+    assert_eq!(
+        changes(&db).await,
+        [
+            change(
+                "retention.set",
+                ADMIN,
+                json!({"namespace": "team/", "rules": rules})
+            ),
+            change(
+                "retention.set",
+                ADMIN,
+                json!({"namespace": "team/", "rules": fewer})
+            ),
+            change(
+                "retention.set",
+                ADMIN,
+                json!({"namespace": "team/", "rules": {}})
+            ),
+            change(
+                "retention.set",
+                ADMIN,
+                json!({"namespace": "team/", "rules": fewer})
+            ),
+            change("namespace.delete", ADMIN, json!({"namespace": "team/"})),
+        ]
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn refuses_retention_rules_that_it_cannot_apply(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let team = namespace(&db, "team/", "private").await;
+    let rules = format!("/namespaces/{team}/retention");
+    let dry_run = format!("{rules}/dry-run");
+
+    for (invalid, problem) in [
+        (
+            json!({"keep": []}),
+            "keep has no rule, which keeps no tag at all: leave it out to keep every tag",
+        ),
+        (
+            json!({"keep": [{"pattern": "^v"}, {"pattern": "^v", "most_recent": 0}]}),
+            "rule 2: most_recent is 1 or more",
+        ),
+        (
+            json!({"keep": [{"pattern": "^v", "younger_than": "6 months"}]}),
+            "rule 1: younger_than: expected a duration such as \"90m\", \"6h\" or \"2d\"",
+        ),
+        (
+            json!({"delete_untagged_after": "0h"}),
+            "delete_untagged_after: expected a duration from 1s to 36500d",
+        ),
+        (
+            json!({"keep": [{"pattern": "((a{100}){100}){100}"}]}),
+            "rule 1: the pattern is too large once it is compiled",
+        ),
+    ] {
+        for (method, path) in [(Method::PUT, &rules), (Method::POST, &dry_run)] {
+            let request = as_admin(&server, method, path);
+            let (status, body) = send(request, Some(invalid.clone())).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+            assert_eq!(body, json!({"error": problem}));
+        }
+    }
+    for malformed in [
+        json!({"keep": [{"pattern": "(v"}]}),
+        json!({"keep": [{"most_recent": 5}]}),
+        json!({"keep": [{"pattern": "^v", "most_recent": -1}]}),
+        json!({"keep": [{"pattern": "^v", "pulled_within": "90d"}]}),
+        json!({"delete_untagged": "24h"}),
+        json!("keep"),
+    ] {
+        for (method, path) in [(Method::PUT, &rules), (Method::POST, &dry_run)] {
+            let request = as_admin(&server, method, path);
+            let status = status(request, Some(malformed.clone())).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{malformed}");
+        }
+    }
+    for (method, path) in [(Method::PUT, &rules), (Method::POST, &dry_run)] {
+        let status = status(as_admin(&server, method, path), None).await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+
+    let stored = sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM retention"#);
+    assert_eq!(stored.fetch_one(&db).await.unwrap(), 0);
+    assert_eq!(changes(&db).await, []);
+}
+
+#[sqlx::test(migrations = false)]
+async fn lets_the_admin_of_a_namespace_manage_its_retention_and_no_others(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let team = namespace(&db, "team/", "private").await;
+    let tools = namespace(&db, "tools", "private").await;
+    let hidden = namespace(&db, "hidden/", "public").await;
+    let lead = robot(&db, "lead", false).await;
+    grant(&db, team, &lead, &["admin"]).await;
+    grant(&db, tools, &lead, &["pull", "push", "delete"]).await;
+    let secret = token(&db, &lead, None).await;
+    let rules = json!({"keep": [{"pattern": "^v"}]});
+    let calls = |namespace: i64| {
+        let path = format!("/namespaces/{namespace}/retention");
+        let get = with(&server, &secret, Method::GET, &path);
+        let put = with(&server, &secret, Method::PUT, &path);
+        let dry_run = with(&server, &secret, Method::POST, &format!("{path}/dry-run"));
+        let rules = rules.clone();
+        async move {
+            [
+                status(get, None).await,
+                status(put, Some(rules.clone())).await,
+                status(dry_run, Some(rules)).await,
+            ]
+        }
+    };
+
+    assert_eq!(calls(team).await, [StatusCode::OK; 3]);
+    assert_eq!(calls(tools).await, [StatusCode::FORBIDDEN; 3]);
+    assert_eq!(calls(hidden).await, [StatusCode::NOT_FOUND; 3]);
+    assert_eq!(calls(0).await, [StatusCode::NOT_FOUND; 3]);
+    let anonymous = request(
+        &server,
+        Method::GET,
+        &format!("/namespaces/{team}/retention"),
+    );
+    assert_eq!(status(anonymous, None).await, StatusCode::UNAUTHORIZED);
+
+    assert_eq!(
+        changes(&db).await,
+        [change(
+            "retention.set",
+            "lead",
+            json!({"namespace": "team/", "rules": rules})
+        )]
+    );
+    let stored = sqlx::query_scalar!("SELECT namespace_id FROM retention");
+    assert_eq!(stored.fetch_all(&db).await.unwrap(), [team]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn tells_which_tags_a_set_of_rules_would_delete(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let team = namespace(&db, "team/", "private").await;
+    let manifest = index(&[]);
+    let digest = sha256(&manifest);
+    for (repo, tag) in [
+        ("team/app", "v1"),
+        ("team/app", "pr-8"),
+        ("team/app", "pr-7"),
+        ("team/app", "latest"),
+        ("team/tools/lint", "pr-7"),
+        ("team/tools/lint", "v2"),
+        ("team/empty", "latest"),
+        ("library/app", "pr-7"),
+    ] {
+        push(&server, repo, tag, &manifest).await;
+    }
+    let dry_run = |rules: Value| {
+        let path = format!("/namespaces/{team}/retention/dry-run");
+        let request = as_admin(&server, Method::POST, &path);
+        ok(request, Some(rules), StatusCode::OK)
+    };
+    let named = |body: &Value| -> Vec<(String, String)> {
+        let tags = body["tags"].as_array().unwrap().iter();
+        tags.map(|tag| {
+            let text = |key: &str| tag[key].as_str().unwrap().to_owned();
+            (text("repository"), text("tag"))
+        })
+        .collect()
+    };
+    let name = |repo: &str, tag: &str| (repo.to_owned(), tag.to_owned());
+
+    let body = dry_run(json!({"keep": [
+        {"pattern": "^(latest|v\\d+)$"},
+        {"pattern": "^pr-", "most_recent": 1},
+    ]}))
+    .await;
+    assert_eq!(body["total"], 1);
+    assert_eq!(named(&body), [name("team/app", "pr-8")]);
+    let pushed_at = sqlx::query_scalar!("SELECT pushed_at FROM tags WHERE name = 'pr-8'");
+    let pushed_at = pushed_at.fetch_one(&db).await.unwrap();
+    assert_eq!(
+        body["tags"][0],
+        json!({
+            "repository": "team/app",
+            "tag": "pr-8",
+            "digest": digest,
+            "pushed_at": pushed_at,
+        })
+    );
+
+    let body = dry_run(json!({"keep": [{"pattern": "^v"}]})).await;
+    assert_eq!(body["total"], 5);
+    assert_eq!(
+        named(&body),
+        [
+            name("team/app", "latest"),
+            name("team/app", "pr-7"),
+            name("team/app", "pr-8"),
+            name("team/empty", "latest"),
+            name("team/tools/lint", "pr-7"),
+        ]
+    );
+    for nothing in [json!({}), json!({"delete_untagged_after": "1s"})] {
+        assert_eq!(dry_run(nothing).await, json!({"tags": [], "total": 0}));
+    }
+
+    sqlx::query!(
+        "INSERT INTO tags (repo_id, name, manifest)
+         SELECT repos.id, 'build-' || number, $1
+         FROM repos JOIN generate_series(1, 1200) AS number ON repos.name = 'team/tools/lint'",
+        digest
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let body = dry_run(json!({"keep": [{"pattern": "^v"}]})).await;
+    assert_eq!(body["total"], 1205);
+    let listed = named(&body);
+    assert_eq!(listed.len(), 1000);
+    assert_eq!(listed[3], name("team/empty", "latest"));
+    assert_eq!(listed[4], name("team/tools/lint", "build-1"));
+    assert_eq!(listed[5], name("team/tools/lint", "build-10"));
+
+    assert_eq!(
+        tags(&db, "team/app").await,
+        ["latest", "pr-7", "pr-8", "v1"]
+    );
+    assert_eq!(tags(&db, "team/tools/lint").await.len(), 1202);
+    let stored = sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM retention"#);
+    assert_eq!(stored.fetch_one(&db).await.unwrap(), 0);
+    assert_eq!(changes(&db).await, []);
 }

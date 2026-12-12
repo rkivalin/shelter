@@ -16,6 +16,7 @@ mod managed;
 mod manifests;
 mod namespaces;
 mod referrers;
+mod retention;
 mod schema;
 mod scrub;
 mod server;

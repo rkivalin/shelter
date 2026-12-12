@@ -56,7 +56,7 @@ pub struct Marked {
 /// What a step removed in one transaction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Batch<P> {
-    /// How many links, blobs or repositories the step removed.
+    /// How many of its candidates the step removed.
     pub removed: u64,
     /// The last candidate, when the step stopped at [`BATCH`] of them:
     /// the next batch starts after it. Nothing when the step is through.

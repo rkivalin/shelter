@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tags (repo_id, name, manifest, pushed_at)\n         SELECT repo_id, 'pr-' || right(digest, 8), digest, pushed_at FROM manifests",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "cdf7e9a2351c2de9faa203a25c5481b23039d502d65868781cdf13d4d2fdaf05"
+}

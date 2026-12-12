@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT FROM tags WHERE name = 'multi' FOR UPDATE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "1c815ab5e0019e0b411132fe4da49188ea61dfde21e3430fa419d093fec46258"
+}

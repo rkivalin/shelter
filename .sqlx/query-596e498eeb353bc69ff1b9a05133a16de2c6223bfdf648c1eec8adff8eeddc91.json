@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT digest FROM manifests\n             WHERE repo_id = $1\n               AND digest > $2\n               AND pushed_at <= now() - make_interval(secs => $3)\n               AND NOT EXISTS (\n                   SELECT FROM tags\n                   WHERE tags.repo_id = manifests.repo_id AND tags.manifest = manifests.digest\n               )\n               AND NOT EXISTS (\n                   SELECT FROM manifest_children AS listed\n                   WHERE listed.repo_id = manifests.repo_id AND listed.child = manifests.digest\n               )\n               AND NOT EXISTS (\n                   SELECT FROM manifests AS subject\n                   WHERE subject.repo_id = manifests.repo_id\n                     AND subject.digest = manifests.subject\n               )\n             ORDER BY digest\n             LIMIT $4\n             FOR UPDATE OF manifests SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "digest",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "manifests",
+            "name": "digest"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Float8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "596e498eeb353bc69ff1b9a05133a16de2c6223bfdf648c1eec8adff8eeddc91"
+}
