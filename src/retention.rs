@@ -29,6 +29,7 @@ use tokio::time::sleep;
 use tracing::{info, warn};
 
 use crate::config::parse_duration;
+use crate::db;
 use crate::events::Kind;
 use crate::gc::Batch;
 use crate::metrics::Metrics;
@@ -628,11 +629,13 @@ pub async fn expire(db: &PgPool) -> Result<Expired> {
 }
 
 /// Applies the retention rules every `interval`, for as long as it is
-/// polled. A pass that fails is logged, and the next one starts over.
-/// `metrics` counts the passes and what they deleted.
+/// polled. A pass that fails is logged, and the next one starts over. A
+/// pass waits for a read-only database to take writes. `metrics` counts
+/// the passes and what they deleted.
 pub async fn run(db: PgPool, metrics: Arc<Metrics>, interval: Duration) {
     loop {
         sleep(interval).await;
+        db::writable(&db, "retention", db::RECHECK).await;
         match metrics.retention.pass(expire(&db)).await {
             Ok(expired) => {
                 metrics.retention_tags.add(expired.tags);

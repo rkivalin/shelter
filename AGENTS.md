@@ -18,40 +18,42 @@ it in the same commit when a decision changes.
 - `src/main.rs` is the command line: arguments, logging and signals. The
   rest is the library crate, which the tests use to run a server in
   process: `config.rs` reads the configuration file and its secrets,
-  `db.rs` connects to the database and migrates it, and `server.rs` starts
-  the server, routes requests and shuts it down, with what it does to a
-  connection in `server/`. `source.rs` finds the address a request comes
-  from, behind the proxies that are trusted to name it. `api.rs` serves
-  the Distribution API under `/v2/`, with its endpoints, its errors and
-  the check of a request's bearer token in `api/`, and `name.rs` has the
-  grammar of repository names, tags and digests. `access.rs` has the
-  principals and what their grants allow them in a repository, with
-  namespaces, access tokens, the managed principals of the principals
-  file, the bearer tokens of the token service and the limits on failed
-  logins and anonymous requests in `access/`. `token.rs` serves that token
-  service at `/token`. `web.rs` serves the JSON API under `/api/v1/`,
-  which manages namespaces, grants, retention rules, principals and access
-  tokens, with a file for each of them in `web/`. `hash.rs` computes a
-  digest over several requests. `storage.rs` reads, writes and lists the
-  objects in the bucket, `retention.rs` has the retention rules of a
-  namespace and deletes the tags and the manifests that they don't keep,
-  `gc.rs` removes the blobs and the repositories that nothing uses,
+  `db.rs` connects to the database, migrates it and tells when it is
+  read-only, and `server.rs` starts the server, routes requests and shuts
+  it down, with what it does to a connection in `server/`. `source.rs`
+  finds the address a request comes from, behind the proxies that are
+  trusted to name it. `api.rs` serves the Distribution API under `/v2/`,
+  with its endpoints, its errors and the check of a request's bearer token
+  in `api/`, and `name.rs` has the grammar of repository names, tags and
+  digests. `access.rs` has the principals and what their grants allow them
+  in a repository, with namespaces, access tokens, the managed principals
+  of the principals file, the bearer tokens of the token service and the
+  limits on failed logins and anonymous requests in `access/`. `token.rs`
+  serves that token service at `/token`. `web.rs` serves the JSON API under
+  `/api/v1/`, which manages namespaces, grants, retention rules, principals
+  and access tokens, with a file for each of them in `web/`. `hash.rs`
+  computes a digest over several requests. `storage.rs` reads, writes and
+  lists the objects in the bucket, `retention.rs` has the retention rules
+  of a namespace and deletes the tags and the manifests that they don't
+  keep, `gc.rs` removes the blobs and the repositories that nothing uses,
   `scrub.rs` compares the bucket with the database, and `deletions.rs` has
-  the queue of objects to delete and the worker that drains it. The
-  janitor that ends stale upload sessions is with the uploads, in
-  `api/uploads/`. `events.rs` appends to the history of what was pushed
-  and deleted. `metrics.rs` has what the server counts about itself, and
-  serves it at `/metrics` on a listener of its own.
+  the queue of objects to delete and the worker that drains it. The janitor
+  that ends stale upload sessions is with the uploads, in `api/uploads/`.
+  `events.rs` appends to the history of what was pushed and deleted.
+  `metrics.rs` has what the server counts about itself, and serves it at
+  `/metrics` on a listener of its own.
 - `migrations/` holds the database schema as sqlx migrations. They are
   embedded in the binary and applied when shelter starts.
 - `tests/it/` holds the integration tests, built as one binary. Its
   `common.rs` starts shelter on the dev stack, and `#[sqlx::test]` gives
-  each test a database of its own.
+  each test a database of its own. The standby has a copy of it, which
+  `standby` waits for: `standby.rs` tests what shelter does on a read-only
+  database there.
 - `tests/clients.sh` pushes and pulls through a running shelter with
   docker, podman, skopeo, crane, oras and helm.
-- `compose.yaml` is the dev stack: PostgreSQL and an S3-compatible object
-  store. `dev/config.toml` runs shelter on it, with a global admin robot,
-  `dev-admin`, in `dev/principals.toml`.
+- `compose.yaml` is the dev stack: PostgreSQL with a hot standby and an
+  S3-compatible object store. `dev/config.toml` runs shelter on it, with a
+  global admin robot, `dev-admin`, in `dev/principals.toml`.
 - `.sqlx/` holds the query metadata, and `.env` the settings of the
   development tools. Both are described below.
 - `.github/workflows/ci.yml` runs the checks, the distribution-spec

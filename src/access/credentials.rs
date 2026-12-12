@@ -3,12 +3,13 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use chrono::Utc;
 use sqlx::PgPool;
 
 use super::Principal;
 use super::limits::{Exceeded, Limits};
 use super::managed::Principals;
-use super::tokens::{self, AccessToken};
+use super::tokens::{self, AccessToken, Uses};
 use crate::source::Source;
 
 /// The user name and the password of Basic credentials, the value of an
@@ -31,11 +32,13 @@ pub fn basic(authorization: &str) -> Option<(String, String)> {
 /// Credentials that find nobody count against `source`, and a password
 /// against `user` as well. Once either has reached a limit of `limits`,
 /// the credentials aren't checked, and the error is the limit that was
-/// [`Exceeded`].
+/// [`Exceeded`]. A token that logs its principal in is noted in `uses` as
+/// used.
 pub async fn principal<E>(
     db: &PgPool,
     managed: &Principals,
     limits: &Limits,
+    uses: &Uses,
     source: Source,
     user: &str,
     password: &str,
@@ -51,12 +54,17 @@ where
         }
         return Ok(principal);
     };
-    match token_principal::<E>(db, limits, source, &token).await? {
-        Some(principal) if principal.name != user => {
+    limits.check(source.0, None)?;
+    let found = tokens::principal(db, &token).await;
+    match found.map_err(anyhow::Error::from)? {
+        Some((token, principal)) if principal.name == user => {
+            uses.note(token, Utc::now());
+            Ok(Some(principal))
+        }
+        _ => {
             limits.failed(source.0, None);
             Ok(None)
         }
-        principal => Ok(principal),
     }
 }
 
@@ -65,10 +73,12 @@ where
 ///
 /// A token that finds nobody counts against `source`. Once that has
 /// reached a limit of `limits`, the token isn't looked up, and the error
-/// is the limit that was [`Exceeded`].
+/// is the limit that was [`Exceeded`]. A token that finds its principal
+/// is noted in `uses` as used.
 pub async fn token_principal<E>(
     db: &PgPool,
     limits: &Limits,
+    uses: &Uses,
     source: Source,
     token: &AccessToken,
 ) -> Result<Option<Principal>, E>
@@ -76,12 +86,17 @@ where
     E: From<Exceeded> + From<anyhow::Error>,
 {
     limits.check(source.0, None)?;
-    let principal = tokens::principal(db, token).await;
-    let principal = principal.map_err(anyhow::Error::from)?;
-    if principal.is_none() {
-        limits.failed(source.0, None);
+    let found = tokens::principal(db, token).await;
+    match found.map_err(anyhow::Error::from)? {
+        Some((token, principal)) => {
+            uses.note(token, Utc::now());
+            Ok(Some(principal))
+        }
+        None => {
+            limits.failed(source.0, None);
+            Ok(None)
+        }
     }
-    Ok(principal)
 }
 
 #[cfg(test)]

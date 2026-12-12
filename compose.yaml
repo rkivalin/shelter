@@ -1,7 +1,8 @@
 # The dev stack: what shelter needs around it for local runs and for the
-# tests. PostgreSQL and an S3-compatible object store, published on
-# localhost, or on SHELTER_DEV_HOST where the Docker daemon isn't local.
-# Both keep their data in memory, so stopping the stack resets it.
+# tests. PostgreSQL with a hot standby and an S3-compatible object store,
+# published on localhost, or on SHELTER_DEV_HOST where the Docker daemon
+# isn't local. All keep their data in memory, so stopping the stack resets
+# it.
 #
 # The credentials are fixed and public. dev/config.toml points shelter here.
 
@@ -15,11 +16,41 @@ services:
       POSTGRES_PASSWORD: shelter
     ports:
       - ${SHELTER_DEV_HOST:-127.0.0.1}:15432:5432
+    configs:
+      - source: replication
+        target: /docker-entrypoint-initdb.d/replication.sh
     tmpfs:
       - /var/lib/postgresql
     healthcheck:
       # Over TCP, because the Unix socket already answers while the image is
       # still setting the database up.
+      test: [CMD, pg_isready, --host=127.0.0.1, --username=shelter]
+      start_period: 30s
+      start_interval: 1s
+
+  # A hot standby of the database: a read-only copy that follows it, for the
+  # tests of what shelter does on one.
+  standby:
+    image: postgres:18
+    environment:
+      PGPASSWORD: shelter
+    entrypoint:
+      - bash
+      - -ec
+      - |
+        install --directory --owner=postgres --group=postgres --mode=700 "$$PGDATA"
+        gosu postgres pg_basebackup --host=postgres --username=shelter \
+          --pgdata="$$PGDATA" --write-recovery-conf
+        exec gosu postgres postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+        restart: true
+    ports:
+      - ${SHELTER_DEV_HOST:-127.0.0.1}:15433:5432
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
       test: [CMD, pg_isready, --host=127.0.0.1, --username=shelter]
       start_period: 30s
       start_interval: 1s
@@ -44,6 +75,10 @@ services:
       start_interval: 1s
 
 configs:
+  replication:
+    content: |
+      echo "host replication all all scram-sha-256" >> "$$PGDATA/pg_hba.conf"
+
   garage:
     content: |
       metadata_dir = "/var/lib/garage/meta"

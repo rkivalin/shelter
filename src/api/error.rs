@@ -8,6 +8,7 @@ use serde::Serialize;
 use tracing::error;
 
 use crate::access::limits::Exceeded;
+use crate::db;
 
 /// An error code of the Distribution Spec.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +46,10 @@ pub enum Code {
     Unsupported,
     /// The client has to slow down.
     TooManyRequests,
+    /// The registry can't do what the request asks for right now. The
+    /// spec has no code for that: this is the one the reference
+    /// implementation answers with.
+    Unavailable,
     /// The registry itself failed. The spec has no code for that: this is
     /// the one the reference implementation answers with.
     Unknown,
@@ -69,6 +74,7 @@ impl Code {
             Self::Denied => "DENIED",
             Self::Unsupported => "UNSUPPORTED",
             Self::TooManyRequests => "TOOMANYREQUESTS",
+            Self::Unavailable => "UNAVAILABLE",
             Self::Unknown => "UNKNOWN",
         }
     }
@@ -92,6 +98,7 @@ impl Code {
             | Self::NameUnknown => StatusCode::NOT_FOUND,
             Self::Unsupported => StatusCode::METHOD_NOT_ALLOWED,
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
+            Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Unknown => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -103,7 +110,8 @@ impl Code {
 ///
 /// Any other error turns into one with `?`: a failure of the registry
 /// itself, answered with `500`. Its cause is logged and kept from the
-/// client.
+/// client. A write that a read-only database refused is no failure: it is
+/// answered with `503`.
 #[derive(Debug)]
 pub struct Error {
     status: StatusCode,
@@ -151,8 +159,12 @@ impl Error {
 
 impl<E: Into<anyhow::Error>> From<E> for Error {
     fn from(cause: E) -> Self {
+        let cause = cause.into();
+        if db::refused_write(&cause) {
+            return Self::new(Code::Unavailable, db::READ_ONLY);
+        }
         Self {
-            cause: Some(cause.into()),
+            cause: Some(cause),
             ..Self::new(Code::Unknown, "the registry failed to handle the request")
         }
     }

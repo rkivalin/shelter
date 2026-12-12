@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tokens SET last_used_at = used.at\n             FROM unnest($1::bigint[], $2::timestamptz[]) AS used (token, at)\n             WHERE tokens.id = used.token\n               AND (tokens.last_used_at IS NULL OR tokens.last_used_at < used.at)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "771ab182c69b9fcf722144195ab0b91c729b00daaac49699b622a799f8fb6d29"
+}

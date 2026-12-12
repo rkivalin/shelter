@@ -1564,3 +1564,38 @@ async fn tells_which_tags_a_set_of_rules_would_delete(db: PgPool) {
     assert_eq!(stored.fetch_one(&db).await.unwrap(), 0);
     assert_eq!(changes(&db).await, []);
 }
+
+#[sqlx::test(migrations = false)]
+async fn notes_the_use_of_a_token_that_a_request_carries(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let ci = robot(&db, "ci", false).await;
+    let secret = token(&db, &ci, None).await;
+    let uses = &server.token_uses;
+    let path = "/principals/self/tokens";
+    let last_used = async || {
+        let tokens = ok(
+            with(&server, &secret, Method::GET, path),
+            None,
+            StatusCode::OK,
+        )
+        .await;
+        tokens["tokens"][0]["last_used_at"].clone()
+    };
+
+    let unknown = AccessToken::generate().unwrap();
+    let request = with(&server, &unknown, Method::GET, path);
+    assert_eq!(status(request, None).await, StatusCode::UNAUTHORIZED);
+    let request = as_admin(&server, Method::GET, path);
+    assert_eq!(status(request, None).await, StatusCode::OK);
+    assert!(!uses.has_unrecorded());
+
+    assert_eq!(last_used().await, Value::Null);
+    assert!(uses.has_unrecorded());
+    assert_eq!(uses.record(&db, chrono::Utc::now()).await.unwrap(), 1);
+    assert!(last_used().await.is_string());
+
+    let request = self::request(&server, Method::GET, path);
+    let request = request.basic_auth("ci", Some(secret.expose()));
+    assert_eq!(status(request, None).await, StatusCode::OK);
+    assert!(!uses.has_unrecorded());
+}

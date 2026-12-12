@@ -21,6 +21,7 @@ mod retention;
 mod schema;
 mod scrub;
 mod server;
+mod standby;
 mod storage;
 mod token;
 mod uploads;

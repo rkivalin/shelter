@@ -17,8 +17,9 @@ skopeo, crane, oras and helm push to it and pull from it, once a namespace
 takes the repository name. A JSON API under `/api/v1/` manages namespaces,
 grants, retention rules, robots and access tokens. Retention, garbage
 collection, an upload janitor and a scrub keep the registry and its bucket
-clean, and `/metrics` tells a Prometheus server what shelter does. It has
-no UI yet.
+clean, and `/metrics` tells a Prometheus server what shelter does. On a
+read-only database, such as a hot standby, it goes on serving pulls. It
+has no UI yet.
 See [doc/design.md](doc/design.md) for the design and the milestones, and
 [AGENTS.md](AGENTS.md) for the layout and the build and test commands.
 

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE principals SET disabled = true",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "5a6dd9517900322e4f08942a3efeb54a1222cce156e2112f11ba60994742da5b"
+}

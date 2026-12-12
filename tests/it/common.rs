@@ -1,8 +1,9 @@
 use std::env;
 use std::io;
+use std::net::SocketAddr;
 use std::ops::Range;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
@@ -16,12 +17,15 @@ use sha2::{Digest as _, Sha256, Sha512};
 use shelter::access::Principal;
 use shelter::access::bearer::{Access, Signer};
 use shelter::access::managed::Principals;
-use shelter::access::tokens::AccessToken;
+use shelter::access::tokens::{AccessToken, Uses};
 use shelter::api::Endpoint;
 use shelter::config::{Config, Secret, Storage};
 use shelter::server::Server;
 use shelter::storage::{Key, Store};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{ConnectOptions, Connection, PgConnection, PgPool};
+use tokio::io::copy_bidirectional;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
@@ -51,6 +55,136 @@ pub fn dev_config(db: &PgPool) -> Config {
     config.metrics_listen = Some(config.listen);
     config.database.url = Secret::new(db.connect_options().to_url_lossy());
     config
+}
+
+/// The port that the dev stack publishes the hot standby of its database
+/// server on.
+const STANDBY_PORT: u16 = 15433;
+
+fn on_standby(db: &PgPool) -> PgConnectOptions {
+    let options = PgConnectOptions::clone(&db.connect_options());
+    options.port(STANDBY_PORT)
+}
+
+/// Waits until the hot standby has everything that the database server of
+/// `db` has committed so far, and returns a pool of connections to the
+/// standby's copy of the database of `db`.
+pub async fn standby(db: &PgPool) -> PgPool {
+    let written = sqlx::query_scalar!(r#"SELECT pg_current_wal_lsn()::text AS "lsn!""#)
+        .fetch_one(db)
+        .await
+        .unwrap();
+    let options = on_standby(db);
+    let mut server = PgConnection::connect_with(&options.clone().database("postgres"))
+        .await
+        .expect("the dev stack should have a hot standby (`docker compose up -d --wait`)");
+    let waiting = async {
+        loop {
+            let replayed = sqlx::query_scalar!(
+                r#"SELECT pg_last_wal_replay_lsn() >= $1::text::pg_lsn AS "replayed!""#,
+                written
+            );
+            if replayed.fetch_one(&mut server).await.unwrap() {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(Duration::from_secs(60), waiting)
+        .await
+        .expect("the standby never caught up");
+    server.close().await.unwrap();
+    PgPoolOptions::new().connect_lazy_with(options)
+}
+
+/// [`dev_config`] with the hot standby's copy of the database of `db`.
+pub fn standby_config(db: &PgPool) -> Config {
+    let mut config = dev_config(db);
+    config.database.url = Secret::new(on_standby(db).to_url_lossy());
+    config
+}
+
+/// An address that leads to the hot standby of the database server of a
+/// pool, and later to that server itself: what an address that follows
+/// the primary is like while a standby takes over.
+pub struct Switch {
+    address: SocketAddr,
+    target: Arc<Mutex<(String, u16)>>,
+    primary: (String, u16),
+    connections: Arc<Mutex<Vec<JoinHandle<()>>>>,
+    accepting: JoinHandle<()>,
+}
+
+impl Switch {
+    /// An address that leads to the hot standby of the server of `db`.
+    pub async fn to_standby(db: &PgPool) -> Self {
+        let options = db.connect_options();
+        let primary = (options.get_host().to_owned(), options.get_port());
+        let target = Arc::new(Mutex::new((primary.0.clone(), STANDBY_PORT)));
+        let connections = Arc::new(Mutex::new(Vec::new()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let accepting = tokio::spawn({
+            let target = Arc::clone(&target);
+            let connections = Arc::clone(&connections);
+            async move {
+                loop {
+                    let (mut client, _) = listener.accept().await.unwrap();
+                    let target = target.lock().unwrap().clone();
+                    let connection = tokio::spawn(async move {
+                        if let Ok(mut server) = TcpStream::connect(target).await {
+                            copy_bidirectional(&mut client, &mut server).await.ok();
+                        }
+                    });
+                    connections.lock().unwrap().push(connection);
+                }
+            }
+        });
+        Self {
+            address,
+            target,
+            primary,
+            connections,
+            accepting,
+        }
+    }
+
+    fn options(&self, db: &PgPool) -> PgConnectOptions {
+        let options = PgConnectOptions::clone(&db.connect_options());
+        let address = self.address;
+        options.host(&address.ip().to_string()).port(address.port())
+    }
+
+    /// A pool of connections through the address to the database of `db`,
+    /// or to the standby's copy of it.
+    pub fn pool(&self, db: &PgPool) -> PgPool {
+        PgPoolOptions::new().connect_lazy_with(self.options(db))
+    }
+
+    /// [`dev_config`] with the database of `db` at the address.
+    pub fn config(&self, db: &PgPool) -> Config {
+        let mut config = dev_config(db);
+        config.database.url = Secret::new(self.options(db).to_url_lossy());
+        config
+    }
+
+    /// Makes the address lead to the server that the standby follows, and
+    /// cuts the connections through it to the standby.
+    pub fn lead_to_primary(&self) {
+        *self.target.lock().unwrap() = self.primary.clone();
+        for connection in self.connections.lock().unwrap().drain(..) {
+            connection.abort();
+        }
+    }
+}
+
+impl Drop for Switch {
+    fn drop(&mut self) {
+        self.accepting.abort();
+        for connection in self.connections.lock().unwrap().drain(..) {
+            connection.abort();
+        }
+    }
 }
 
 /// The `[storage]` section of the dev stack's configuration.
@@ -171,6 +305,9 @@ pub struct TestServer {
     pub managed: Arc<Principals>,
     /// What issues the bearer tokens of the server.
     pub signer: Arc<Signer>,
+    /// The uses of access tokens that the server is yet to write to its
+    /// database.
+    pub token_uses: Arc<Uses>,
     stop: oneshot::Sender<()>,
     server: JoinHandle<Result<()>>,
 }
@@ -191,18 +328,26 @@ impl TestServer {
     /// Starts a server that is configured as `config` says. Its registry
     /// has the root namespace, so every repository name can be pushed to.
     pub async fn start_with(config: Config) -> Self {
+        let database = config.database.url.expose().to_owned();
+        let server = Self::serve(config).await;
+        let mut db = PgConnection::connect(&database).await.unwrap();
+        root_namespace(&mut db).await;
+        db.close().await.unwrap();
+        server
+    }
+
+    /// Starts a server that is configured as `config` says and leaves its
+    /// database as the server makes it, which is as it is when the
+    /// database is read-only.
+    pub async fn serve(config: Config) -> Self {
         let server = Server::start(&config)
             .await
             .expect("shelter should start on the dev stack (`docker compose up -d --wait`)");
-        let mut db = PgConnection::connect(config.database.url.expose())
-            .await
-            .unwrap();
-        root_namespace(&mut db).await;
-        db.close().await.unwrap();
         let url = format!("http://{}", server.local_addr().unwrap());
         let metrics_addr = server.metrics_addr().unwrap();
         let metrics_url = metrics_addr.map(|address| format!("http://{address}/metrics"));
         let managed = server.managed();
+        let token_uses = server.token_uses();
         let signer = Arc::new(Signer::new(&config.auth, &config.external_url));
         let (stop, stopped) = oneshot::channel::<()>();
         let server = tokio::spawn(server.run(async move {
@@ -213,6 +358,7 @@ impl TestServer {
             metrics_url,
             managed,
             signer,
+            token_uses,
             stop,
             server,
         }

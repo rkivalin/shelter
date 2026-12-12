@@ -554,7 +554,7 @@ S3 endpoint reachable by clients.
   A name that a principal outside the file already has is an error, not a
   takeover. The file is applied in one transaction: one that can't be read
   or applied stops a start, and on `SIGHUP` it is logged and changes
-  nothing. A password of the form of an access token is always taken for
+  nothing. A read-only database is the exception (§10.1). A password of the form of an access token is always taken for
   one, never checked against a hash. A managed principal is deleted only
   after it has left the file.
 - The first admin is either the OIDC user named by `bootstrap_admin`, who
@@ -970,7 +970,8 @@ relative path in the file is taken from the file's directory.
   container image.
 - Migrations are embedded `sqlx` migrations, run at startup under a lock, so
   instances can start together. An instance doesn't start on a schema that
-  a newer version has migrated.
+  a newer version has migrated, nor on an older one that it can't migrate
+  (§10.1).
 - The bucket should have a lifecycle rule for incomplete multipart uploads
   (§5.5).
 - On `SIGTERM` or `SIGINT` shelter stops accepting connections and lets
@@ -982,13 +983,35 @@ relative path in the file is taken from the file's directory.
 ### 10.1 A read-only database
 
 The pull path writes nothing. Tokens are verified without the database,
-manifests and blobs are only read, and `last_used_at` is updated off the
+manifests and blobs are only read, and a login with an access token only
+notes its use in memory: each instance writes `last_used_at` off the
 request path, at most once an hour per token. So when the database is
-read-only, as a hot standby is, shelter keeps serving pulls. Writes fail
-cleanly: pushes, deletes, sign-ins and UI changes get `503`, and the
-background jobs wait. Nothing has to be configured. Point shelter at an
-address that follows the primary, and it degrades and recovers with the
-database.
+read-only, as a hot standby is, shelter keeps serving pulls and issuing
+tokens. Writes fail cleanly: pushes, deletes, sign-ins and UI changes get
+`503`, and the background jobs wait. Nothing has to be configured. Point
+shelter at an address that follows the primary, and it degrades and
+recovers with the database.
+
+- shelter finds out from the database, not from its configuration: a write
+  that the database refuses because it is read-only is answered with `503`,
+  and under `/v2/` with the code `UNAVAILABLE`, which the spec doesn't have
+  and the reference implementation answers with. That includes the `HEAD`
+  of a pusher for a blob that garbage collection has marked (§8.2): it
+  can't be promised to stay.
+- Before each pass, a background job (§5.5, §8) asks whether the database
+  is read-only. While it is, the job asks again every 10 seconds, and its
+  pass is neither run nor counted as failed. The writes of `last_used_at`
+  wait the same way, with the uses kept in memory.
+- shelter starts on a read-only database whose schema is up to date. It
+  can't migrate one, so it doesn't start on an older schema there. The
+  managed principals (§7.1) can't be written either: the passwords of the
+  file count at once, for the managed principals that the database has,
+  and the database gets the rest of the file once it takes writes.
+- A standby that is promoted takes writes on the connections that shelter
+  has to it. When the address comes to lead to another server, the
+  connections to the old one break and are opened again. For the case
+  where the old server keeps answering, as a standby does that the address
+  only moved away from, no connection is used for more than five minutes.
 
 ### 10.2 Health and metrics
 
@@ -1013,8 +1036,9 @@ Each instance counts for itself and starts from zero.
 | `shelter_rate_limited_requests_total{limit}` | requests refused for a limit (§7.4): `source_failures`, `name_failures` or `anonymous` |
 | `shelter_upload_slots_in_use` | requests that bring bytes of a blob right now, of `max_concurrent_uploads` (§5.4) |
 | `shelter_upload_sessions`, `shelter_deletion_queue_length` | rows in the database, read when the metrics are |
-| `shelter_database_up` | whether the database answered that read within 5 seconds. Without it, the two above are left out and the rest is still served |
-| `shelter_job_passes_total{job,result}` | passes of a background job that ended `ok` or `failed`. The jobs are `retention`, `gc`, `janitor`, `scrub` and `deletions` |
+| `shelter_database_up` | whether the database answered that read within 5 seconds. Without it, the two above and the one below are left out and the rest is still served |
+| `shelter_database_read_only` | whether the database refused writes then (§10.1) |
+| `shelter_job_passes_total{job,result}` | passes of a background job that ended `ok` or `failed`. The jobs are `retention`, `gc`, `janitor`, `scrub` and `deletions`. A pass that waits for a read-only database is neither |
 | `shelter_job_last_success_timestamp_seconds{job}`, `shelter_job_last_duration_seconds{job}` | when a job last passed without failing, and how long its last pass took. Absent until there is one |
 | `shelter_retention_tags_deleted_total`, `shelter_retention_manifests_deleted_total`, `shelter_retention_failures_total` | what retention deleted, and the namespaces and repositories it had to leave (§8.1) |
 | `shelter_gc_blobs_unlinked_total`, `shelter_gc_blobs_deleted_total`, `shelter_gc_repositories_removed_total` | what garbage collection removed (§8.2) |

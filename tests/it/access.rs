@@ -1,6 +1,7 @@
 //! Permissions and access tokens, as the database has them.
 
-use shelter::access::tokens::{self, AccessToken};
+use chrono::{DateTime, TimeDelta, Utc};
+use shelter::access::tokens::{self, AccessToken, Uses};
 use shelter::access::{self, Permission, Permissions, Principal};
 use shelter::name::RepoName;
 use sqlx::PgPool;
@@ -106,12 +107,13 @@ async fn finds_the_principal_of_a_token_by_its_hash(db: PgPool) {
     let second = token(&db, &robot, Some("1 hour")).await;
     let other = token(&db, &admin, None).await;
 
-    let found = tokens::principal(&db, &first).await.unwrap();
-    assert_eq!(found.as_ref(), Some(&robot));
-    let found = tokens::principal(&db, &second).await.unwrap();
-    assert_eq!(found.as_ref(), Some(&robot));
-    let found = tokens::principal(&db, &other).await.unwrap();
-    assert_eq!(found.as_ref(), Some(&admin));
+    let (first, found) = tokens::principal(&db, &first).await.unwrap().unwrap();
+    assert_eq!(found, robot);
+    let (second, found) = tokens::principal(&db, &second).await.unwrap().unwrap();
+    assert_eq!(found, robot);
+    assert_ne!(first, second);
+    let (_, found) = tokens::principal(&db, &other).await.unwrap().unwrap();
+    assert_eq!(found, admin);
 
     let unknown = AccessToken::generate().unwrap();
     assert_eq!(tokens::principal(&db, &unknown).await.unwrap(), None);
@@ -124,8 +126,8 @@ async fn finds_no_principal_by_a_token_that_has_expired(db: PgPool) {
     let valid = token(&db, &robot, Some("1 minute")).await;
 
     assert_eq!(tokens::principal(&db, &expired).await.unwrap(), None);
-    let found = tokens::principal(&db, &valid).await.unwrap();
-    assert_eq!(found, Some(robot));
+    let (_, found) = tokens::principal(&db, &valid).await.unwrap().unwrap();
+    assert_eq!(found, robot);
 }
 
 #[sqlx::test(migrator = "shelter::db::MIGRATOR")]
@@ -144,6 +146,82 @@ async fn finds_no_principal_that_is_disabled(db: PgPool) {
         robot.id
     );
     enable.execute(&db).await.unwrap();
-    let found = tokens::principal(&db, &token).await.unwrap();
-    assert_eq!(found, Some(robot));
+    let (_, found) = tokens::principal(&db, &token).await.unwrap().unwrap();
+    assert_eq!(found, robot);
+}
+
+/// When the database says the token with `id` was last used.
+async fn last_used(db: &PgPool, id: i64) -> Option<DateTime<Utc>> {
+    sqlx::query_scalar!("SELECT last_used_at FROM tokens WHERE id = $1", id)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+/// A token of a robot of its own, by its id.
+async fn token_id(db: &PgPool, owner: &str) -> i64 {
+    let robot = robot(db, owner, false).await;
+    let token = token(db, &robot, None).await;
+    let (id, _) = tokens::principal(db, &token).await.unwrap().unwrap();
+    id
+}
+
+#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
+async fn records_one_use_of_a_token_an_hour(db: PgPool) {
+    let (ci, deploy) = (token_id(&db, "ci").await, token_id(&db, "deploy").await);
+    let start = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    let after = |minutes: i64| start + TimeDelta::minutes(minutes);
+    let uses = Uses::default();
+    assert!(!uses.has_unrecorded());
+    assert_eq!(uses.record(&db, start).await.unwrap(), 0);
+
+    uses.note(ci, start);
+    uses.note(ci, after(1));
+    assert!(uses.has_unrecorded());
+    assert_eq!(last_used(&db, ci).await, None);
+    assert_eq!(uses.record(&db, after(1)).await.unwrap(), 1);
+    assert_eq!(last_used(&db, ci).await, Some(start));
+    assert_eq!(last_used(&db, deploy).await, None);
+
+    uses.note(ci, after(59));
+    assert!(!uses.has_unrecorded());
+    assert_eq!(uses.record(&db, after(59)).await.unwrap(), 0);
+    uses.note(ci, after(60));
+    uses.note(deploy, after(61));
+    assert_eq!(uses.record(&db, after(61)).await.unwrap(), 2);
+    assert_eq!(last_used(&db, ci).await, Some(after(60)));
+    assert_eq!(last_used(&db, deploy).await, Some(after(61)));
+
+    uses.note(ci, after(300));
+    assert_eq!(uses.record(&db, after(300)).await.unwrap(), 1);
+    assert_eq!(last_used(&db, ci).await, Some(after(300)));
+}
+
+#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
+async fn never_moves_the_last_use_of_a_token_back(db: PgPool) {
+    let ci = token_id(&db, "ci").await;
+    let start = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    let (one, other) = (Uses::default(), Uses::default());
+
+    one.note(ci, start);
+    other.note(ci, start - TimeDelta::minutes(5));
+    assert_eq!(one.record(&db, start).await.unwrap(), 1);
+    assert_eq!(other.record(&db, start).await.unwrap(), 1);
+    assert_eq!(last_used(&db, ci).await, Some(start));
+    assert!(!other.has_unrecorded());
+}
+
+#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
+async fn records_the_use_of_a_token_that_is_gone(db: PgPool) {
+    let ci = token_id(&db, "ci").await;
+    let uses = Uses::default();
+    uses.note(ci, Utc::now());
+    uses.note(ci + 1, Utc::now());
+    sqlx::query!("DELETE FROM tokens WHERE id = $1", ci)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    assert_eq!(uses.record(&db, Utc::now()).await.unwrap(), 2);
+    assert!(!uses.has_unrecorded());
 }

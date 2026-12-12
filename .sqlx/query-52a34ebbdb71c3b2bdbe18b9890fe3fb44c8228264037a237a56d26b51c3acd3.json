@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pg_current_wal_lsn()::text AS \"lsn!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "lsn!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "52a34ebbdb71c3b2bdbe18b9890fe3fb44c8228264037a237a56d26b51c3acd3"
+}

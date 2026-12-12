@@ -27,9 +27,12 @@ use argon2::{ARGON2ID_IDENT, Argon2, Params, PasswordHash, PasswordVerifier};
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use sqlx::PgPool;
+use tokio::sync::Notify;
 use tokio::task;
+use tracing::{error, info, warn};
 
 use super::{Principal, is_principal_name};
+use crate::db;
 
 /// How long a password that matched its hash is taken without hashing it
 /// again.
@@ -41,6 +44,7 @@ pub struct Principals {
     path: Option<PathBuf>,
     robots: RwLock<Arc<HashMap<String, Arc<Robot>>>>,
     reloading: tokio::sync::Mutex<()>,
+    behind: Notify,
 }
 
 impl Principals {
@@ -52,6 +56,7 @@ impl Principals {
             path: path.map(Path::to_owned),
             robots: RwLock::default(),
             reloading: tokio::sync::Mutex::new(()),
+            behind: Notify::new(),
         };
         principals.reload().await?;
         Ok(principals)
@@ -61,16 +66,52 @@ impl Principals {
     /// can't be read or doesn't fit the database changes nothing, and the
     /// robots of the last good file stay. Returns how many robots the file
     /// has.
+    ///
+    /// A read-only database can't be made to match. The passwords of the
+    /// file count from then on all the same, for the managed principals
+    /// that the database has, and [`follow`](Self::follow) makes it match
+    /// once it takes writes.
     pub async fn reload(&self) -> Result<usize> {
         let _reloading = self.reloading.lock().await;
         let robots = match &self.path {
             Some(path) => read(path)?,
             None => HashMap::new(),
         };
-        sync(&self.db, &robots).await?;
+        let names: Vec<String> = robots.keys().cloned().collect();
+        let admins: Vec<bool> = names.iter().map(|name| robots[name].admin).collect();
+        match sync(&self.db, &names, &admins).await {
+            Ok(()) => {}
+            Err(err) if db::refused_write(&err) => {
+                if !in_step(&self.db, &names, &admins).await? {
+                    warn!(
+                        "the database is read-only: its managed principals stay as they \
+                         are until it takes writes"
+                    );
+                    self.behind.notify_one();
+                }
+            }
+            Err(err) => return Err(err),
+        }
         let count = robots.len();
         *self.robots.write().unwrap() = Arc::new(robots);
         Ok(count)
+    }
+
+    /// Makes the database match the file whenever a read-only database
+    /// kept [`reload`](Self::reload) from it, once the database takes
+    /// writes: it looks every `recheck`. Runs for as long as it is polled.
+    pub async fn follow(&self, recheck: Duration) {
+        loop {
+            self.behind.notified().await;
+            db::writable(&self.db, "managed principals", recheck).await;
+            match self.reload().await {
+                Ok(robots) => info!(robots, "brought the managed principals up to date"),
+                Err(err) => error!(
+                    cause = format!("{err:#}"),
+                    "couldn't bring the managed principals up to date"
+                ),
+            }
+        }
     }
 
     /// How many robots the file has.
@@ -241,12 +282,11 @@ fn parse(text: &str) -> Result<HashMap<String, Arc<Robot>>> {
     Ok(robots)
 }
 
-/// Makes the managed principals of the database those of `robots`, in one
-/// transaction. A robot that is gone from the file stays, disabled. A name
-/// that a principal outside the file has already is an error.
-async fn sync(db: &PgPool, robots: &HashMap<String, Arc<Robot>>) -> Result<()> {
-    let names: Vec<String> = robots.keys().cloned().collect();
-    let admins: Vec<bool> = names.iter().map(|name| robots[name].admin).collect();
+/// Makes the managed principals of the database the robots named `names`,
+/// in one transaction: `admins` has the admin flag of each. A robot that
+/// is gone from the file stays, disabled. A name that a principal outside
+/// the file has already is an error.
+async fn sync(db: &PgPool, names: &[String], admins: &[bool]) -> Result<()> {
     let mut tx = db.begin().await?;
     let upserted = sqlx::query_scalar!(
         "INSERT INTO principals (kind, name, admin, managed)
@@ -254,8 +294,8 @@ async fn sync(db: &PgPool, robots: &HashMap<String, Arc<Robot>>) -> Result<()> {
          ON CONFLICT (name) DO UPDATE SET admin = excluded.admin, disabled = false
          WHERE principals.managed
          RETURNING name",
-        &names,
-        &admins
+        names,
+        admins
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -275,12 +315,35 @@ async fn sync(db: &PgPool, robots: &HashMap<String, Arc<Robot>>) -> Result<()> {
     sqlx::query!(
         "UPDATE principals SET disabled = true
          WHERE managed AND NOT disabled AND name <> ALL($1)",
-        &names
+        names
     )
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Whether the managed principals of the database are what [`sync`] would
+/// make them.
+async fn in_step(db: &PgPool, names: &[String], admins: &[bool]) -> sqlx::Result<bool> {
+    sqlx::query_scalar!(
+        r#"SELECT NOT EXISTS (
+                      SELECT FROM unnest($1::text[], $2::bool[]) AS robot (name, admin)
+                      LEFT JOIN principals ON principals.name = robot.name
+                      WHERE principals.id IS NULL
+                         OR NOT principals.managed
+                         OR principals.disabled
+                         OR principals.admin <> robot.admin
+                  )
+                  AND NOT EXISTS (
+                      SELECT FROM principals
+                      WHERE managed AND NOT disabled AND name <> ALL($1)
+                  ) AS "in_step!""#,
+        names,
+        admins
+    )
+    .fetch_one(db)
+    .await
 }
 
 #[cfg(test)]

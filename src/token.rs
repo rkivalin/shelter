@@ -105,8 +105,14 @@ async fn post_token(
         Some("refresh_token") => {
             let token = refresh_token.as_deref().and_then(AccessToken::parse);
             let token = token.ok_or_else(bad_credentials)?;
+            let AppState {
+                db,
+                limits,
+                token_uses,
+                ..
+            } = &state;
             let principal =
-                credentials::token_principal::<Error>(&state.db, &state.limits, source, &token);
+                credentials::token_principal::<Error>(db, limits, token_uses, source, &token);
             principal.await?.ok_or_else(bad_credentials)?
         }
         _ => {
@@ -132,9 +138,11 @@ async fn password_principal(
         db,
         managed,
         limits,
+        token_uses,
         ..
     } = state;
-    let principal = credentials::principal::<Error>(db, managed, limits, source, user, password);
+    let principal =
+        credentials::principal::<Error>(db, managed, limits, token_uses, source, user, password);
     principal.await?.ok_or_else(bad_credentials)
 }
 

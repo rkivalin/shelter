@@ -22,6 +22,7 @@ use sqlx::{PgConnection, PgPool};
 use tokio::time::sleep;
 use tracing::{info, warn};
 
+use crate::db;
 use crate::metrics::Metrics;
 
 /// How often a server collects garbage.
@@ -340,10 +341,12 @@ pub async fn remove_repos(
 
 /// Collects garbage every `interval`, for as long as it is polled, with
 /// the grace period `grace`. A pass that fails is logged, and the next one
-/// starts over. `metrics` counts the passes and what they removed.
+/// starts over. A pass waits for a read-only database to take writes.
+/// `metrics` counts the passes and what they removed.
 pub async fn run(db: PgPool, metrics: Arc<Metrics>, grace: Duration, interval: Duration) {
     loop {
         sleep(interval).await;
+        db::writable(&db, "garbage collection", db::RECHECK).await;
         match metrics.gc.pass(collect(&db, grace)).await {
             Ok(collected) => {
                 metrics.gc_unlinked.add(collected.unlinked);

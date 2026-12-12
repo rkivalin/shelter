@@ -17,6 +17,7 @@ use sqlx::PgPool;
 use tokio::time::sleep;
 use tracing::{error, info, warn};
 
+use crate::db;
 use crate::metrics::Metrics;
 use crate::name::Digest;
 use crate::storage::{Key, Listed, Store};
@@ -294,8 +295,9 @@ async fn digest_of(store: &Store, digest: &str, key: &str) -> Result<Digest> {
 
 /// Scrubs for the first time after `delay` and then every `interval`,
 /// for as long as it is polled, and hashes `sample` blobs again each
-/// time. A pass that fails is logged, and the next one starts over.
-/// `metrics` counts the passes and holds what the last one found.
+/// time. A pass that fails is logged, and the next one starts over. A
+/// pass waits for a read-only database to take writes. `metrics` counts
+/// the passes and holds what the last one found.
 pub async fn run(
     db: PgPool,
     store: Store,
@@ -306,6 +308,7 @@ pub async fn run(
 ) {
     sleep(delay).await;
     loop {
+        db::writable(&db, "scrub", db::RECHECK).await;
         let pass = scrub(&db, &store, ORPHAN_AGE, sample);
         match metrics.scrub.pass(pass).await {
             Ok(scrubbed) => {

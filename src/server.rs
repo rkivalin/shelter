@@ -27,6 +27,7 @@ use self::proxy::Listener;
 use crate::access::bearer::Signer;
 use crate::access::limits::Limits;
 use crate::access::managed::Principals;
+use crate::access::tokens::{self, Uses};
 use crate::api;
 use crate::api::uploads::janitor;
 use crate::config::Config;
@@ -67,6 +68,8 @@ pub struct AppState {
     pub managed: Arc<Principals>,
     /// The limits on failed credential checks and on anonymous requests.
     pub limits: Arc<Limits>,
+    /// The uses of access tokens that the database is yet to learn of.
+    pub token_uses: Arc<Uses>,
     /// The proxies that are believed about where a request comes from.
     pub proxies: Arc<Proxies>,
     /// What the server counts about itself.
@@ -106,6 +109,7 @@ impl Server {
             signer: Arc::new(Signer::new(&config.auth, &config.external_url)),
             managed: Arc::new(managed),
             limits: Arc::new(Limits::new(config.anonymous_requests_per_minute)),
+            token_uses: Arc::default(),
             proxies: Arc::new(Proxies::new(config.trusted_proxies.clone())),
             metrics: Arc::new(Metrics::new()),
         };
@@ -141,6 +145,12 @@ impl Server {
         Arc::clone(&self.state.managed)
     }
 
+    /// The uses of access tokens that the server is yet to write to the
+    /// database.
+    pub fn token_uses(&self) -> Arc<Uses> {
+        Arc::clone(&self.state.token_uses)
+    }
+
     /// The address the server listens on.
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         self.listener.local_addr()
@@ -157,10 +167,17 @@ impl Server {
     /// after [`SHUTDOWN_DEADLINE`] if they haven't. Until it returns, it
     /// also applies the retention rules, collects garbage, ends stale
     /// upload sessions, scrubs the bucket, deletes the objects that the
-    /// deletion queue names and serves the metrics.
+    /// deletion queue names, records when access tokens were used, keeps
+    /// the managed principals of the database in step with their file and
+    /// serves the metrics.
     pub async fn run(self, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<()> {
         let AppState {
-            db, store, metrics, ..
+            db,
+            store,
+            metrics,
+            managed,
+            token_uses,
+            ..
         } = self.state.clone();
         let mut jobs = JoinSet::new();
         if let Some(listener) = self.metrics_listener {
@@ -197,6 +214,12 @@ impl Server {
             scrub::DELAY,
             scrub::INTERVAL,
         ));
+        jobs.spawn(tokens::record_uses(
+            db.clone(),
+            token_uses,
+            tokens::RECORD_INTERVAL,
+        ));
+        jobs.spawn(async move { managed.follow(db::RECHECK).await });
         jobs.spawn(deletions::run(db, store, metrics, deletions::INTERVAL));
         serve(self.listener, self.router, shutdown, SHUTDOWN_DEADLINE).await
     }

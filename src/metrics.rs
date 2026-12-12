@@ -446,7 +446,8 @@ pub async fn count(State(state): State<AppState>, request: Request, next: Next) 
 /// Builds the routes of the metrics listener: `/metrics`, which reports
 /// what [`Metrics`] has counted, what the limits have refused, how many
 /// upload slots are taken and, when the database answers, how many upload
-/// sessions there are and how long the deletion queue is.
+/// sessions there are, how long the deletion queue is and whether the
+/// database is read-only.
 pub fn router() -> Router<AppState> {
     Router::new().route("/metrics", get(read))
 }
@@ -489,6 +490,16 @@ async fn read(State(state): State<AppState>) -> Response {
         "Whether the database answered when the metrics were read.",
     );
     sample(&mut text, name, &[], u8::from(backlog.is_some()));
+    let name = "shelter_database_read_only";
+    family(
+        &mut text,
+        name,
+        "gauge",
+        "Whether the database refused writes when the metrics were read.",
+    );
+    if let Some(backlog) = &backlog {
+        sample(&mut text, name, &[], u8::from(backlog.read_only));
+    }
     let name = "shelter_upload_sessions";
     family(
         &mut text,
@@ -514,10 +525,12 @@ async fn read(State(state): State<AppState>) -> Response {
     ([(CONTENT_TYPE, content_type)], text).into_response()
 }
 
-/// What the database holds that is waiting to be dealt with.
+/// What the database holds that is waiting to be dealt with, and whether
+/// it is read-only.
 struct Backlog {
     uploads: i64,
     deletions: i64,
+    read_only: bool,
 }
 
 /// Asks the database for its [`Backlog`], and gives up on one that
@@ -526,7 +539,8 @@ async fn backlog(db: &PgPool) -> Option<Backlog> {
     let counts = sqlx::query_as!(
         Backlog,
         r#"SELECT (SELECT count(*) FROM uploads) AS "uploads!",
-                  (SELECT count(*) FROM deletions) AS "deletions!""#
+                  (SELECT count(*) FROM deletions) AS "deletions!",
+                  current_setting('transaction_read_only') = 'on' AS "read_only!""#
     )
     .fetch_one(db);
     match timeout(DATABASE_PATIENCE, counts).await {

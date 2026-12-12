@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT principals.id, principals.name, principals.admin\n         FROM tokens JOIN principals ON principals.id = tokens.principal_id\n         WHERE tokens.hash = $1\n           AND (tokens.expires_at IS NULL OR tokens.expires_at > now())\n           AND NOT principals.disabled",
+  "query": "SELECT tokens.id AS token, principals.id, principals.name, principals.admin\n         FROM tokens JOIN principals ON principals.id = tokens.principal_id\n         WHERE tokens.hash = $1\n           AND (tokens.expires_at IS NULL OR tokens.expires_at > now())\n           AND NOT principals.disabled",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "token",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tokens",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "id",
         "type_info": "Int8",
         "origin": {
@@ -15,7 +26,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 2,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "admin",
         "type_info": "Bool",
         "origin": {
@@ -45,8 +56,9 @@
     "nullable": [
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "c3111517a8a9de9bdea73d6046e2234dbbf9b778a55dd75e39fcdb510b3cbeff"
+  "hash": "dc7998de88a576098f6f5df24bce47f53cd6fbc534d14fb5422b6cd713cba5fb"
 }

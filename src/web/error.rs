@@ -8,13 +8,15 @@ use serde::Serialize;
 use tracing::error;
 
 use crate::access::limits::Exceeded;
+use crate::db;
 
 /// A request that failed. As a response it has a JSON body with a message
 /// for whoever sent the request: `{"error": "no such namespace"}`.
 ///
 /// Any other error turns into one with `?`: a failure of the registry
 /// itself, answered with `500`. Its cause is logged and kept from the
-/// client.
+/// client. A write that a read-only database refused is no failure: it is
+/// answered with `503`.
 #[derive(Debug)]
 pub struct Error {
     status: StatusCode,
@@ -70,8 +72,12 @@ impl Error {
 
 impl<E: Into<anyhow::Error>> From<E> for Error {
     fn from(cause: E) -> Self {
+        let cause = cause.into();
+        if db::refused_write(&cause) {
+            return Self::new(StatusCode::SERVICE_UNAVAILABLE, db::READ_ONLY);
+        }
         Self {
-            cause: Some(cause.into()),
+            cause: Some(cause),
             ..Self::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "the registry failed to handle the request",

@@ -2,6 +2,7 @@
 
 use std::time::SystemTime;
 
+use chrono::{TimeDelta, Utc};
 use reqwest::header::{CACHE_CONTROL, CONTENT_TYPE, WWW_AUTHENTICATE};
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
@@ -332,4 +333,50 @@ async fn refuses_a_bad_oauth_form(db: PgPool) {
         let body: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
         assert_eq!(body["errors"][0]["code"], "UNSUPPORTED");
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn notes_the_use_of_a_token_and_writes_nothing(db: PgPool) {
+    let registry = Registry::start(&db).await;
+    let ci = robot(&db, "ci", false).await;
+    let secret = token(&db, &ci, None).await;
+    let uses = &registry.server.token_uses;
+    let last_used = async || {
+        let token = sqlx::query_scalar!(
+            "SELECT last_used_at FROM tokens WHERE principal_id = $1",
+            ci.id
+        );
+        token.fetch_one(&db).await.unwrap()
+    };
+
+    let request = registry
+        .get(&[])
+        .basic_auth("deploy", Some(secret.expose()));
+    let response = request.send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let other = AccessToken::generate().unwrap();
+    let form = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", other.expose()),
+    ];
+    let response = registry.post(&form).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(!uses.has_unrecorded());
+
+    let request = registry.get(&[]).basic_auth("ci", Some(secret.expose()));
+    assert_eq!(request.send().await.unwrap().status(), StatusCode::OK);
+    assert!(uses.has_unrecorded());
+    assert_eq!(last_used().await, None);
+    assert_eq!(uses.record(&db, Utc::now()).await.unwrap(), 1);
+    let first = last_used().await.unwrap();
+    assert!(Utc::now() - first < TimeDelta::minutes(1));
+
+    let form = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", secret.expose()),
+    ];
+    let response = registry.post(&form).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!uses.has_unrecorded());
+    assert_eq!(last_used().await, Some(first));
 }

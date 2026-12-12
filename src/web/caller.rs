@@ -57,12 +57,16 @@ impl FromRequestParts<AppState> for Caller {
             db,
             managed,
             limits,
+            token_uses,
             ..
         } = state;
         let principal = if let Some(token) = bearer(authorization) {
-            credentials::token_principal::<Error>(db, limits, source, &token).await?
+            credentials::token_principal::<Error>(db, limits, token_uses, source, &token).await?
         } else if let Some((user, password)) = credentials::basic(authorization) {
-            credentials::principal::<Error>(db, managed, limits, source, &user, &password).await?
+            let principal = credentials::principal::<Error>(
+                db, managed, limits, token_uses, source, &user, &password,
+            );
+            principal.await?
         } else {
             None
         };

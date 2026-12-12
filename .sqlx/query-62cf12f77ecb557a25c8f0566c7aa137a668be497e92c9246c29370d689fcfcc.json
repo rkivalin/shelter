@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT NOT EXISTS (\n                      SELECT FROM unnest($1::text[], $2::bool[]) AS robot (name, admin)\n                      LEFT JOIN principals ON principals.name = robot.name\n                      WHERE principals.id IS NULL\n                         OR NOT principals.managed\n                         OR principals.disabled\n                         OR principals.admin <> robot.admin\n                  )\n                  AND NOT EXISTS (\n                      SELECT FROM principals\n                      WHERE managed AND NOT disabled AND name <> ALL($1)\n                  ) AS \"in_step!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "in_step!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "BoolArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "62cf12f77ecb557a25c8f0566c7aa137a668be497e92c9246c29370d689fcfcc"
+}

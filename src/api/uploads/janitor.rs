@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::claim::{self, Claim};
 use super::session::Session;
+use crate::db;
 use crate::metrics::Metrics;
 use crate::storage::Store;
 
@@ -107,8 +108,8 @@ async fn end(db: &PgPool, store: &Store, id: Uuid, ttl: Duration) -> Result<bool
 
 /// Ends stale sessions every `interval`, for as long as it is polled: the
 /// ones that have taken no bytes for `ttl`. A pass that fails is logged,
-/// and the next one starts over. `metrics` counts the passes and what
-/// they ended.
+/// and the next one starts over. A pass waits for a read-only database to
+/// take writes. `metrics` counts the passes and what they ended.
 pub async fn run(
     db: PgPool,
     store: Store,
@@ -118,6 +119,7 @@ pub async fn run(
 ) {
     loop {
         sleep(interval).await;
+        db::writable(&db, "upload janitor", db::RECHECK).await;
         match metrics.janitor.pass(sweep(&db, &store, ttl)).await {
             Ok(swept) => {
                 metrics.janitor_ended.add(swept.ended);
