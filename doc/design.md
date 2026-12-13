@@ -1081,23 +1081,23 @@ upload_ttl = "24h"                      # optional, §5.5
 scrub_sample = 100                      # optional, §8.3
 
 [database]
-url_file = "/etc/shelter/database-url"
+url_file = "database-url"
 
 [storage]
 endpoint = "https://s3.example.com"
 region = "us-east-1"
 bucket = "shelter"
-credentials_file = "/etc/shelter/s3-credentials"
+credentials_file = "s3-credentials"
 part_size = "16MiB"
 
 [auth]
-secret_file = "/etc/shelter/secret"
-previous_secret_file = "/etc/shelter/secret.previous"   # optional, §7.3
-principals_file = "/etc/shelter/principals.toml"   # optional, §7.1
+secret_file = "secret"
+previous_secret_file = "secret.previous"           # optional, §7.3
+principals_file = "principals.toml"                # optional, §7.1
 
 [auth.oidc]                                        # optional
 issuer = "https://auth.example.com"
-credentials_file = "/etc/shelter/oidc-credentials.json"
+credentials_file = "oidc-credentials.json"
 bootstrap_admin = "admin@example.com"              # optional, §7.1
 ```
 
@@ -1117,7 +1117,14 @@ relative path in the file is taken from the file's directory.
   level, which is `info` by default, and can filter by module.
 - shelter ships as `.deb` and Arch packages with a hardened systemd unit
   (`DynamicUser`, `ProtectSystem=strict`, no writable paths), and as a
-  container image.
+  container image. The unit hands the configuration and the files it names
+  to shelter as systemd credentials, so that in `/etc/shelter` they can be
+  readable by root alone. A credential keeps the name of its file, and the
+  configuration names its files relative to its own directory, so it finds
+  them among the credentials. A file that the unit doesn't load, such as
+  the principals file, takes a `LoadCredential=` line in a drop-in. A
+  reload reads the principals file again. On systemd 260 or later the
+  credentials are copied anew before it.
 - Migrations are embedded `sqlx` migrations, run at startup under a lock, so
   instances can start together. An instance doesn't start on a schema that
   a newer version has migrated, nor on an older one that it can't migrate

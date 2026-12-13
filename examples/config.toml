@@ -1,0 +1,92 @@
+# The configuration of shelter, which it reads from /etc/shelter/config.toml
+# or from the file that --config names. A key it doesn't know is an error.
+#
+# Secrets are kept in files of their own, named relative to the directory of
+# this file. The systemd unit hands this file and the ones it names to
+# shelter as credentials, so in /etc/shelter they can be readable by root
+# alone. A file named here that the unit doesn't load yet needs a
+# LoadCredential= line in a drop-in of the unit (systemctl edit shelter).
+
+# The address that the registry, its API and its UI are served on, behind a
+# reverse proxy that terminates TLS.
+listen = "127.0.0.1:5000"
+
+# The URL that clients reach the registry at, without a path.
+external_url = "https://registry.example.com"
+
+# The address that /metrics is served on, in the Prometheus text format and
+# without credentials: one that only the monitoring reaches. Without it,
+# there are no metrics.
+# metrics_listen = "127.0.0.1:9090"
+
+# The proxies that are believed when they name the address a request comes
+# from, as addresses or as ranges without host bits. Without them, a request
+# comes from the address that connects.
+# trusted_proxies = ["127.0.0.1/32"]
+
+# Whether the trusted proxies name it in a PROXY protocol header at the start
+# of every connection, rather than in X-Forwarded-For.
+# proxy_protocol = false
+
+# The most requests that bring the bytes of a blob at a time. Each of them
+# holds up to a part of the blob in memory.
+# max_concurrent_uploads = 16
+
+# The most requests without credentials that one address may make in a
+# minute.
+# anonymous_requests_per_minute = 3000
+
+# How long garbage collection keeps a blob that no manifest uses any more,
+# and an empty repository after its last push.
+# gc_grace = "6h"
+
+# How long an upload may go without taking bytes before it is ended.
+# upload_ttl = "24h"
+
+# How many blobs a scrub reads back from the bucket each day to hash them
+# again.
+# scrub_sample = 0
+
+[database]
+# A file that holds the URL of the PostgreSQL database, such as
+# postgres://shelter:password@db.example.com/shelter.
+url_file = "database-url"
+
+[storage]
+# The S3 API of the object store, the region requests are signed for and the
+# bucket that holds the blobs. The bucket should have a lifecycle rule that
+# aborts incomplete multipart uploads after a few days.
+endpoint = "https://s3.example.com"
+region = "us-east-1"
+bucket = "shelter"
+
+# A file in the format of the AWS shared credentials file, whose [default]
+# profile has aws_access_key_id and aws_secret_access_key.
+credentials_file = "s3-credentials"
+
+# The size of the parts that a large blob is uploaded in.
+# part_size = "16MiB"
+
+[auth]
+# A file of at least 32 random bytes that tokens are signed with, such as the
+# output of `openssl rand -base64 48`.
+secret_file = "secret"
+
+# The secret that tokens were signed with before, which keeps them valid
+# while instances move to a new one.
+# previous_secret_file = "secret.previous"
+
+# The managed principals: robots with a name, a password hash (argon2id or
+# bcrypt) and optionally the admin flag, as [[robot]] tables. A reload
+# (SIGHUP) reads the file again.
+# principals_file = "principals.toml"
+
+# The OIDC provider that users sign in to the UI with. Its credentials file
+# is a JSON object with the client_id and client_secret that the provider
+# knows the registry by, and the provider has to take
+# /auth/oidc/callback at external_url as a redirect URI. The user whose
+# verified email is bootstrap_admin becomes a global admin by signing in.
+# [auth.oidc]
+# issuer = "https://auth.example.com"
+# credentials_file = "oidc-credentials.json"
+# bootstrap_admin = "admin@example.com"

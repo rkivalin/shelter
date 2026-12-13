@@ -1,0 +1,68 @@
+[Unit]
+Description=shelter container registry
+Documentation=https://github.com/rkivalin/shelter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/shelter --config ${CREDENTIALS_DIRECTORY}/config.toml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5s
+# Above the 30 seconds that requests in flight get to finish at a stop.
+TimeoutStopSec=45s
+LimitNOFILE=65536
+
+# The configuration and the files it names reach shelter as credentials:
+# copies that only the service can read, so that in /etc/shelter they can be
+# readable by root alone. The configuration names its files relative to its
+# own directory, which is the directory of the credentials here. A file that
+# the configuration adds, such as its principals_file or the credentials_file
+# of [auth.oidc], needs a line of its own in a drop-in
+# (systemctl edit shelter). A line for a name that the unit loads already
+# takes the place of the unit's, so that a drop-in can load that file from
+# elsewhere too, or encrypted with LoadCredentialEncrypted=:
+#
+#     [Service]
+#     LoadCredential=principals.toml:/etc/shelter/principals.toml
+#
+# A reload reads the principals file again. From systemd 260 on it reads the
+# file as /etc/shelter has it then; before, it takes a restart.
+LoadCredential=config.toml:/etc/shelter/config.toml
+LoadCredential=database-url:/etc/shelter/database-url
+LoadCredential=s3-credentials:/etc/shelter/s3-credentials
+LoadCredential=secret:/etc/shelter/secret
+RefreshOnReload=credentials
+
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+PrivateUsers=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

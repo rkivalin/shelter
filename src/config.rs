@@ -590,6 +590,62 @@ mod tests {
     }
 
     #[test]
+    fn loads_the_example_configuration() {
+        let example = include_str!("../examples/config.toml");
+        let config = load(&dir(example)).unwrap();
+        assert_eq!(config.auth.secret.expose(), SECRET);
+        assert!(config.metrics_listen.is_none());
+        assert!(config.auth.oidc.is_none());
+    }
+
+    #[test]
+    fn documents_the_defaults_in_the_example_configuration() {
+        let example = include_str!("../examples/config.toml");
+        let is_setting = |text: &str| {
+            text.starts_with('[')
+                || text.split_once(" = ").is_some_and(|(key, _)| {
+                    !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                })
+        };
+        let every_setting: String = example
+            .lines()
+            .map(|line| match line.strip_prefix("# ") {
+                Some(text) if is_setting(text) => format!("{text}\n"),
+                _ => format!("{line}\n"),
+            })
+            .collect();
+        let files = dir(&every_setting);
+        fs::write(files.path().join("secret.previous"), SECRET.repeat(2)).unwrap();
+        fs::write(
+            files.path().join("oidc-credentials.json"),
+            r#"{"client_id": "registry", "client_secret": "oidc-secret"}"#,
+        )
+        .unwrap();
+
+        let every = load(&files).unwrap();
+        assert!(every.metrics_listen.is_some());
+        assert!(!every.trusted_proxies.is_empty());
+        assert!(every.auth.previous_secret.is_some());
+        assert!(every.auth.principals_file.is_some());
+        assert!(every.auth.oidc.is_some());
+
+        let defaults = load(&dir(example)).unwrap();
+        assert_eq!(every.proxy_protocol, defaults.proxy_protocol);
+        assert_eq!(
+            every.max_concurrent_uploads,
+            defaults.max_concurrent_uploads
+        );
+        assert_eq!(
+            every.anonymous_requests_per_minute,
+            defaults.anonymous_requests_per_minute
+        );
+        assert_eq!(every.gc_grace, defaults.gc_grace);
+        assert_eq!(every.upload_ttl, defaults.upload_ttl);
+        assert_eq!(every.scrub_sample, defaults.scrub_sample);
+        assert_eq!(every.storage.part_size, defaults.storage.part_size);
+    }
+
+    #[test]
     fn keeps_secrets_out_of_debug_output() {
         let output = format!("{:?}", load(&dir(CONFIG)).unwrap());
         assert!(output.contains("key-id"), "{output}");

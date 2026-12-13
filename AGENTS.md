@@ -57,6 +57,10 @@ it in the same commit when a decision changes.
   database there.
 - `tests/clients.sh` pushes and pulls through a running shelter with
   docker, podman, skopeo, crane, oras and helm.
+- `examples/` holds what a package installs beside the binary: the
+  systemd unit, `shelter.service`, and the configuration, `config.toml`.
+  A test in `config.rs` loads that configuration with every setting in
+  its comments turned on, and checks the defaults it names.
 - `compose.yaml` is the dev stack: PostgreSQL with a hot standby and an
   S3-compatible object store. `dev/config.toml` runs shelter on it, with a
   global admin robot, `dev-admin`, in `dev/principals.toml`.
