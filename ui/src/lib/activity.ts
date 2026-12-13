@@ -1,0 +1,413 @@
+// How the activity page tells the history of the registry: a sentence for
+// each event, with links to what it names, and the deletions of a
+// retention pass folded into one entry.
+
+import { formatDay, shortDigest } from './format.js';
+import type { RegistryEvent, RegistryEvents } from './types.js';
+
+/**
+ * A piece of the sentence that tells what an event did: words, a `name`
+ * (of a repository, a tag, a namespace, a principal or a token), which
+ * links to its page where there is one, or a `digest` cut short, with
+ * the whole of it in `title`.
+ */
+export interface Part {
+	text: string;
+	kind?: 'name' | 'digest';
+	href?: string;
+	title?: string;
+}
+
+/** The types of events that the API lists on their own, as `type` names them. */
+export const TYPES = [
+	{ value: '', label: 'Everything' },
+	{ value: 'pushes', label: 'Pushes' },
+	{ value: 'deletions', label: 'Deletions' },
+	{ value: 'retention', label: 'Retention' },
+	{ value: 'changes', label: 'Changes' }
+] as const;
+
+export type Type = (typeof TYPES)[number]['value'];
+
+/** The type that `value`, a parameter of the page, names: everything for any other. */
+export function typeOf(value: string | null): Type {
+	return TYPES.find((type) => type.value === value)?.value ?? '';
+}
+
+/** What the activity page shows: events of one type, of one repository, or all. */
+export interface Filter {
+	type: Type;
+	repository: string;
+}
+
+function query(filter: Filter, after: string | null = null): string {
+	const query = new URLSearchParams();
+	if (filter.type !== '') {
+		query.set('type', filter.type);
+	}
+	if (filter.repository !== '') {
+		query.set('repository', filter.repository);
+	}
+	if (after !== null) {
+		query.set('after', after);
+	}
+	const search = query.toString();
+	return search === '' ? '' : `?${search}`;
+}
+
+/** The path of the page that shows the events of `filter`. */
+export function activityPath(filter: Filter): string {
+	return `/activity${query(filter)}`;
+}
+
+/** The path in the API of the page of the events of `filter` after `after`. */
+export function eventsPath(filter: Filter, after: string | null): string {
+	return `/api/v1/events${query(filter, after)}`;
+}
+
+/**
+ * How many entries a page of the activity page has at least, when the
+ * history has them: events, or runs of the deletions of retention, which
+ * show as one.
+ */
+export const SHOWN = 50;
+
+/** The most pages of the API that one page of the activity page reads. */
+export const ROUNDS = 10;
+
+/**
+ * Reads pages of the events with `read`, from the one after `after`, until
+ * they make {@link SHOWN} entries or the history ends. A page of the API
+ * looks through a part of the history only, and has few events or none
+ * when the viewer may see few of them, and a pass of retention can fill
+ * many pages: this reads at most {@link ROUNDS} pages, and `next` says
+ * where to go on from.
+ */
+export async function gather(
+	read: (after: string | null) => Promise<RegistryEvents>,
+	after: string | null
+): Promise<RegistryEvents> {
+	const events: RegistryEvent[] = [];
+	let next = after;
+	for (let round = 0; round < ROUNDS; round++) {
+		const page = await read(next);
+		events.push(...page.events);
+		next = page.next;
+		if (next === null || fold(events).length >= SHOWN) {
+			break;
+		}
+	}
+	return { events, next };
+}
+
+function text(value: unknown): string {
+	return typeof value === 'string' ? value : '';
+}
+
+/** Whether retention made the change, rather than a principal or a client. */
+export function byRetention(event: RegistryEvent): boolean {
+	return event.actor === null && event.detail.by === 'retention';
+}
+
+/** Who made the change, as the subject of its sentence. */
+export function actorOf(event: RegistryEvent): string {
+	if (event.actor !== null) {
+		return event.actor;
+	}
+	return byRetention(event) ? 'Retention' : 'A client without credentials';
+}
+
+function name(value: string, href?: string): Part {
+	return { text: value, kind: 'name', href };
+}
+
+function digest(value: string): Part {
+	return { text: shortDigest(value), kind: 'digest', title: value };
+}
+
+function repositoryHref(repository: string): string {
+	return `/repositories/${repository}`;
+}
+
+function prefixName(prefix: string): string {
+	return prefix === '' ? '(root)' : prefix;
+}
+
+function namespace(event: RegistryEvent): Part {
+	const href = event.namespace_id === null ? undefined : `/namespaces/${event.namespace_id}`;
+	return name(prefixName(text(event.detail.namespace)), href);
+}
+
+/**
+ * The principal named `principal` in `event`. It links to the page of the
+ * principal that has that name now, which is the one the event's
+ * `principal_id` stands for.
+ */
+function principal(event: RegistryEvent, principal: string): Part {
+	const current = text(event.detail.name) || text(event.detail.principal);
+	const linked = event.principal_id !== null && principal === current;
+	return name(principal, linked ? `/principals/${event.principal_id}` : undefined);
+}
+
+function list(words: string[]): string {
+	if (words.length < 2) {
+		return words.join('');
+	}
+	return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
+function counted(count: number, one: string, many = `${one}s`): string {
+	return `${count} ${count === 1 ? one : many}`;
+}
+
+/**
+ * What `event` did, as the rest of a sentence that {@link actorOf} begins.
+ * What retention deleted names the namespace whose rules it was, unless
+ * `withRules` is false.
+ */
+export function describe(event: RegistryEvent, withRules = true): Part[] {
+	const { detail } = event;
+	const repository = event.repository ?? '';
+	const manifest = event.digest ?? '';
+	const rules: Part[] =
+		withRules && byRetention(event)
+			? [{ text: ' by the rules of ' }, name(prefixName(text(detail.namespace)))]
+			: [];
+	switch (event.kind) {
+		case 'tag.push':
+			return [
+				{ text: 'pushed ' },
+				name(
+					`${repository}:${event.tag ?? ''}`,
+					`${repositoryHref(repository)}/-/manifests/${manifest}`
+				),
+				{ text: ' ' },
+				digest(manifest)
+			];
+		case 'tag.delete':
+			return [
+				{ text: 'deleted the tag ' },
+				name(`${repository}:${event.tag ?? ''}`, repositoryHref(repository)),
+				{ text: ' ' },
+				digest(manifest),
+				...rules
+			];
+		case 'manifest.delete':
+			return [
+				{ text: 'deleted the manifest ' },
+				{
+					...name(`${repository}@${shortDigest(manifest)}`, repositoryHref(repository)),
+					title: manifest
+				},
+				...rules
+			];
+		case 'blob.delete':
+			return [
+				{ text: 'deleted the blob ' },
+				digest(manifest),
+				{ text: ' from ' },
+				name(repository, repositoryHref(repository))
+			];
+		case 'namespace.create':
+			return [{ text: `created the ${text(detail.visibility)} namespace ` }, namespace(event)];
+		case 'namespace.update':
+			return [
+				{ text: 'made the namespace ' },
+				namespace(event),
+				{ text: ` ${text(detail.visibility)}` }
+			];
+		case 'namespace.delete':
+			return [{ text: 'deleted the namespace ' }, namespace(event)];
+		case 'grant.set': {
+			const permissions = Array.isArray(detail.permissions) ? detail.permissions.map(text) : [];
+			return [
+				{ text: 'granted ' },
+				principal(event, text(detail.principal)),
+				{ text: ` ${list(permissions)} in ` },
+				namespace(event)
+			];
+		}
+		case 'grant.delete':
+			return [
+				{ text: 'removed the grant of ' },
+				principal(event, text(detail.principal)),
+				{ text: ' in ' },
+				namespace(event)
+			];
+		case 'retention.set': {
+			const set = typeof detail.rules === 'object' && detail.rules !== null;
+			const empty = !set || Object.keys(detail.rules as object).length === 0;
+			return [
+				{ text: empty ? 'removed the retention rules of ' : 'set the retention rules of ' },
+				namespace(event)
+			];
+		}
+		case 'principal.create':
+			return created(event);
+		case 'principal.update':
+			return updated(event);
+		case 'principal.delete':
+			return [
+				{ text: `deleted the ${text(detail.kind) || 'principal'} ` },
+				principal(event, text(detail.principal))
+			];
+		case 'token.create': {
+			const expires = text(detail.expires_at);
+			return [
+				{ text: 'created the token ' },
+				name(text(detail.token)),
+				{ text: ' of ' },
+				principal(event, text(detail.principal)),
+				{
+					text:
+						expires === '' ? ', which never expires' : `, which expires on ${formatDay(expires)}`
+				}
+			];
+		}
+		case 'token.delete':
+			return [
+				{ text: 'deleted the token ' },
+				name(text(detail.token)),
+				{ text: ' of ' },
+				principal(event, text(detail.principal))
+			];
+		default:
+			return [{ text: 'recorded ' }, name(event.kind)];
+	}
+}
+
+function created(event: RegistryEvent): Part[] {
+	const { detail } = event;
+	const who = text(detail.principal);
+	const admin = detail.admin === true;
+	if (detail.kind === 'user' && event.actor === who) {
+		return [
+			{
+				text: admin
+					? 'signed in for the first time, as a global admin'
+					: 'signed in for the first time'
+			}
+		];
+	}
+	return [
+		{ text: `created the ${text(detail.kind) || 'principal'} ` },
+		principal(event, who),
+		...(admin ? [{ text: ' as a global admin' }] : [])
+	];
+}
+
+function updated(event: RegistryEvent): Part[] {
+	const { detail } = event;
+	const before = text(detail.principal);
+	const now = text(detail.name) || before;
+	const clauses: Part[][] = [];
+	if (typeof detail.name === 'string') {
+		clauses.push([
+			{ text: 'renamed ' },
+			principal(event, before),
+			{ text: ' to ' },
+			principal(event, now)
+		]);
+	}
+	if (typeof detail.admin === 'boolean') {
+		clauses.push([
+			{ text: 'made ' },
+			principal(event, now),
+			{ text: detail.admin ? ' a global admin' : ' no longer a global admin' }
+		]);
+	}
+	if (typeof detail.disabled === 'boolean') {
+		clauses.push([{ text: detail.disabled ? 'disabled ' : 'enabled ' }, principal(event, now)]);
+	}
+	if (clauses.length === 0) {
+		return [{ text: 'changed ' }, principal(event, now)];
+	}
+	return clauses.flatMap((clause, n) => (n === 0 ? clause : [{ text: ' and ' }, ...clause]));
+}
+
+/**
+ * Deletions that retention made one after another by the rules of one
+ * namespace, the most recent first: one pass, or the ones of the page
+ * that were not interrupted by anything else.
+ */
+export interface Run {
+	namespace: string;
+	events: RegistryEvent[];
+}
+
+/** An entry of the activity page: an event, or a run of retention deletions. */
+export type Entry = { event: RegistryEvent } | { run: Run };
+
+/**
+ * The longest time between two deletions of retention in one run. A pass
+ * runs every hour and deletes in batches that follow each other closely.
+ */
+export const RUN_GAP_MS = 15 * 60 * 1000;
+
+/**
+ * `events`, the most recent first, as the entries of the page: deletions
+ * of retention that follow each other by the rules of the same namespace
+ * are folded into a run, when there are at least two of them.
+ */
+export function fold(events: RegistryEvent[]): Entry[] {
+	const entries: Entry[] = [];
+	let run: Run | null = null;
+	const close = () => {
+		if (run !== null) {
+			entries.push(run.events.length > 1 ? { run } : { event: run.events[0] });
+			run = null;
+		}
+	};
+	for (const event of events) {
+		if (!byRetention(event)) {
+			close();
+			entries.push({ event });
+			continue;
+		}
+		const prefix = text(event.detail.namespace);
+		if (run === null || !continues(run, prefix, event)) {
+			close();
+			run = { namespace: prefix, events: [] };
+		}
+		run.events.push(event);
+	}
+	close();
+	return entries;
+}
+
+/** Whether a deletion of retention by the rules of `prefix` goes on `run`. */
+function continues(run: Run, prefix: string, event: RegistryEvent): boolean {
+	const last = run.events[run.events.length - 1];
+	const gap = new Date(last.at).getTime() - new Date(event.at).getTime();
+	return prefix === run.namespace && gap <= RUN_GAP_MS;
+}
+
+/** The key of an entry in a list that grows at its end. */
+export function entryKey(entry: Entry): string {
+	return 'run' in entry ? `run-${entry.run.events[0].id}` : `${entry.event.id}`;
+}
+
+/** What the deletions of a run did, as the rest of a sentence that `Retention` begins. */
+export function describeRun(run: Run): Part[] {
+	const tags = run.events.filter((event) => event.kind === 'tag.delete').length;
+	const manifests = run.events.length - tags;
+	const repositories = new Set(run.events.map((event) => event.repository)).size;
+	const deleted = [
+		...(tags > 0 ? [counted(tags, 'tag')] : []),
+		...(manifests > 0 ? [counted(manifests, 'manifest')] : [])
+	];
+	return [
+		{ text: `deleted ${list(deleted)} in ${counted(repositories, 'repository', 'repositories')}` },
+		{ text: ' by the rules of ' },
+		name(prefixName(run.namespace))
+	];
+}
+
+/** The retention rules that a `retention.set` event set, when it set any. */
+export function rulesOf(event: RegistryEvent): unknown {
+	const { rules } = event.detail;
+	if (event.kind !== 'retention.set' || typeof rules !== 'object' || rules === null) {
+		return null;
+	}
+	return Object.keys(rules).length === 0 ? null : rules;
+}

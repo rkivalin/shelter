@@ -11,9 +11,7 @@
 //! `/-/`, which no name has: `…/-/tags`, `…/-/manifests/<reference>` and
 //! `…/-/manifests/<reference>/config`.
 //!
-//! A list comes in pages of at most 100 entries, as many as `limit` says.
-//! A page that the list goes on after has `next`, which `after` takes to
-//! ask for the page that follows.
+//! A list comes in pages: see [`super::page`].
 
 use std::collections::HashMap;
 
@@ -31,18 +29,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use sqlx::PgPool;
 use tokio::task::spawn_blocking;
-use url::form_urlencoded;
 
+use super::page::{Params, cut};
 use super::{Error, Viewer};
 use crate::access::{self, Permission, Permissions};
 use crate::api;
 use crate::name::{Digest, Reference, RepoName, Tag};
 use crate::server::AppState;
 use crate::storage::Key;
-
-/// The most entries a page of a list has, and how many it has when the
-/// request doesn't say.
-const PAGE_SIZE: usize = 100;
 
 /// The most tags, referrers and indexes that a manifest names of its own.
 const LISTED: i64 = 100;
@@ -766,54 +760,6 @@ async fn config(state: &AppState, repo: &Found, reference: &Reference) -> Result
     Ok(([(CONTENT_TYPE, json)], data.freeze()).into_response())
 }
 
-/// The parameters of a request for a list.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Params {
-    after: Option<String>,
-    limit: usize,
-    search: Option<String>,
-    sort: Option<String>,
-}
-
-impl Params {
-    /// Reads the parameters of `query`. A parameter that is there twice
-    /// counts the first time, and an empty one not at all.
-    fn parse(query: Option<&str>) -> Result<Self, Error> {
-        let mut params = Self::default();
-        let mut limit = None;
-        for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
-            let slot = match &*key {
-                "after" => &mut params.after,
-                "limit" => &mut limit,
-                "search" => &mut params.search,
-                "sort" => &mut params.sort,
-                _ => continue,
-            };
-            if slot.is_none() && !value.is_empty() {
-                *slot = Some(value.into_owned());
-            }
-        }
-        params.limit = match limit {
-            None => PAGE_SIZE,
-            Some(limit) => limit
-                .parse()
-                .ok()
-                .filter(|limit| (1..=PAGE_SIZE).contains(limit))
-                .ok_or_else(|| Error::invalid("`limit` is a number from 1 to 100"))?,
-        };
-        Ok(params)
-    }
-}
-
-/// Cuts `entries`, read up to one more than `limit`, down to a page.
-/// Returns what `next` says, as `position` spells it from the last entry
-/// of the page, when the list goes on.
-fn cut<T>(entries: &mut Vec<T>, limit: usize, position: impl Fn(&T) -> String) -> Option<String> {
-    let more = entries.len() > limit;
-    entries.truncate(limit);
-    entries.last().filter(|_| more).map(position)
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -897,40 +843,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_parameters_of_a_list() {
-        let params =
-            |query: Option<&str>| Params::parse(query).map_err(|error| error.status().as_u16());
-        assert_eq!(
-            params(None),
-            Ok(Params {
-                limit: 100,
-                ..Params::default()
-            })
-        );
-        assert_eq!(
-            params(Some("after=a%2Fb&limit=5&search=App&sort=name&other=1")),
-            Ok(Params {
-                after: Some("a/b".to_owned()),
-                limit: 5,
-                search: Some("App".to_owned()),
-                sort: Some("name".to_owned()),
-            })
-        );
-        assert_eq!(
-            params(Some("after=&after=b&search=&limit=")),
-            Ok(Params {
-                after: Some("b".to_owned()),
-                limit: 100,
-                ..Params::default()
-            })
-        );
-        assert_eq!(params(Some("limit=100")).unwrap().limit, 100);
-        for limit in ["0", "101", "-1", "ten", "1.5", "99999999999999999999999"] {
-            assert_eq!(params(Some(&format!("limit={limit}"))), Err(400), "{limit}");
-        }
-    }
-
-    #[test]
     fn spells_where_a_page_of_tags_ends_so_that_it_reads_back() {
         let pushed_at = DateTime::from_timestamp_micros(1_797_112_085_652_123).unwrap();
         let spelled = Position::spell(Order::Pushed, "v1.0", pushed_at);
@@ -999,18 +911,5 @@ mod tests {
         for raw in [&b"{}"[..], b"[]", b"{\"manifests\": {}}", b"not json"] {
             assert_eq!(platforms(raw), None);
         }
-    }
-
-    #[test]
-    fn cuts_a_list_down_to_a_page() {
-        let mut entries = vec![1, 2, 3];
-        assert_eq!(
-            cut(&mut entries, 2, |n| n.to_string()),
-            Some("2".to_owned())
-        );
-        assert_eq!(entries, [1, 2]);
-        let mut entries = vec![1, 2];
-        assert_eq!(cut(&mut entries, 2, |n| n.to_string()), None);
-        assert_eq!(entries, [1, 2]);
     }
 }

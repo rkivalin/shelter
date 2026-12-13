@@ -161,5 +161,34 @@ export interface Manifest {
 	indexes: string[];
 }
 
+/**
+ * An entry of the history of the registry. `detail` names, by prefix and by
+ * name, the namespace and the principal of an administrative change, and
+ * says how it changed them. Their ids are those of the namespace and the
+ * principal that have that prefix and that name now.
+ */
+export interface RegistryEvent {
+	id: number;
+	at: string;
+	/** Who made the change, or nobody for retention and clients without credentials. */
+	actor: string | null;
+	kind: string;
+	repository: string | null;
+	tag: string | null;
+	digest: string | null;
+	detail: Record<string, unknown>;
+	namespace_id: number | null;
+	principal_id: number | null;
+}
+
+/**
+ * A page of the history. One can have fewer events than asked for and
+ * still have `next`, which goes on further back.
+ */
+export interface RegistryEvents {
+	events: RegistryEvent[];
+	next: string | null;
+}
+
 /** The config of a manifest, or why the UI doesn't show it. */
 export type Config = { value: unknown } | { missing: string };

@@ -199,7 +199,9 @@ Notes:
   names retention (§8.1). An administrative change is named after what it
   changed, as in `namespace.create`, `grant.set`, `retention.set`,
   `principal.update` or `token.delete`, and `detail` says which one and
-  how. A token itself is never part of an event.
+  how. A token itself is never part of an event. An index on
+  `(repo, id)` lists the events of a repository. Nothing deletes an event
+  yet: how long the history is kept is open (§13).
 
 ## 4. Distribution API
 
@@ -956,8 +958,15 @@ public, as an anonymous pull gets it. Pages:
   on their pages, and delete those of users.
 - A change that a read-only database refuses (§10.1) keeps what was typed,
   and the page says that the registry is read-only for now.
-- **Activity:** recent pushes, deletions, retention runs and administrative
-  changes, read from `events`.
+- **Activity** (signed in): what was pushed, deleted and changed, the most
+  recent first, all of it or of one type (pushes, deletions by clients,
+  deletions by retention, administrative changes) or of one repository,
+  which its page links to. A viewer sees the events of the repositories it
+  may pull from, the administrative changes of the namespaces it is an
+  admin of, and those of itself and its tokens. A global admin sees all of
+  them, and alone sees the deletions of namespaces. The deletions that
+  retention made one after another by the rules of one namespace show as
+  one entry, which opens to the list of them.
 
 Everything the UI does goes through `/api/v1`, which is also the automation
 surface. A browser authenticates with the session cookie, and CSRF protection
@@ -994,6 +1003,7 @@ The API speaks JSON and names what it manages by id:
 | `repositories`                         | list the repositories that the caller may pull, by name, with `search` for a part of the name |
 | `repositories/{name}`, `…/-/tags`      | read a repository, and list its tags newest first or by name (`sort=name`) |
 | `…/-/manifests/{reference}`, `…/-/manifests/{reference}/config` | read a manifest by tag or digest, and the config of an image |
+| `events`                               | list the history that the caller may see, the most recent first, of one `repository` or of one `type`: `pushes`, `deletions`, `retention` or `changes` |
 
 - A global admin may do all of it. The admin of a namespace sets its
   visibility, edits its grants and its retention rules, and lists the
@@ -1011,9 +1021,17 @@ The API speaks JSON and names what it manages by id:
   be: the API reads them without credentials too, for what is public, and
   answers for one that the caller may not pull from as for one that
   doesn't exist.
-- The repositories and the tags come in pages of at most 100, which
-  `limit` makes smaller. A page that isn't the last has `next`, which
-  `after` takes to read the page after it.
+- The repositories, the tags and the events come in pages of at most 100,
+  which `limit` makes smaller. A page that isn't the last has `next`,
+  which `after` takes to read the page after it. A page of events looks
+  through at most 10 000 of them, so that a caller who may see few costs
+  no more than one who may see all: it can have fewer events than asked
+  for and still have `next`.
+- The names in an event decide who sees it, as the registry has them now:
+  an event of the past goes to whoever may see what has its names today.
+  An administrative event has, next to the prefix and the name in its
+  `detail`, the ids of the namespace and of the principal that have them
+  now, if there are any.
 - The size of a manifest is that of the blobs it uses, and for an index
   that of the blobs of the manifests it lists as well, each blob counted
   once, from what the database knows. The platforms of an index are read
@@ -1199,6 +1217,11 @@ answer is not counted either.
 - **Robots owned by a namespace.** Today only global admins create robots.
   Letting namespace admins create robots that can only be granted inside
   their namespace would let teams manage their own CI credentials.
+- **How long events are kept.** Nothing deletes an event yet, and every
+  tag that retention deletes adds one. Whether the history is pruned by
+  age or by count, whether administrative changes are kept longer as an
+  audit trail, where that is set, and what webhooks will need of the
+  outbox are undecided.
 - **Retention by last pull.** "Not pulled in 90 days" needs the pull path to
   record something. A batched counter would keep it off the request path, but
   it ends the rule that pulls write nothing (§10.1).

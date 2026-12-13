@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { activityPath } from '#lib/activity.js';
 	import { api } from '#lib/api.js';
 	import Command from '#lib/components/Command.svelte';
 	import Copy from '#lib/components/Copy.svelte';
@@ -63,6 +64,9 @@
 	<span class="mono">{repository.namespace || '(root)'}</span> · you may {repository.permissions.join(
 		', '
 	)}
+	{#if data.viewer}
+		· <a href={activityPath({ type: '', repository: repository.name })}>activity</a>
+	{/if}
 </p>
 
 {#if tags.length === 0}

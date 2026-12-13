@@ -1,8 +1,8 @@
 //! The JSON API under `/api/v1/`, which the UI and automation manage the
 //! registry with: its namespaces with their grants and retention rules,
 //! its principals and their access tokens. The UI reads the repositories
-//! there too. With it comes `/auth/`, where a browser signs in to the UI
-//! and out of it.
+//! and the history of the registry there too. With it comes `/auth/`,
+//! where a browser signs in to the UI and out of it.
 //!
 //! A request carries the credentials of a principal, or the cookie of a
 //! session that a sign-in gave a browser: see [`Caller`]. A
@@ -24,9 +24,11 @@ mod auth;
 mod caller;
 mod cookies;
 mod error;
+mod events;
 mod grants;
 mod input;
 mod namespaces;
+mod page;
 mod principals;
 mod repositories;
 mod retention;
@@ -48,6 +50,7 @@ use crate::server::AppState;
 /// them may be stored by a cache.
 pub fn router() -> Router<AppState> {
     let v1 = Router::new()
+        .route("/events", get(events::list))
         .route(
             "/namespaces",
             get(namespaces::list).post(namespaces::create),

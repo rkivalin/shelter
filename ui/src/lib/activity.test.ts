@@ -1,0 +1,349 @@
+import { describe, expect, it } from 'vitest';
+import {
+	ROUNDS,
+	RUN_GAP_MS,
+	SHOWN,
+	actorOf,
+	activityPath,
+	describe as describeEvent,
+	describeRun,
+	entryKey,
+	eventsPath,
+	fold,
+	gather,
+	rulesOf,
+	typeOf,
+	type Part
+} from './activity.js';
+import type { RegistryEvent, RegistryEvents } from './types.js';
+
+const DIGEST = 'sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+const SHORT = 'sha256:e3b0c44298fc';
+
+let ids = 0;
+
+function event(fields: Partial<RegistryEvent>): RegistryEvent {
+	ids += 1;
+	return {
+		id: ids,
+		at: '2026-12-12T21:40:07.000000Z',
+		actor: 'ci',
+		kind: 'tag.push',
+		repository: null,
+		tag: null,
+		digest: null,
+		detail: {},
+		namespace_id: null,
+		principal_id: null,
+		...fields
+	};
+}
+
+function pushed(repository: string, tag: string): RegistryEvent {
+	return event({ kind: 'tag.push', repository, tag, digest: DIGEST });
+}
+
+function retained(namespace: string, kind: string, at: string, repository = 'team/app') {
+	return event({
+		actor: null,
+		kind,
+		repository,
+		tag: kind === 'tag.delete' ? 'v1' : null,
+		digest: DIGEST,
+		at,
+		detail: { by: 'retention', namespace }
+	});
+}
+
+function change(kind: string, detail: Record<string, unknown>, fields = {}): RegistryEvent {
+	return event({ actor: 'dev-admin', kind, detail, ...fields });
+}
+
+/** The sentence that `parts` make, with the links in brackets after what links. */
+function read(parts: Part[]): string {
+	return parts.map((part) => (part.href ? `${part.text} [${part.href}]` : part.text)).join('');
+}
+
+describe('typeOf', () => {
+	it('reads the type that the page shows', () => {
+		expect(typeOf('pushes')).toBe('pushes');
+		expect(typeOf('changes')).toBe('changes');
+		for (const value of [null, '', 'push', 'Pushes', 'tag.push']) {
+			expect(typeOf(value), `${value}`).toBe('');
+		}
+	});
+});
+
+describe('activityPath and eventsPath', () => {
+	it('carry the filter of the page', () => {
+		expect(activityPath({ type: '', repository: '' })).toBe('/activity');
+		expect(activityPath({ type: 'retention', repository: 'library/app' })).toBe(
+			'/activity?type=retention&repository=library%2Fapp'
+		);
+		expect(eventsPath({ type: '', repository: '' }, null)).toBe('/api/v1/events');
+		expect(eventsPath({ type: 'pushes', repository: '' }, '42')).toBe(
+			'/api/v1/events?type=pushes&after=42'
+		);
+		expect(eventsPath({ type: '', repository: 'library/app' }, null)).toBe(
+			'/api/v1/events?repository=library%2Fapp'
+		);
+	});
+});
+
+describe('gather', () => {
+	function pages(...pages: RegistryEvents[]) {
+		const asked: (string | null)[] = [];
+		const read = async (after: string | null) => {
+			asked.push(after);
+			return pages[asked.length - 1];
+		};
+		return { asked, read };
+	}
+
+	it('reads one page when it has enough events', async () => {
+		const page = { events: Array.from({ length: SHOWN }, () => pushed('a', 'v1')), next: '7' };
+		const { asked, read } = pages(page);
+		expect(await gather(read, null)).toEqual(page);
+		expect(asked).toEqual([null]);
+	});
+
+	it('reads on while the pages have few events, up to the end', async () => {
+		const [a, b] = [pushed('a', 'v1'), pushed('a', 'v2')];
+		const { asked, read } = pages(
+			{ events: [a], next: '90' },
+			{ events: [], next: '80' },
+			{ events: [b], next: null }
+		);
+		expect(await gather(read, '100')).toEqual({ events: [a, b], next: null });
+		expect(asked).toEqual(['100', '90', '80']);
+	});
+
+	it('counts a run of retention as one entry', async () => {
+		const at = '2026-12-12T21:40:07Z';
+		const run = Array.from({ length: SHOWN }, () => retained('team/', 'tag.delete', at));
+		const after = Array.from({ length: SHOWN - 1 }, () => pushed('a', 'v1'));
+		const { asked, read } = pages(
+			{ events: run, next: '90' },
+			{ events: after, next: '80' },
+			{ events: [], next: null }
+		);
+		expect(await gather(read, null)).toEqual({ events: [...run, ...after], next: '80' });
+		expect(asked).toEqual([null, '90']);
+	});
+
+	it('stops after a few pages and says where to go on from', async () => {
+		const empty = Array.from({ length: ROUNDS + 1 }, (_, n) => ({ events: [], next: `${n}` }));
+		const { asked, read } = pages(...empty);
+		expect(await gather(read, null)).toEqual({ events: [], next: `${ROUNDS - 1}` });
+		expect(asked).toHaveLength(ROUNDS);
+	});
+});
+
+describe('actorOf', () => {
+	it('names who made the change', () => {
+		expect(actorOf(pushed('a', 'v1'))).toBe('ci');
+		expect(actorOf(retained('team/', 'tag.delete', '2026-12-12T21:40:07Z'))).toBe('Retention');
+		expect(actorOf(event({ actor: null }))).toBe('A client without credentials');
+	});
+});
+
+describe('describe', () => {
+	it('tells what happened in a repository, with links', () => {
+		const at = '2026-12-12T21:40:07Z';
+		const cases: [RegistryEvent, string][] = [
+			[
+				pushed('library/app', 'v1'),
+				`pushed library/app:v1 [/repositories/library/app/-/manifests/${DIGEST}] ${SHORT}`
+			],
+			[
+				event({ kind: 'tag.delete', repository: 'library/app', tag: 'v1', digest: DIGEST }),
+				`deleted the tag library/app:v1 [/repositories/library/app] ${SHORT}`
+			],
+			[
+				event({ kind: 'manifest.delete', repository: 'library/app', digest: DIGEST }),
+				`deleted the manifest library/app@${SHORT} [/repositories/library/app]`
+			],
+			[
+				event({ kind: 'blob.delete', repository: 'library/app', digest: DIGEST }),
+				`deleted the blob ${SHORT} from library/app [/repositories/library/app]`
+			],
+			[
+				retained('team/', 'tag.delete', at),
+				`deleted the tag team/app:v1 [/repositories/team/app] ${SHORT} by the rules of team/`
+			],
+			[
+				retained('', 'manifest.delete', at),
+				`deleted the manifest team/app@${SHORT} [/repositories/team/app] by the rules of (root)`
+			]
+		];
+		for (const [given, sentence] of cases) {
+			expect(read(describeEvent(given)), given.kind).toBe(sentence);
+		}
+		expect(read(describeEvent(retained('team/', 'tag.delete', at), false))).toBe(
+			`deleted the tag team/app:v1 [/repositories/team/app] ${SHORT}`
+		);
+		const digest = describeEvent(pushed('library/app', 'v1'))[3];
+		expect(digest).toEqual({ text: SHORT, kind: 'digest', title: DIGEST });
+	});
+
+	it('tells what an administrative change did, with links to what still has the name', () => {
+		const linked = { namespace_id: 3, principal_id: 5 };
+		const cases: [RegistryEvent, string][] = [
+			[
+				change('namespace.create', { namespace: 'team/', visibility: 'private' }, linked),
+				'created the private namespace team/ [/namespaces/3]'
+			],
+			[
+				change('namespace.update', { namespace: '', visibility: 'public' }, linked),
+				'made the namespace (root) [/namespaces/3] public'
+			],
+			[change('namespace.delete', { namespace: 'team/' }), 'deleted the namespace team/'],
+			[
+				change(
+					'grant.set',
+					{ namespace: 'team/', principal: 'ci', permissions: ['pull', 'delete', 'admin'] },
+					linked
+				),
+				'granted ci [/principals/5] pull, delete and admin in team/ [/namespaces/3]'
+			],
+			[
+				change('grant.set', { namespace: 'team/', principal: 'ci', permissions: ['push'] }),
+				'granted ci push in team/'
+			],
+			[
+				change('grant.delete', { namespace: 'team/', principal: 'ci' }, linked),
+				'removed the grant of ci [/principals/5] in team/ [/namespaces/3]'
+			],
+			[
+				change('retention.set', { namespace: 'team/', rules: { keep: [] } }, linked),
+				'set the retention rules of team/ [/namespaces/3]'
+			],
+			[
+				change('retention.set', { namespace: 'team/', rules: {} }),
+				'removed the retention rules of team/'
+			],
+			[
+				change('principal.create', { principal: 'ci', kind: 'robot', admin: false }, linked),
+				'created the robot ci [/principals/5]'
+			],
+			[
+				change('principal.create', { principal: 'ops', kind: 'robot', admin: true }),
+				'created the robot ops as a global admin'
+			],
+			[
+				change(
+					'principal.create',
+					{ principal: 'a@example.com', kind: 'user', admin: true },
+					{ actor: 'a@example.com' }
+				),
+				'signed in for the first time, as a global admin'
+			],
+			[
+				change(
+					'principal.update',
+					{ principal: 'a@old.example.com', name: 'a@example.com' },
+					{ actor: 'a@example.com', principal_id: 5 }
+				),
+				'renamed a@old.example.com to a@example.com [/principals/5]'
+			],
+			[
+				change('principal.update', { principal: 'ci', admin: true, disabled: true }, linked),
+				'made ci [/principals/5] a global admin and disabled ci [/principals/5]'
+			],
+			[
+				change('principal.update', { principal: 'ci', admin: false }),
+				'made ci no longer a global admin'
+			],
+			[change('principal.update', { principal: 'ci', disabled: false }), 'enabled ci'],
+			[change('principal.update', { principal: 'ci' }), 'changed ci'],
+			[change('principal.delete', { principal: 'ci', kind: 'robot' }), 'deleted the robot ci'],
+			[
+				change(
+					'token.create',
+					{ principal: 'ci', token: 'deploy', expires_at: '2027-03-01T10:00:00Z' },
+					linked
+				),
+				'created the token deploy of ci [/principals/5], which expires on 2027-03-01'
+			],
+			[
+				change('token.create', { principal: 'ci', token: 'deploy' }),
+				'created the token deploy of ci, which never expires'
+			],
+			[
+				change('token.delete', { principal: 'ci', token: 'deploy' }),
+				'deleted the token deploy of ci'
+			],
+			[change('webhook.create', { url: 'https://example.com' }), 'recorded webhook.create']
+		];
+		for (const [given, sentence] of cases) {
+			expect(read(describeEvent(given)), given.kind).toBe(sentence);
+		}
+	});
+
+	it('takes a detail that lacks what it should have', () => {
+		expect(read(describeEvent(change('grant.set', {})))).toMatch(/^granted +in \(root\)$/);
+		expect(read(describeEvent(change('principal.delete', {})))).toBe('deleted the principal ');
+	});
+});
+
+describe('fold', () => {
+	const at = (minutes: number) => new Date(Date.UTC(2026, 11, 12, 21, 0) - minutes * 60_000);
+
+	it('folds the deletions of retention by the rules of a namespace that follow each other', () => {
+		const push = pushed('library/app', 'v1');
+		const first = retained('team/', 'tag.delete', at(1).toISOString(), 'team/a');
+		const second = retained('team/', 'manifest.delete', at(2).toISOString(), 'team/b');
+		const third = retained('team/', 'tag.delete', at(3).toISOString(), 'team/a');
+		const other = retained('other/', 'tag.delete', at(4).toISOString());
+		const later = retained('other/', 'tag.delete', at(5 + RUN_GAP_MS / 60_000).toISOString());
+		const alone = retained('team/', 'tag.delete', at(60).toISOString());
+		const change = event({ kind: 'grant.set', detail: { namespace: 'team/' } });
+
+		const entries = fold([push, first, second, third, other, later, change, alone]);
+		expect(entries).toEqual([
+			{ event: push },
+			{ run: { namespace: 'team/', events: [first, second, third] } },
+			{ event: other },
+			{ event: later },
+			{ event: change },
+			{ event: alone }
+		]);
+		expect(entries.map(entryKey)).toEqual([
+			`${push.id}`,
+			`run-${first.id}`,
+			`${other.id}`,
+			`${later.id}`,
+			`${change.id}`,
+			`${alone.id}`
+		]);
+		expect(fold([])).toEqual([]);
+	});
+
+	it('tells what a run deleted', () => {
+		const run = (kinds: string[], repositories: string[]) => ({
+			namespace: 'team/',
+			events: kinds.map((kind, n) =>
+				retained('team/', kind, at(n).toISOString(), repositories[n % repositories.length])
+			)
+		});
+		expect(
+			read(describeRun(run(['tag.delete', 'manifest.delete', 'tag.delete'], ['team/a', 'team/b'])))
+		).toBe('deleted 2 tags and 1 manifest in 2 repositories by the rules of team/');
+		expect(read(describeRun(run(['tag.delete', 'tag.delete'], ['team/a'])))).toBe(
+			'deleted 2 tags in 1 repository by the rules of team/'
+		);
+		expect(
+			read(describeRun({ ...run(['manifest.delete', 'manifest.delete'], ['a']), namespace: '' }))
+		).toBe('deleted 2 manifests in 1 repository by the rules of (root)');
+	});
+});
+
+describe('rulesOf', () => {
+	it('gives the rules that a change of them set', () => {
+		const rules = { keep: [{ pattern: '.*', most_recent: 5 }] };
+		expect(rulesOf(change('retention.set', { namespace: 'team/', rules }))).toEqual(rules);
+		expect(rulesOf(change('retention.set', { namespace: 'team/', rules: {} }))).toBeNull();
+		expect(rulesOf(change('retention.set', { namespace: 'team/' }))).toBeNull();
+		expect(rulesOf(change('grant.set', { rules }))).toBeNull();
+	});
+});

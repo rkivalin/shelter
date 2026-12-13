@@ -12,6 +12,7 @@
 
 	let sections = $derived([
 		{ path: '/', label: 'Repositories', shown: true },
+		{ path: '/activity', label: 'Activity', shown: data.viewer !== null },
 		{ path: '/namespaces', label: 'Namespaces', shown: data.viewer !== null },
 		{ path: '/principals', label: 'Principals', shown: data.viewer?.admin === true },
 		{ path: '/tokens', label: 'Tokens', shown: data.viewer !== null }

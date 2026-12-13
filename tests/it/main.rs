@@ -9,6 +9,7 @@ mod claims;
 mod common;
 mod db;
 mod deletions;
+mod events;
 mod gc;
 mod janitor;
 mod limits;
