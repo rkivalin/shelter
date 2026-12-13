@@ -38,6 +38,25 @@ jobs:
           cargo sqlx migrate run
           cargo sqlx prepare --check -- --all-targets
 
+  oldest-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # OLDEST_POSTGRES in src/db.rs.
+      SHELTER_DEV_POSTGRES: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Start the dev stack on PostgreSQL ${{ env.SHELTER_DEV_POSTGRES }}
+        run: docker compose up --detach --wait
+      - run: cargo test --locked
+
   ui:
     runs-on: ubuntu-latest
     timeout-minutes: 30

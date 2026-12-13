@@ -15,6 +15,10 @@ use crate::config::Database;
 /// schema in an empty database and bring an older schema up to date.
 pub static MIGRATOR: Migrator = sqlx::migrate!();
 
+/// The oldest major version of PostgreSQL that shelter runs on. CI runs the
+/// tests on it.
+pub const OLDEST_POSTGRES: i32 = 15;
+
 /// How often a background job that waits for a read-only database looks
 /// whether it takes writes again.
 pub const RECHECK: Duration = Duration::from_secs(10);
@@ -43,8 +47,8 @@ const UNDEFINED_TABLE: &str = "42P01";
 
 /// Connects to the database, brings its schema up to date and returns a
 /// pool of connections to it. Instances that start together take turns to
-/// migrate. A schema that a newer version of shelter has migrated is an
-/// error.
+/// migrate. A PostgreSQL older than [`OLDEST_POSTGRES`] and a schema that
+/// a newer version of shelter has migrated are errors.
 ///
 /// A read-only database can't be migrated: its schema has to be up to
 /// date already, and anything else is an error.
@@ -58,11 +62,15 @@ pub async fn connect(database: &Database) -> Result<PgPool> {
         Ok(connection) => connection.context("connecting to the database")?,
         Err(_) => bail!("connecting to the database took too long"),
     };
-    let version = sqlx::query_scalar!(r#"SELECT current_setting('server_version') AS "version!""#)
-        .fetch_one(&mut connection)
-        .await
-        .context("querying the database")?;
-    info!(version, "connected to PostgreSQL");
+    let server = sqlx::query!(
+        r#"SELECT current_setting('server_version') AS "version!",
+                  current_setting('server_version_num')::int AS "number!""#
+    )
+    .fetch_one(&mut connection)
+    .await
+    .context("querying the database")?;
+    info!(version = server.version, "connected to PostgreSQL");
+    supported(&server.version, server.number)?;
     let read_only = read_only(&mut connection).await;
     if read_only.context("querying the database")? {
         verify(&mut connection).await?;
@@ -114,6 +122,18 @@ pub async fn writable(db: &PgPool, job: &str, recheck: Duration) {
     if waiting {
         info!(job, "the database takes writes again: the job goes on");
     }
+}
+
+/// Refuses a server whose `server_version_num` is `number` if it is older
+/// than [`OLDEST_POSTGRES`]. `version` is its `server_version`, for the
+/// message.
+fn supported(version: &str, number: i32) -> Result<()> {
+    if number / 10000 < OLDEST_POSTGRES {
+        bail!(
+            "PostgreSQL {version} is too old: shelter needs PostgreSQL {OLDEST_POSTGRES} or later"
+        );
+    }
+    Ok(())
 }
 
 fn code(err: &sqlx::Error) -> Option<String> {
@@ -181,4 +201,28 @@ fn newer(version: i64) -> anyhow::Error {
         "the database was migrated by a newer version of shelter: \
          this one doesn't know migration {version}"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_a_postgresql_older_than_the_oldest_supported() {
+        let err = supported("14.20 (Debian 14.20-1.pgdg13+1)", 140020).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "PostgreSQL 14.20 (Debian 14.20-1.pgdg13+1) is too old: \
+             shelter needs PostgreSQL 15 or later"
+        );
+        supported("9.6.24", 90624).unwrap_err();
+    }
+
+    #[test]
+    fn takes_the_oldest_supported_postgresql_and_any_later() {
+        supported("15.0", 150000).unwrap();
+        supported("15.20", 150020).unwrap();
+        supported("18.7", 180007).unwrap();
+        supported("19devel", 190000).unwrap();
+    }
 }

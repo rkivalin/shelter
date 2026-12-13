@@ -49,7 +49,8 @@ external_url = "https://registry.example.com"
 
 [database]
 # A file that holds the URL of the PostgreSQL database, such as
-# postgres://shelter:password@db.example.com/shelter.
+# postgres://shelter:password@db.example.com/shelter. shelter needs
+# PostgreSQL 15 or later.
 url_file = "database-url"
 
 [storage]

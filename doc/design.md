@@ -1125,6 +1125,10 @@ relative path in the file is taken from the file's directory.
   the principals file, takes a `LoadCredential=` line in a drop-in. A
   reload reads the principals file again. On systemd 260 or later the
   credentials are copied anew before it.
+- shelter needs PostgreSQL 15 or later, the oldest release that the
+  PostgreSQL project still supports, and doesn't start on an older server.
+  CI runs the tests on 15 as well as on the latest release, so a migration
+  or a query that needs a later one can't come in unnoticed.
 - Migrations are embedded `sqlx` migrations, run at startup under a lock, so
   instances can start together. An instance doesn't start on a schema that
   a newer version has migrated, nor on an older one that it can't migrate

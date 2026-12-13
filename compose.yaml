@@ -2,7 +2,8 @@
 # tests. PostgreSQL with a hot standby and an S3-compatible object store,
 # published on localhost, or on SHELTER_DEV_HOST where the Docker daemon
 # isn't local. All keep their data in memory, so stopping the stack resets
-# it.
+# it. PostgreSQL is the latest release, or the major version that
+# SHELTER_DEV_POSTGRES names, such as 15, the oldest that shelter supports.
 #
 # The credentials are fixed and public. dev/config.toml points shelter here.
 
@@ -10,7 +11,7 @@ name: shelter-dev
 
 services:
   postgres:
-    image: postgres:18
+    image: postgres:${SHELTER_DEV_POSTGRES:-18}
     environment:
       POSTGRES_USER: shelter
       POSTGRES_PASSWORD: shelter
@@ -31,7 +32,7 @@ services:
   # A hot standby of the database: a read-only copy that follows it, for the
   # tests of what shelter does on one.
   standby:
-    image: postgres:18
+    image: postgres:${SHELTER_DEV_POSTGRES:-18}
     environment:
       PGPASSWORD: shelter
     entrypoint:

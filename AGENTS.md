@@ -66,7 +66,8 @@ it in the same commit when a decision changes.
   global admin robot, `dev-admin`, in `dev/principals.toml`.
 - `.sqlx/` holds the query metadata, and `.env` the settings of the
   development tools. Both are described below.
-- `.github/workflows/ci.yml` runs the checks, the distribution-spec
+- `.github/workflows/ci.yml` runs the checks, the tests again on the
+  oldest PostgreSQL that shelter supports, the distribution-spec
   conformance suite and `tests/clients.sh`, and checks and builds the UI
   into a release build.
 - `doc/design.md` is the design.
@@ -86,6 +87,13 @@ curl http://127.0.0.1:5001/metrics      # its metrics, on their own listener
   environment to the address its ports are reached at: Compose, sqlx and
   the tests follow it. `dev/config.toml` doesn't, so run shelter from an
   edited copy there.
+- shelter runs on PostgreSQL 15 or later (`OLDEST_POSTGRES` in `db.rs`).
+  The dev stack runs the latest release, or the major version that
+  `SHELTER_DEV_POSTGRES` in the environment names:
+  `SHELTER_DEV_POSTGRES=15 docker compose up -d --wait` recreates the
+  database and the standby on 15, which CI tests on too. A query or a
+  migration that needs a later version raises the minimum, which is a
+  decision to make in `doc/design.md` §10 first.
 - A new database has no namespace, and a push to a name that no namespace
   takes is denied.
   `curl -u dev-admin:dev-admin-password --json '{"prefix": ""}' http://127.0.0.1:5000/api/v1/namespaces`
