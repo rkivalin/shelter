@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT namespaces.id, namespaces.prefix, namespaces.visibility, grants.perms\n         FROM grants JOIN namespaces ON namespaces.id = grants.namespace_id\n         WHERE grants.principal_id = $1\n           AND ($2 OR EXISTS (\n               SELECT FROM grants AS own\n               WHERE own.namespace_id = grants.namespace_id\n                 AND own.principal_id = $3\n                 AND 'admin' = ANY(own.perms)\n           ))\n         ORDER BY namespaces.prefix",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "namespaces",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "prefix",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "namespaces",
+            "name": "prefix"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "visibility",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "namespaces",
+            "name": "visibility"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "perms",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "grants",
+            "name": "perms"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bool",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "36101b3100a366d417af4b0d483afe36855c0ce428bca41905ae655b771a5191"
+}

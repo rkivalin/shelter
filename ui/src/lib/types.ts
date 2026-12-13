@@ -46,6 +46,22 @@ export interface Grants {
 	grants: Grant[];
 }
 
+/** A grant that a principal has, in a namespace. */
+export interface HeldGrant {
+	namespace: Pick<Namespace, 'id' | 'prefix' | 'visibility'>;
+	/** The permissions as they were granted, without what they include. */
+	permissions: Permission[];
+}
+
+/**
+ * The grants of a principal: all of them for a global admin and the
+ * principal itself, those in the namespaces it administers for an admin
+ * of a namespace.
+ */
+export interface HeldGrants {
+	grants: HeldGrant[];
+}
+
 /** A retention rule that keeps the tags it matches and that meet its conditions. */
 export interface Keep {
 	pattern: string;

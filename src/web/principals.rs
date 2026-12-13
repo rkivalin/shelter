@@ -49,7 +49,7 @@ fn unknown() -> Error {
 
 /// Refuses the request unless `caller` may read every principal: it is a
 /// global admin or an admin of a namespace.
-async fn require_reader(state: &AppState, caller: &Caller) -> Result<(), Error> {
+pub async fn require_reader(state: &AppState, caller: &Caller) -> Result<(), Error> {
     let reader = caller.admin
         || sqlx::query_scalar!(
             r#"SELECT EXISTS (

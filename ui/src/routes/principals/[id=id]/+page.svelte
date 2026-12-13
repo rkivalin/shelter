@@ -6,6 +6,7 @@
 	import Problem from '#lib/components/Problem.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import TokenList from '#lib/components/TokenList.svelte';
+	import { ALLOWS, given } from '#lib/permissions.js';
 	import type { Principal } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -15,6 +16,7 @@
 	let self = $derived(data.viewer?.id === principal.id);
 	let globalAdmin = $derived(data.viewer?.admin === true);
 	let changes = $derived(globalAdmin && !self && !principal.managed);
+	let partial = $derived(!globalAdmin && !self);
 
 	let failed = $state<unknown>(null);
 
@@ -45,7 +47,9 @@
 	<title>{principal.name} · Principals · shelter</title>
 </svelte:head>
 
-<div class="crumbs"><a href="/principals">Principals</a></div>
+{#if globalAdmin || !self}
+	<div class="crumbs"><a href="/principals">Principals</a></div>
+{/if}
 <div class="title">
 	<h1>{principal.name}</h1>
 	{#if principal.admin}<span class="chip strong">admin</span>{/if}
@@ -73,6 +77,71 @@
 		robot is enabled while the file has it. Its grants are edited in the namespaces.
 	</p>
 {/if}
+
+{#if self}
+	<p class="hint own">No principal changes itself: a global admin does.</p>
+{/if}
+
+<section>
+	<h2>Grants</h2>
+	{#if partial}
+		<p class="hint">You see its grants in the namespaces that you administer only.</p>
+	{/if}
+	{#if principal.disabled}
+		<p class="hint">It is disabled: its grants allow it nothing until it is enabled again.</p>
+	{/if}
+	{#if data.grants.length === 0}
+		<p class="muted">
+			{#if self}
+				You have no grant in any namespace.
+			{:else if partial}
+				It has no grant in a namespace that you administer.
+			{:else}
+				It has no grant in any namespace.
+			{/if}
+		</p>
+	{:else}
+		<div class="scroll">
+			<table class="table">
+				<thead>
+					<tr>
+						<th>Namespace</th>
+						<th>Granted</th>
+						<th>Allows</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each data.grants as grant (grant.namespace.id)}
+						<tr>
+							<td>
+								<a class="prefix mono" href={`/namespaces/${grant.namespace.id}`}>
+									{grant.namespace.prefix || '(root)'}
+								</a>
+								{#if grant.namespace.visibility === 'public'}<span class="chip">public</span>{/if}
+							</td>
+							<td>
+								<div class="chips">
+									{#each grant.permissions as permission (permission)}
+										<span class="chip" title={ALLOWS[permission]}>{permission}</span>
+									{/each}
+								</div>
+							</td>
+							<td class="muted">{given(grant.permissions).join(', ')}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+		<p class="hint">
+			A grant is changed on the page of its namespace, by an admin of the namespace.
+		</p>
+	{/if}
+	{#if principal.admin}
+		<p class="hint">
+			As a global admin {self ? 'you may' : 'it may'} do everything in every namespace all the same.
+		</p>
+	{/if}
+</section>
 
 {#if globalAdmin && !self}
 	<section>
@@ -145,8 +214,6 @@
 		</div>
 		{#if failed}<Problem error={failed} />{/if}
 	</section>
-{:else if self}
-	<p class="hint">No principal changes itself: another global admin does.</p>
 {/if}
 
 {#if data.tokens !== null && data.viewer}
@@ -179,6 +246,16 @@
 	.managed {
 		margin-top: 1.25rem;
 		max-width: 48rem;
+	}
+
+	.own {
+		margin-top: 1rem;
+	}
+
+	.prefix {
+		font-weight: 500;
+		margin-right: 0.4rem;
+		overflow-wrap: anywhere;
 	}
 
 	.change {

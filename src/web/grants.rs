@@ -1,9 +1,11 @@
-//! The grants of a namespace: `/api/v1/namespaces/{id}/grants`.
+//! Grants: those of a namespace, `/api/v1/namespaces/{id}/grants`, and
+//! those of a principal, `/api/v1/principals/{id}/grants`.
 //!
-//! An admin of the namespace, or a global admin, reads and changes them.
-//! A grant is named by its principal and holds the permissions as they
-//! were granted: `push` alone, which lets its principal pull too, stays
-//! `push`.
+//! An admin of the namespace, or a global admin, reads and changes the
+//! grants of a namespace. A principal reads its own grants, and an admin
+//! of a namespace those of any principal in the namespaces it administers.
+//! A grant holds the permissions as they were granted: `push` alone, which
+//! lets its principal pull too, stays `push`.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -13,6 +15,7 @@ use serde_json::json;
 
 use super::input::Input;
 use super::namespaces::{administer, administered};
+use super::principals::{self, require_reader};
 use super::{Caller, Error, id, principal_id};
 use crate::access::Permission;
 use crate::events::{self, Kind};
@@ -37,6 +40,27 @@ struct Subject {
     id: i64,
     name: String,
     kind: String,
+}
+
+/// A grant of a principal as a response has it.
+#[derive(Serialize)]
+pub struct Held {
+    namespace: Scope,
+    permissions: Vec<&'static str>,
+}
+
+/// The grants of a principal as a response has them.
+#[derive(Serialize)]
+pub struct Holdings {
+    grants: Vec<Held>,
+}
+
+/// The namespace of a grant.
+#[derive(Serialize)]
+struct Scope {
+    id: i64,
+    prefix: String,
+    visibility: String,
 }
 
 /// The permissions that `names` has, each once, in the order they are
@@ -73,6 +97,53 @@ pub async fn list(
         },
     });
     Ok(Json(Grants {
+        grants: grants.collect(),
+    }))
+}
+
+/// `GET /api/v1/principals/{id}/grants` lists the grants of a principal,
+/// in the order of the prefixes of their namespaces. The principal itself
+/// and a global admin get all of them, and an admin of a namespace those
+/// in the namespaces it administers: what the grants of those namespaces
+/// show it.
+pub async fn of_principal(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(principal): Path<String>,
+) -> Result<Json<Holdings>, Error> {
+    let principal = principal_id(&principal, &caller)?;
+    if principal != caller.id {
+        require_reader(&state, &caller).await?;
+    }
+    if principals::find(&state.db, principal).await?.is_none() {
+        return Err(Error::not_found("no such principal"));
+    }
+    let rows = sqlx::query!(
+        "SELECT namespaces.id, namespaces.prefix, namespaces.visibility, grants.perms
+         FROM grants JOIN namespaces ON namespaces.id = grants.namespace_id
+         WHERE grants.principal_id = $1
+           AND ($2 OR EXISTS (
+               SELECT FROM grants AS own
+               WHERE own.namespace_id = grants.namespace_id
+                 AND own.principal_id = $3
+                 AND 'admin' = ANY(own.perms)
+           ))
+         ORDER BY namespaces.prefix",
+        principal,
+        caller.admin || principal == caller.id,
+        caller.id
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let grants = rows.into_iter().map(|row| Held {
+        permissions: granted(&row.perms),
+        namespace: Scope {
+            id: row.id,
+            prefix: row.prefix,
+            visibility: row.visibility,
+        },
+    });
+    Ok(Json(Holdings {
         grants: grants.collect(),
     }))
 }

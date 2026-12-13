@@ -1040,6 +1040,80 @@ async fn shows_the_principals_to_admins_only(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn shows_the_grants_of_a_principal_where_the_caller_administers(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let open = namespace(&db, "open/", "public").await;
+    let team = namespace(&db, "team/", "private").await;
+    let tools = namespace(&db, "tools", "private").await;
+    let lead = robot(&db, "lead", false).await;
+    let ci = robot(&db, "ci", false).await;
+    let guest = robot(&db, "guest", false).await;
+    grant(&db, open, &ci, &["admin"]).await;
+    grant(&db, team, &ci, &["push"]).await;
+    grant(&db, tools, &ci, &["delete", "pull"]).await;
+    grant(&db, team, &lead, &["admin"]).await;
+    grant(&db, tools, &lead, &["pull", "push", "delete"]).await;
+    grant(&db, tools, &guest, &["pull"]).await;
+    let ci_secret = token(&db, &ci, None).await;
+    let lead_secret = token(&db, &lead, None).await;
+    let guest_secret = token(&db, &guest, None).await;
+    let of = |id: i64| format!("/principals/{id}/grants");
+    let held = |id: i64, prefix: &str, visibility: &str, permissions: Value| {
+        json!({
+            "namespace": {"id": id, "prefix": prefix, "visibility": visibility},
+            "permissions": permissions,
+        })
+    };
+    let read = |secret: &AccessToken, path: &str| {
+        let request = with(&server, secret, Method::GET, path);
+        ok(request, None, StatusCode::OK)
+    };
+    let own = "/principals/self/grants";
+
+    let all = json!({"grants": [
+        held(open, "open/", "public", json!(["admin"])),
+        held(team, "team/", "private", json!(["push"])),
+        held(tools, "tools", "private", json!(["pull", "delete"])),
+    ]});
+    let by_admin = as_admin(&server, Method::GET, &of(ci.id));
+    assert_eq!(ok(by_admin, None, StatusCode::OK).await, all);
+    assert_eq!(read(&ci_secret, &of(ci.id)).await, all);
+    assert_eq!(read(&ci_secret, own).await, all);
+
+    assert_eq!(
+        read(&lead_secret, &of(ci.id)).await,
+        json!({"grants": [held(team, "team/", "private", json!(["push"]))]})
+    );
+    assert_eq!(
+        read(&lead_secret, own).await,
+        json!({"grants": [
+            held(team, "team/", "private", json!(["admin"])),
+            held(tools, "tools", "private", json!(["pull", "push", "delete"])),
+        ]})
+    );
+    let admin = as_admin(&server, Method::GET, "/principals/self");
+    let admin = ok(admin, None, StatusCode::OK).await;
+    let admin = admin["id"].as_i64().unwrap();
+    assert_eq!(read(&lead_secret, &of(admin)).await, json!({"grants": []}));
+    for path in [of(0), "/principals/lead/grants".to_owned()] {
+        let request = with(&server, &lead_secret, Method::GET, &path);
+        assert_eq!(status(request, None).await, StatusCode::NOT_FOUND, "{path}");
+    }
+
+    assert_eq!(
+        read(&guest_secret, own).await,
+        json!({"grants": [held(tools, "tools", "private", json!(["pull"]))]})
+    );
+    for id in [ci.id, lead.id, 0] {
+        let request = with(&server, &guest_secret, Method::GET, &of(id));
+        assert_eq!(status(request, None).await, StatusCode::FORBIDDEN, "{id}");
+    }
+    let anonymous = request(&server, Method::GET, &of(ci.id));
+    assert_eq!(status(anonymous, None).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(changes(&db).await, []);
+}
+
+#[sqlx::test(migrations = false)]
 async fn lets_a_principal_manage_its_own_tokens(db: PgPool) {
     let server = TestServer::start(&db).await;
     let root = root_namespace(&mut db.acquire().await.unwrap()).await;

@@ -84,6 +84,7 @@ pub fn router() -> Router<AppState> {
                 .patch(principals::update)
                 .delete(principals::delete),
         )
+        .route("/principals/{principal}/grants", get(grants::of_principal))
         .route(
             "/principals/{principal}/tokens",
             get(tokens::list).post(tokens::create),

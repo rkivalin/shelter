@@ -52,10 +52,15 @@
 		</div>
 		<nav aria-label="Account">
 			{#if data.viewer}
-				<span class="viewer">
+				<a
+					class="viewer"
+					href={`/principals/${data.viewer.id}`}
+					title="Your grants and tokens"
+					aria-current={page.url.pathname === `/principals/${data.viewer.id}` ? 'page' : undefined}
+				>
 					{data.viewer.name}
 					{#if data.viewer.admin}<span class="chip">admin</span>{/if}
-				</span>
+				</a>
 				<button type="button" class="link" onclick={signOut}>Sign out</button>
 			{:else if page.url.pathname !== '/sign-in'}
 				<a href={signInPath(page.url)}>Sign in</a>
@@ -131,6 +136,12 @@
 		align-items: center;
 		gap: 0.4rem;
 		color: var(--muted);
+	}
+
+	.viewer:hover,
+	.viewer[aria-current='page'] {
+		color: var(--text);
+		text-decoration: none;
 	}
 
 	main {

@@ -953,8 +953,11 @@ public, as an anonymous pull gets it. Pages:
   the rules would delete before saving them. A global admin creates and
   deletes namespaces.
 - **Principals** (global admin): users and robots, create robots, disable,
-  global admin flag, delete, and a principal's tokens. A managed principal
-  is read-only there.
+  global admin flag, delete, and a principal's grants and tokens. A managed
+  principal is read-only there. An admin of a namespace opens a principal
+  from the grants of the namespace, and sees its grants in the namespaces
+  it administers only, which the page says. The viewer's name in the
+  header leads to its own page, with all of its grants.
 - **Tokens:** your own access tokens. A new one is shown once, with the
   command that logs in with it. Global admins manage the tokens of robots
   on their pages, and delete those of users.
@@ -1008,6 +1011,7 @@ The API speaks JSON and names what it manages by id:
 | `namespaces/{id}/grants`, `…/grants/{principal}` | list, set and delete grants |
 | `namespaces/{id}/retention`, `…/retention/dry-run` | read and set the rules, list the tags that rules would delete |
 | `principals`, `principals/{id}`        | create robots, list, disable, make admin, delete |
+| `principals/{id}/grants`               | list the grants of a principal, by the prefixes of their namespaces |
 | `principals/{id}/tokens`, `…/tokens/{token}` | list, create and delete tokens |
 | `repositories`                         | list the repositories that the caller may pull, by name, with `search` for a part of the name |
 | `repositories/{name}`, `…/-/tags`      | read a repository, and list its tags newest first or by name (`sort=name`) |
@@ -1017,8 +1021,12 @@ The API speaks JSON and names what it manages by id:
 - A global admin may do all of it. The admin of a namespace sets its
   visibility, edits its grants and its retention rules, and lists the
   principals to know whom to grant what. Every principal sees the
-  namespaces it has a grant in, and itself: `self` in place of a
-  principal's id names the caller.
+  namespaces it has a grant in, and itself with its grants: `self` in
+  place of a principal's id names the caller.
+- An admin of a namespace who isn't a global admin gets the grants of
+  another principal in the namespaces it administers only: those that the
+  grants of each namespace show it anyway. Any other would tell it of a
+  grant it may not read, if not of a namespace it may not know of.
 - What a principal may not know of is answered like what doesn't exist,
   with `404`. What it may know of but not do gets `403`, and a change that
   the state of the registry rules out gets `409`: a prefix or a name that
