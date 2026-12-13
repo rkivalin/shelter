@@ -143,15 +143,30 @@ async fn refusal(response: Response) -> (StatusCode, String) {
     (status, body["error"].as_str().unwrap().to_owned())
 }
 
-/// The status of `response` and what it tells a person, in plain text.
-async fn page(response: Response) -> (StatusCode, String) {
-    let status = response.status();
+/// The code of the failure that `response` sends the browser to the
+/// sign-in page of the UI with. The page leads back to `/`.
+fn failure(response: &Response) -> String {
+    let (code, return_to) = failure_returning(response);
+    assert_eq!(return_to, None);
+    code
+}
+
+/// The code of the failure that `response` sends the browser to the
+/// sign-in page of the UI with, and the path that the page leads back to
+/// unless that is `/`.
+fn failure_returning(response: &Response) -> (String, Option<String>) {
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
-    assert_eq!(
-        response.headers()[CONTENT_TYPE],
-        "text/plain; charset=utf-8"
-    );
-    (status, response.text().await.unwrap())
+    let location = response.headers()[LOCATION].to_str().unwrap();
+    let query = location.strip_prefix("/sign-in?");
+    let query = query.unwrap_or_else(|| panic!("{location}"));
+    let mut query: HashMap<String, String> = form_urlencoded::parse(query.as_bytes())
+        .into_owned()
+        .collect();
+    let code = query.remove("error").unwrap();
+    let return_to = query.remove("return_to");
+    assert!(query.is_empty(), "{location}");
+    (code, return_to)
 }
 
 /// The sessions that the database has: the id of the principal of each,
@@ -843,12 +858,8 @@ async fn says_whether_users_sign_in_with_a_provider(db: PgPool) {
     assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
     assert_eq!(json_of(response).await, json!({"oidc": false}));
     for path in ["/auth/oidc", "/auth/oidc/callback?code=c&state=s"] {
-        let (status, message) = page(browser.get(path).await).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
-        assert_eq!(
-            message,
-            "the registry has no OIDC provider to sign in with\n"
-        );
+        let response = browser.get(path).await;
+        assert_eq!(failure(&response), "no-provider", "{path}");
     }
     let (status, _) = refusal(browser.get("/auth/sessions").await).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -938,7 +949,7 @@ async fn creates_a_user_at_its_first_sign_in(db: PgPool) {
     assert_eq!(changes(&db).await, std::slice::from_ref(&created));
 
     let response = back(&mut browser, &asked, &code).await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(failure(&response), "expired");
 
     let mut other = Browser::at(&server);
     let response = sign_in(&mut other, &idp, user("user-1", "ada@example.com", false)).await;
@@ -974,7 +985,7 @@ async fn makes_the_bootstrap_admin_a_global_admin(db: PgPool) {
     assert_eq!(principal["admin"], false);
     let unverified = json!({"sub": "user-3", "email": "admin@example.com"});
     let response = sign_in(&mut browser, &idp, unverified).await;
-    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(failure(&response), "name-taken");
 
     sign_in(
         &mut browser,
@@ -1031,9 +1042,7 @@ async fn lets_the_name_of_a_user_follow_its_address(db: PgPool) {
 
     let mut other = Browser::at(&server);
     let response = sign_in(&mut other, &idp, user("user-1", "ci@example.com", true)).await;
-    let (status, message) = page(response).await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert!(message.contains("another principal"), "{message}");
+    assert_eq!(failure(&response), "name-taken");
     assert!(other.cookies.is_empty());
     assert_eq!(browser.name().await.as_deref(), Some("ada@example.com"));
 
@@ -1067,27 +1076,13 @@ async fn refuses_a_user_that_it_cannot_make_a_principal_of(db: PgPool) {
     robot(&db, "ci@example.com", false).await;
     let long = format!("{}@example.com", "a".repeat(250));
 
-    for (claims, status, expected) in [
-        (
-            user("user-1", "ci@example.com", true),
-            StatusCode::CONFLICT,
-            "another principal of the registry has the email address",
-        ),
-        (
-            user("user-1", &long, true),
-            StatusCode::FORBIDDEN,
-            "can't be the name of a principal",
-        ),
-        (
-            user("user-1", "a:b@example.com", true),
-            StatusCode::FORBIDDEN,
-            "can't be the name of a principal",
-        ),
+    for (claims, code) in [
+        (user("user-1", "ci@example.com", true), "name-taken"),
+        (user("user-1", &long, true), "not-a-name"),
+        (user("user-1", "a:b@example.com", true), "not-a-name"),
     ] {
         let response = sign_in(&mut browser, &idp, claims.clone()).await;
-        let (answered, message) = page(response).await;
-        assert_eq!(answered, status, "{claims}");
-        assert!(message.contains(expected), "{claims}: {message}");
+        assert_eq!(failure(&response), code, "{claims}");
         assert!(browser.cookies.is_empty(), "{claims}");
     }
     assert_eq!(changes(&db).await, []);
@@ -1101,9 +1096,7 @@ async fn refuses_a_user_that_it_cannot_make_a_principal_of(db: PgPool) {
         .unwrap();
     let mut other = Browser::at(&server);
     let response = sign_in(&mut other, &idp, user("user-1", "ada@example.com", true)).await;
-    let (status, message) = page(response).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(message, "the principal of this account is disabled\n");
+    assert_eq!(failure(&response), "disabled");
     assert!(other.cookies.is_empty());
 }
 
@@ -1127,16 +1120,15 @@ async fn asks_the_provider_for_an_address_that_the_token_lacks(db: PgPool) {
     let asked = self::asked(&mut other, "/auth/oidc").await;
     let info = user("user-3", "grace@example.com", true);
     let code = idp.grant(&asked, json!({"sub": "user-2"}), Some(info));
-    let (status, _) = page(back(&mut other, &asked, &code).await).await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let response = back(&mut other, &asked, &code).await;
+    assert_eq!(failure(&response), "provider");
     assert!(other.cookies.is_empty());
 
     let asked = self::asked(&mut other, "/auth/oidc").await;
     let info = json!({"sub": "user-2"});
     let code = idp.grant(&asked, json!({"sub": "user-2"}), Some(info));
-    let (status, message) = page(back(&mut other, &asked, &code).await).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert!(message.contains("names no email address"), "{message}");
+    let response = back(&mut other, &asked, &code).await;
+    assert_eq!(failure(&response), "no-email");
 }
 
 #[sqlx::test(migrations = false)]
@@ -1149,12 +1141,8 @@ async fn refuses_an_answer_that_is_not_to_its_sign_in(db: PgPool) {
     let asked = asked(&mut browser, "/auth/oidc").await;
     let code = idp.grant(&asked, ada(), None);
     let mut other = Browser::at(&server);
-    let (status, message) = page(back(&mut other, &asked, &code).await).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(
-        message.contains("didn't begin in this browser"),
-        "{message}"
-    );
+    let response = back(&mut other, &asked, &code).await;
+    assert_eq!(failure(&response), "expired");
 
     self::asked(&mut other, "/auth/oidc").await;
     let response = back(&mut other, &asked, &code).await;
@@ -1162,37 +1150,26 @@ async fn refuses_an_answer_that_is_not_to_its_sign_in(db: PgPool) {
         response.headers()[SET_COOKIE],
         format!("{SIGN_IN}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
     );
-    let (status, message) = page(response).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(message.contains("belongs to another sign-in"), "{message}");
+    assert_eq!(failure(&response), "mismatch");
     assert!(other.cookies.is_empty());
 
     let state = &asked["state"];
     let kept = browser.cookies.clone();
-    for (query, status, expected) in [
+    for (query, code) in [
         (
             format!("error=access_denied&error_description=not%20today%0A&state={state}"),
-            StatusCode::FORBIDDEN,
-            "the identity provider refused the sign-in: access_denied: not today\n",
+            "refused",
         ),
         (
-            format!("state={state}"),
-            StatusCode::BAD_REQUEST,
-            "the identity provider sent no code to sign in with\n",
+            format!("error=temporarily_unavailable&state={state}"),
+            "provider",
         ),
-        (
-            "code=code-0".to_owned(),
-            StatusCode::BAD_REQUEST,
-            "the answer of the identity provider belongs to another sign-in: try again\n",
-        ),
+        (format!("state={state}"), "provider"),
+        ("code=code-0".to_owned(), "mismatch"),
     ] {
         browser.cookies = kept.clone();
         let response = browser.get(&format!("/auth/oidc/callback?{query}")).await;
-        assert_eq!(
-            page(response).await,
-            (status, expected.to_owned()),
-            "{query}"
-        );
+        assert_eq!(failure(&response), code, "{query}");
         assert!(browser.cookies.is_empty(), "{query}");
     }
     assert_eq!(changes(&db).await, []);
@@ -1229,21 +1206,19 @@ async fn refuses_what_the_provider_should_not_answer(db: PgPool) {
         with("sub", json!(1)),
     ] {
         let response = sign_in(&mut browser, &idp, claims.clone()).await;
-        let (status, message) = page(response).await;
-        assert_eq!(status, StatusCode::BAD_GATEWAY, "{claims}");
-        assert!(message.contains("didn't answer as it should"), "{message}");
+        assert_eq!(failure(&response), "provider", "{claims}");
         assert!(browser.cookies.is_empty(), "{claims}");
     }
 
     let asked = asked(&mut browser, "/auth/oidc").await;
-    let (status, _) = page(back(&mut browser, &asked, "code-unknown").await).await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let response = back(&mut browser, &asked, "code-unknown").await;
+    assert_eq!(failure(&response), "provider");
 
     let mut altered = self::asked(&mut browser, "/auth/oidc").await;
     altered.insert("code_challenge".to_owned(), "a".repeat(43));
     let code = idp.grant(&altered, ada(), None);
-    let (status, _) = page(back(&mut browser, &altered, &code).await).await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let response = back(&mut browser, &altered, &code).await;
+    assert_eq!(failure(&response), "provider");
     assert_eq!(changes(&db).await, []);
     assert_eq!(sessions_in(&db).await, []);
 
@@ -1258,12 +1233,9 @@ async fn does_not_sign_in_with_a_provider_that_is_another_or_away(db: PgPool) {
     let mut browser = Browser::at(&server);
 
     *idp.shared.issuer.lock().unwrap() = format!("{}/", idp.issuer);
-    let (status, message) = page(browser.get("/auth/oidc").await).await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
-    assert!(
-        message.contains("can't be reached or didn't answer"),
-        "{message}"
-    );
+    let response = browser.get("/auth/oidc?return_to=%2Ftokens").await;
+    let failed = failure_returning(&response);
+    assert_eq!(failed, ("provider".to_owned(), Some("/tokens".to_owned())));
     assert!(browser.cookies.is_empty());
 
     *idp.shared.issuer.lock().unwrap() = idp.issuer.clone();
@@ -1279,8 +1251,8 @@ async fn does_not_sign_in_with_a_provider_that_is_another_or_away(db: PgPool) {
     config.auth.oidc.as_mut().unwrap().issuer = issuer;
     let server = TestServer::start_with(config).await;
     let mut browser = Browser::at(&server);
-    let (status, _) = page(browser.get("/auth/oidc").await).await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let response = browser.get("/auth/oidc").await;
+    assert_eq!(failure(&response), "provider");
     let response = browser.sign_in(json!({"name": ADMIN, "password": PASSWORD}));
     assert_eq!(response.await.status(), StatusCode::NO_CONTENT);
 }
@@ -1315,4 +1287,43 @@ async fn returns_a_browser_to_the_registry_and_nowhere_else(db: PgPool) {
         assert_eq!(response.status(), StatusCode::SEE_OTHER, "{return_to}");
         assert_eq!(response.headers()[LOCATION], location, "{return_to}");
     }
+
+    let mut browser = Browser::at(&server);
+    let asked = asked(
+        &mut browser,
+        "/auth/oidc?return_to=%2Fnamespaces%2F1%3Fa%3Db",
+    )
+    .await;
+    let refused = format!(
+        "/auth/oidc/callback?error=access_denied&state={}",
+        asked["state"]
+    );
+    let response = browser.get(&refused).await;
+    let failed = failure_returning(&response);
+    let back = Some("/namespaces/1?a=b".to_owned());
+    assert_eq!(failed, ("refused".to_owned(), back));
+}
+
+#[sqlx::test(migrations = false)]
+async fn signs_no_user_in_on_a_standby(db: PgPool) {
+    let idp = Idp::start().await;
+    let primary = TestServer::start_with(idp.config(&db, None)).await;
+    let mut browser = Browser::at(&primary);
+    sign_in(&mut browser, &idp, user("user-1", "ada@example.com", true)).await;
+    assert_eq!(browser.name().await.as_deref(), Some("ada@example.com"));
+    standby(&db).await;
+    let mut config = standby_config(&db);
+    config.auth.oidc = idp.config(&db, None).auth.oidc;
+    let server = TestServer::serve(config).await;
+
+    for claims in [
+        user("user-1", "ada@example.com", true),
+        user("user-2", "grace@example.com", true),
+    ] {
+        let mut browser = Browser::at(&server);
+        let response = sign_in(&mut browser, &idp, claims.clone()).await;
+        assert_eq!(failure(&response), "read-only", "{claims}");
+        assert!(browser.cookies.is_empty(), "{claims}");
+    }
+    drop(primary);
 }

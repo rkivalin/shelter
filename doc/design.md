@@ -987,9 +987,16 @@ A browser gets and loses its cookie under `/auth`:
 | `GET /auth/oidc`       | to the provider, and from there to `/auth/oidc/callback`, which signs the user in and goes on to the path that `return_to` named, or to `/` |
 
 The two that sign in and out need the header as well. The two that lead
-through the provider are followed by a person, so they answer what goes
-wrong in plain text. The others answer as the API does: the cookie of a
-session that is over gets `401`, which takes the cookie away.
+through the provider are followed by a person, so what goes wrong there
+sends the browser to the sign-in page of the UI, which leads back to the
+same `return_to`: `/sign-in?error=expired`. The code in `error` names what
+went wrong (`refused` by the provider, the provider away, the principal
+`disabled`, the database `read-only`, …), and the page says it in words of
+its own. A message in the link would let anyone show words of their own
+on the registry's page, so the provider's description of a refusal goes
+to the log only, as the cause of every other failure does. The others
+answer as the API does: the cookie of a session that is over gets `401`,
+which takes the cookie away.
 
 The API speaks JSON and names what it manages by id:
 

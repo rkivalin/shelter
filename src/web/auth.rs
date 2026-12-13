@@ -16,7 +16,9 @@
 //! - `GET /auth/oidc` sends the browser to the OIDC provider, which sends
 //!   it back to `GET /auth/oidc/callback`, and that to the path that
 //!   `return_to` named at the start, or to `/`. These two are for a
-//!   person to follow, so what goes wrong there is told in plain text.
+//!   person to follow, so what goes wrong there sends the browser to the
+//!   sign-in page of the UI instead, with a code for it in `error`: see
+//!   [`Failure::code`].
 
 use std::time::{Duration, SystemTime};
 
@@ -29,7 +31,7 @@ use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
-use tracing::warn;
+use tracing::{error, info, warn};
 use url::form_urlencoded;
 
 use super::caller::{require_csrf_header, unauthorized};
@@ -40,15 +42,12 @@ use crate::access::sessions::{self, SessionId};
 use crate::access::tokens::AccessToken;
 use crate::access::users::{self, Refused};
 use crate::access::{Principal, credentials};
+use crate::db;
 use crate::server::AppState;
 use crate::source::Source;
 
 /// How long a user gets to sign in at the OIDC provider.
 const SIGN_IN_TIME: Duration = Duration::from_secs(10 * 60);
-
-/// The most characters of what the provider says went wrong that a user
-/// is shown.
-const MAX_REFUSAL_LEN: usize = 200;
 
 /// Builds the routes under `/auth`.
 pub fn router() -> Router<AppState> {
@@ -160,7 +159,7 @@ async fn open(
     headers: &HeaderMap,
     principal: &Principal,
     token: Option<&AccessToken>,
-) -> Result<Option<HeaderValue>, Error> {
+) -> anyhow::Result<Option<HeaderValue>> {
     let Some(session) = sessions::open(&state.db, principal.id, token).await? else {
         return Ok(None);
     };
@@ -204,18 +203,21 @@ fn is_local(path: &str) -> bool {
 }
 
 async fn begin(State(state): State<AppState>, RawQuery(query): RawQuery) -> Response {
-    let started = start(&state, query.as_deref().unwrap_or_default()).await;
-    started.unwrap_or_else(Error::into_page)
-}
-
-async fn start(state: &AppState, query: &str) -> Result<Response, Error> {
-    let provider = state.oidc.as_ref().ok_or_else(no_provider)?;
+    let query = query.unwrap_or_default();
     let return_to = form_urlencoded::parse(query.as_bytes())
         .find(|(name, _)| name == "return_to")
         .map(|(_, path)| path.into_owned())
         .filter(|path| is_local(path))
         .unwrap_or_else(|| "/".to_owned());
-    let (url, pending) = provider.authorization().await.map_err(provider_failed)?;
+    let started = start(&state, &return_to).await;
+    started.unwrap_or_else(|failure| failure.into_redirect(&return_to))
+}
+
+async fn start(state: &AppState, return_to: &str) -> Result<Response, Failure> {
+    let provider = state.oidc.as_ref().ok_or(Failure::NoProvider)?;
+    let authorization = provider.authorization().await;
+    let (url, pending) = authorization.map_err(Failure::Provider)?;
+    let return_to = return_to.to_owned();
     let kept = Kept { pending, return_to };
     let cookies = state.cookies;
     let cookie = cookies.set(cookies.sign_in(), &kept.encode()?, SIGN_IN_TIME)?;
@@ -232,21 +234,28 @@ async fn callback(
     RawQuery(query): RawQuery,
     headers: HeaderMap,
 ) -> Response {
-    let finished = finish(&state, query.as_deref().unwrap_or_default(), &headers).await;
-    let mut response = finished.unwrap_or_else(Error::into_page);
     let cookies = state.cookies;
+    let kept = cookies::read(&headers, cookies.sign_in()).and_then(Kept::decode);
+    let query = query.as_deref().unwrap_or_default();
+    let finished = finish(&state, query, &headers, kept.as_ref()).await;
+    let mut response = finished.unwrap_or_else(|failure| {
+        let return_to = kept.as_ref().map_or("/", |kept| &kept.return_to);
+        failure.into_redirect(return_to)
+    });
     if let Ok(cleared) = cookies.clear(cookies.sign_in()) {
         response.headers_mut().append(SET_COOKIE, cleared);
     }
     response
 }
 
-async fn finish(state: &AppState, query: &str, headers: &HeaderMap) -> Result<Response, Error> {
-    let provider = state.oidc.as_ref().ok_or_else(no_provider)?;
-    let kept = cookies::read(headers, state.cookies.sign_in()).and_then(Kept::decode);
-    let kept = kept.ok_or_else(|| {
-        Error::invalid("this sign-in didn't begin in this browser, or it took too long: try again")
-    })?;
+async fn finish(
+    state: &AppState,
+    query: &str,
+    headers: &HeaderMap,
+    kept: Option<&Kept>,
+) -> Result<Response, Failure> {
+    let provider = state.oidc.as_ref().ok_or(Failure::NoProvider)?;
+    let kept = kept.ok_or(Failure::Expired)?;
 
     let mut code = None;
     let mut answered = None;
@@ -263,29 +272,18 @@ async fn finish(state: &AppState, query: &str, headers: &HeaderMap) -> Result<Re
         }
     }
     if answered.as_deref() != Some(&kept.pending.state) {
-        return Err(Error::invalid(
-            "the answer of the identity provider belongs to another sign-in: try again",
-        ));
+        return Err(Failure::Mismatch);
     }
     if let Some(error) = error {
-        let refusal = match description {
-            Some(description) => format!("{error}: {description}"),
-            None => error,
-        };
-        let refusal = refusal.chars().filter(|c| !c.is_control());
-        let refusal: String = refusal.take(MAX_REFUSAL_LEN).collect();
-        return Err(Error::forbidden(format!(
-            "the identity provider refused the sign-in: {refusal}"
-        )));
+        return Err(Failure::Refused { error, description });
     }
-    let code =
-        code.ok_or_else(|| Error::invalid("the identity provider sent no code to sign in with"))?;
+    let code = code.ok_or_else(|| {
+        Failure::Provider(anyhow::anyhow!("the provider sent no code to sign in with"))
+    })?;
 
     let identity = provider.identity(&kept.pending, &code, SystemTime::now());
-    let identity = identity.await.map_err(provider_failed)?;
-    let email = identity.email.ok_or_else(|| {
-        Error::forbidden("the identity provider names no email address for this account")
-    })?;
+    let identity = identity.await.map_err(Failure::Provider)?;
+    let email = identity.email.ok_or(Failure::NoEmail)?;
     let principal = users::sign_in(
         &state.db,
         &identity.subject,
@@ -293,10 +291,10 @@ async fn finish(state: &AppState, query: &str, headers: &HeaderMap) -> Result<Re
         identity.email_verified,
         provider.bootstrap_admin(),
     );
-    let principal = principal.await?.map_err(refused)?;
+    let principal = principal.await?.map_err(Failure::User)?;
     let opened = open(state, headers, &principal, None).await?;
-    let cookie = opened.ok_or_else(|| refused(Refused::Disabled))?;
-    let location = HeaderValue::try_from(kept.return_to)?;
+    let cookie = opened.ok_or(Failure::User(Refused::Disabled))?;
+    let location = HeaderValue::try_from(&kept.return_to)?;
     Ok((
         StatusCode::SEE_OTHER,
         [(LOCATION, location), (SET_COOKIE, cookie)],
@@ -304,35 +302,157 @@ async fn finish(state: &AppState, query: &str, headers: &HeaderMap) -> Result<Re
         .into_response())
 }
 
-fn no_provider() -> Error {
-    Error::not_found("the registry has no OIDC provider to sign in with")
+/// What keeps a user from signing in through the OIDC provider.
+///
+/// A person meets it on the way to the provider or back from there, so
+/// it sends the browser to the sign-in page of the UI, which says what
+/// went wrong in its own words: the page is told no more than a
+/// [code](Self::code), so that no link can put words of its own on it.
+/// What went wrong is logged.
+///
+/// Any other error turns into one with `?`: a failure of the registry
+/// itself, or a write that a read-only database refused.
+enum Failure {
+    /// The registry has no OIDC provider.
+    NoProvider,
+    /// The browser has no sign-in to finish: it began in another browser,
+    /// or too long ago.
+    Expired,
+    /// The provider answered another sign-in than the one of the browser.
+    Mismatch,
+    /// The provider refused the sign-in, with an `error` code of OAuth 2.0
+    /// and maybe a description of its own.
+    Refused {
+        error: String,
+        description: Option<String>,
+    },
+    /// The provider can't be reached, or what it answered can't be used.
+    Provider(anyhow::Error),
+    /// The provider names no email address for the user.
+    NoEmail,
+    /// The registry refuses the user.
+    User(Refused),
+    /// The database is read-only, and no session can be opened.
+    ReadOnly,
+    /// The registry failed.
+    Failed(anyhow::Error),
 }
 
-fn refused(refused: Refused) -> Error {
-    let status = match refused {
-        Refused::Disabled | Refused::NotAName => StatusCode::FORBIDDEN,
-        Refused::NameTaken => StatusCode::CONFLICT,
-    };
-    Error::new(status, refused.message())
+impl Failure {
+    /// The code that names the failure to the UI, in the `error` of the
+    /// query of its sign-in page.
+    fn code(&self) -> &'static str {
+        match self {
+            Self::NoProvider => "no-provider",
+            Self::Expired => "expired",
+            Self::Mismatch => "mismatch",
+            Self::Refused { error, .. } => match error.as_str() {
+                "server_error" | "temporarily_unavailable" => "provider",
+                _ => "refused",
+            },
+            Self::Provider(_) => "provider",
+            Self::NoEmail => "no-email",
+            Self::User(Refused::Disabled) => "disabled",
+            Self::User(Refused::NameTaken) => "name-taken",
+            Self::User(Refused::NotAName) => "not-a-name",
+            Self::ReadOnly => "read-only",
+            Self::Failed(_) => "failed",
+        }
+    }
+
+    /// Logs the failure and sends the browser to the sign-in page of the
+    /// UI, which leads back to `return_to`, a local path, once the user
+    /// has signed in.
+    fn into_redirect(self, return_to: &str) -> Response {
+        self.log();
+        let location = sign_in_page(self.code(), return_to);
+        (StatusCode::SEE_OTHER, [(LOCATION, location)]).into_response()
+    }
+
+    fn log(&self) {
+        let code = self.code();
+        let failed =
+            |reason: &str| info!(code, reason, "a sign-in through the OIDC provider failed");
+        match self {
+            Self::NoProvider => failed("the registry has no OIDC provider to sign in with"),
+            Self::Expired => {
+                failed("the sign-in didn't begin in this browser, or it took too long")
+            }
+            Self::Mismatch => failed("the answer of the provider belongs to another sign-in"),
+            Self::Refused { error, description } => info!(
+                code,
+                error = ?error,
+                description = ?description,
+                "the OIDC provider refused a sign-in"
+            ),
+            Self::Provider(cause) => warn!(
+                cause = format!("{cause:#}"),
+                "the OIDC provider didn't answer as it should"
+            ),
+            Self::NoEmail => failed("the provider names no email address for the user"),
+            Self::User(refused) => failed(refused.message()),
+            Self::ReadOnly => failed(db::READ_ONLY),
+            Self::Failed(cause) => error!(cause = format!("{cause:#}"), "the request failed"),
+        }
+    }
 }
 
-/// The answer to a sign-in that the provider kept from going on: it
-/// can't be reached, or what it answered can't be used. The cause is
-/// logged and kept from the browser.
-fn provider_failed(cause: anyhow::Error) -> Error {
-    warn!(
-        cause = format!("{cause:#}"),
-        "the OIDC provider didn't answer as it should"
-    );
-    Error::new(
-        StatusCode::BAD_GATEWAY,
-        "the identity provider can't be reached or didn't answer as it should: try again later",
-    )
+impl<E: Into<anyhow::Error>> From<E> for Failure {
+    fn from(cause: E) -> Self {
+        let cause = cause.into();
+        match db::refused_write(&cause) {
+            true => Self::ReadOnly,
+            false => Self::Failed(cause),
+        }
+    }
+}
+
+/// The path of the sign-in page of the UI that says what the failure
+/// with `code` is, and leads back to `return_to` once the user has signed
+/// in.
+fn sign_in_page(code: &str, return_to: &str) -> HeaderValue {
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    query.append_pair("error", code);
+    if return_to != "/" {
+        query.append_pair("return_to", return_to);
+    }
+    let location = format!("/sign-in?{}", query.finish());
+    HeaderValue::try_from(location).expect("a form-encoded query makes a header value")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sends_a_browser_to_the_sign_in_page_with_the_code_of_a_failure() {
+        let failure = Failure::Refused {
+            error: "access_denied".to_owned(),
+            description: Some("not today".to_owned()),
+        };
+        let response = failure.into_redirect("/repositories/library/app?sort=name&x=1#top");
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            response.headers()[LOCATION],
+            "/sign-in?error=refused&return_to=%2Frepositories%2Flibrary%2Fapp%3Fsort%3Dname%26x%3D1%23top"
+        );
+        let response = Failure::Expired.into_redirect("/");
+        assert_eq!(response.headers()[LOCATION], "/sign-in?error=expired");
+    }
+
+    #[test]
+    fn tells_a_provider_that_is_away_from_one_that_refuses() {
+        let refused = |error: &str| Failure::Refused {
+            error: error.to_owned(),
+            description: None,
+        };
+        for error in ["server_error", "temporarily_unavailable"] {
+            assert_eq!(refused(error).code(), "provider", "{error}");
+        }
+        for error in ["access_denied", "invalid_scope", "login_required", ""] {
+            assert_eq!(refused(error).code(), "refused", "{error}");
+        }
+    }
 
     #[test]
     fn returns_a_browser_to_a_path_of_the_registry_only() {

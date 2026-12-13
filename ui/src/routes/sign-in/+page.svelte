@@ -12,6 +12,11 @@
 	let password = $state('');
 	let pending = $state(false);
 	let failed = $state<string | null>(null);
+	let tried = $state(false);
+
+	// What went wrong in the sign-in through single sign-on that brought the
+	// browser here shows until the user signs in with credentials.
+	let problem = $derived(tried ? failed : data.failure);
 
 	// A page sends the browser here when its session is over, and then the
 	// viewer that the layout read before is gone.
@@ -26,6 +31,7 @@
 	async function signIn(event: SubmitEvent, body: Record<string, string>) {
 		event.preventDefault();
 		pending = true;
+		tried = true;
 		failed = null;
 		try {
 			await api(fetch, '/auth/session', { method: 'POST', body: JSON.stringify(body) });
@@ -50,8 +56,8 @@
 		</p>
 	{/if}
 
-	{#if failed}
-		<p class="error" role="alert">{sentence(failed)}</p>
+	{#if problem}
+		<p class="error" role="alert">{sentence(problem)}</p>
 	{/if}
 
 	{#if data.methods.oidc}
