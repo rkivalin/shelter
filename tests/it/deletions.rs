@@ -194,7 +194,7 @@ async fn drains_the_queue_time_after_time(db: PgPool) -> Result<()> {
     eventually("the passes were never counted", async || {
         let metrics = metrics.render();
         let deleted = sample(&metrics, "shelter_deletions_objects_deleted_total");
-        let passes = r#"shelter_job_passes_total{job="deletions",result="ok"}"#;
+        let passes = r#"shelter_job_passes_total{shelter_job="deletions",result="ok"}"#;
         deleted == Some(2.0) && sample(&metrics, passes) >= Some(2.0)
     })
     .await;

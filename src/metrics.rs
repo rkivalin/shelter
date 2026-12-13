@@ -33,6 +33,10 @@ const DATABASE_PATIENCE: Duration = Duration::from_secs(5);
 /// The endpoint that requests without a route are counted under.
 const UNMATCHED: &str = "unmatched";
 
+/// The label that names a background job. A Prometheus server gives the
+/// targets it scrapes a `job` label of its own.
+const JOB: &str = "shelter_job";
+
 /// A number that only grows.
 #[derive(Debug, Default)]
 pub struct Counter(AtomicU64);
@@ -383,7 +387,7 @@ impl Metrics {
         );
         for (job, passes) in jobs {
             for (result, counter) in [("ok", &passes.succeeded), ("failed", &passes.failed)] {
-                let labels = [("job", job), ("result", result)];
+                let labels = [(JOB, job), ("result", result)];
                 sample(text, name, &labels, counter.get());
             }
         }
@@ -397,7 +401,7 @@ impl Metrics {
         );
         for (job, passes) in jobs {
             if let Some(time) = passes.last_success.get() {
-                sample(text, name, &[("job", job)], time);
+                sample(text, name, &[(JOB, job)], time);
             }
         }
         let name = "shelter_job_last_duration_seconds";
@@ -409,7 +413,7 @@ impl Metrics {
         );
         for (job, passes) in jobs {
             if let Some(millis) = passes.last_millis.get() {
-                sample(text, name, &[("job", job)], millis as f64 / 1000.0);
+                sample(text, name, &[(JOB, job)], millis as f64 / 1000.0);
             }
         }
     }
@@ -652,8 +656,8 @@ mod tests {
         assert_eq!(
             lines(&text, "shelter_job_passes_total")[2..4],
             [
-                r#"shelter_job_passes_total{job="gc",result="ok"} 0"#,
-                r#"shelter_job_passes_total{job="gc",result="failed"} 0"#,
+                r#"shelter_job_passes_total{shelter_job="gc",result="ok"} 0"#,
+                r#"shelter_job_passes_total{shelter_job="gc",result="failed"} 0"#,
             ]
         );
         assert!(lines(&text, "shelter_job_last_success_timestamp_seconds").is_empty());
@@ -672,13 +676,13 @@ mod tests {
         assert_eq!(
             lines(&text, "shelter_job_passes_total")[2..4],
             [
-                r#"shelter_job_passes_total{job="gc",result="ok"} 1"#,
-                r#"shelter_job_passes_total{job="gc",result="failed"} 1"#,
+                r#"shelter_job_passes_total{shelter_job="gc",result="ok"} 1"#,
+                r#"shelter_job_passes_total{shelter_job="gc",result="failed"} 1"#,
             ]
         );
         let last = lines(&text, "shelter_job_last_success_timestamp_seconds");
         let time = last[0]
-            .strip_prefix(r#"shelter_job_last_success_timestamp_seconds{job="gc"} "#)
+            .strip_prefix(r#"shelter_job_last_success_timestamp_seconds{shelter_job="gc"} "#)
             .unwrap();
         assert!(time.parse::<u64>().unwrap() >= before);
     }

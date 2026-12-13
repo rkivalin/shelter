@@ -675,7 +675,7 @@ async fn collects_garbage_time_after_time(db: PgPool) {
         let metrics = metrics.render();
         let passes = sample(
             &metrics,
-            r#"shelter_job_passes_total{job="gc",result="ok"}"#,
+            r#"shelter_job_passes_total{shelter_job="gc",result="ok"}"#,
         );
         passes >= Some(2.0) && sample(&metrics, "shelter_gc_blobs_deleted_total") == Some(2.0)
     })

@@ -469,7 +469,8 @@ async fn lets_the_jobs_wait_on_a_standby(db: PgPool) {
     let metrics = metrics.render();
     for job in ["retention", "gc", "janitor", "scrub", "deletions"] {
         for result in ["ok", "failed"] {
-            let passes = format!(r#"shelter_job_passes_total{{job="{job}",result="{result}"}}"#);
+            let passes =
+                format!(r#"shelter_job_passes_total{{shelter_job="{job}",result="{result}"}}"#);
             assert_eq!(sample(&metrics, &passes), Some(0.0), "{passes}");
         }
     }

@@ -1195,8 +1195,8 @@ Each instance counts for itself and starts from zero.
 | `shelter_upload_sessions`, `shelter_deletion_queue_length` | rows in the database, read when the metrics are |
 | `shelter_database_up` | whether the database answered that read within 5 seconds. Without it, the two above and the one below are left out and the rest is still served |
 | `shelter_database_read_only` | whether the database refused writes then (§10.1) |
-| `shelter_job_passes_total{job,result}` | passes of a background job that ended `ok` or `failed`. The jobs are `retention`, `gc`, `janitor`, `scrub` and `deletions`. A pass that waits for a read-only database is neither |
-| `shelter_job_last_success_timestamp_seconds{job}`, `shelter_job_last_duration_seconds{job}` | when a job last passed without failing, and how long its last pass took. Absent until there is one |
+| `shelter_job_passes_total{shelter_job,result}` | passes of a background job that ended `ok` or `failed`. The jobs are `retention`, `gc`, `janitor`, `scrub` and `deletions`. A pass that waits for a read-only database is neither |
+| `shelter_job_last_success_timestamp_seconds{shelter_job}`, `shelter_job_last_duration_seconds{shelter_job}` | when a job last passed without failing, and how long its last pass took. Absent until there is one |
 | `shelter_retention_tags_deleted_total`, `shelter_retention_manifests_deleted_total`, `shelter_retention_failures_total` | what retention deleted, and the namespaces and repositories it had to leave (§8.1) |
 | `shelter_gc_blobs_unlinked_total`, `shelter_gc_blobs_deleted_total`, `shelter_gc_repositories_removed_total` | what garbage collection removed (§8.2) |
 | `shelter_janitor_uploads_ended_total`, `shelter_janitor_failures_total` | stale upload sessions ended, and those that couldn't be (§5.5) |
@@ -1207,7 +1207,8 @@ Each instance counts for itself and starts from zero.
 
 A job's counters count the passes that ended well: what a pass did before
 it failed is not in them. A request whose client went away before the
-answer is not counted either.
+answer is not counted either. The label that names a job is `shelter_job`
+and not `job`, which a Prometheus server gives the target it scrapes.
 
 ## 11. Moving from another registry
 

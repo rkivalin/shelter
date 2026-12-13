@@ -253,7 +253,7 @@ async fn ends_stale_sessions_time_after_time(db: PgPool) {
     common::eventually("the passes were never counted", async || {
         let metrics = metrics.render();
         let ended = common::sample(&metrics, "shelter_janitor_uploads_ended_total");
-        let passes = r#"shelter_job_passes_total{job="janitor",result="ok"}"#;
+        let passes = r#"shelter_job_passes_total{shelter_job="janitor",result="ok"}"#;
         ended == Some(2.0) && common::sample(&metrics, passes) >= Some(2.0)
     })
     .await;

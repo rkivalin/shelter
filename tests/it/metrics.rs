@@ -265,11 +265,12 @@ async fn records_the_passes_of_retention_and_of_the_scrub(db: PgPool) {
     let metrics = Arc::new(Metrics::new());
     let hour = Duration::from_secs(3600);
     let passes = |metrics: &str, job: &str| {
-        let series = format!(r#"shelter_job_passes_total{{job="{job}",result="ok"}}"#);
+        let series = format!(r#"shelter_job_passes_total{{shelter_job="{job}",result="ok"}}"#);
         sample(metrics, &series)
     };
     let last_success = |metrics: &str, job: &str| {
-        let series = format!(r#"shelter_job_last_success_timestamp_seconds{{job="{job}"}}"#);
+        let series =
+            format!(r#"shelter_job_last_success_timestamp_seconds{{shelter_job="{job}"}}"#);
         sample(metrics, &series)
     };
     assert_eq!(last_success(&metrics.render(), "retention"), None);
@@ -308,6 +309,6 @@ async fn records_the_passes_of_retention_and_of_the_scrub(db: PgPool) {
     assert!(sample(&rendered, "shelter_scrub_objects").is_some());
     assert_eq!(sample(&rendered, "shelter_scrub_missing_blobs"), Some(0.0));
     assert_eq!(sample(&rendered, "shelter_scrub_corrupt_blobs"), Some(0.0));
-    let duration = r#"shelter_job_last_duration_seconds{job="scrub"}"#;
+    let duration = r#"shelter_job_last_duration_seconds{shelter_job="scrub"}"#;
     assert!(sample(&rendered, duration).is_some());
 }
