@@ -593,12 +593,15 @@ pub async fn held_up(db: &PgPool) {
 /// Waits until locks hold `count` statements up.
 pub async fn all_held_up(db: &PgPool, count: i64) {
     let waiting = async {
+        // Not one of the pool's: every test takes its connections from a
+        // shared few, which can all be busy for longer than this waits.
+        let mut connection = db.connect_options().connect().await.unwrap();
         loop {
             let held_up = sqlx::query_scalar!(
                 r#"SELECT count(*) AS "count!" FROM pg_stat_activity
                    WHERE datname = current_database() AND wait_event_type = 'Lock'"#
             )
-            .fetch_one(db)
+            .fetch_one(&mut connection)
             .await
             .unwrap();
             if held_up >= count {
@@ -606,6 +609,7 @@ pub async fn all_held_up(db: &PgPool, count: i64) {
             }
             sleep(Duration::from_millis(10)).await;
         }
+        connection.close().await.unwrap();
     };
     timeout(Duration::from_secs(10), waiting)
         .await
