@@ -8,7 +8,8 @@ use sqlx::PgPool;
 
 use crate::common::{
     ADMIN, OCI_CONFIG, OCI_INDEX, OCI_LAYER, OCI_MANIFEST, TestServer, blob, client, descriptor,
-    dev_config, grant, image, image_in, namespace, push, push_blob, robot, sha256, sweep, token,
+    dev_config, grant, image, image_in, namespace, push, push_blob, robot, root_namespace, sha256,
+    sweep, token,
 };
 
 const PASSWORD: &str = "dev-admin-password";
@@ -70,7 +71,8 @@ async fn tagged(server: &TestServer, repo: &str, tag: &str, seed: u32) -> String
 #[sqlx::test(migrations = false)]
 async fn lists_the_repositories_that_the_viewer_may_pull_from(db: PgPool) {
     let server = TestServer::start(&db).await;
-    namespace(&db, "public/", "public").await;
+    let root = root_namespace(&mut db.acquire().await.unwrap()).await;
+    let public = namespace(&db, "public/", "public").await;
     let team = namespace(&db, "team/", "private").await;
     let other = namespace(&db, "other/", "private").await;
     let ci = robot(&db, "ci", false).await;
@@ -89,11 +91,16 @@ async fn lists_the_repositories_that_the_viewer_may_pull_from(db: PgPool) {
     assert_eq!(list["next"], Value::Null);
     let entry = &list["repositories"][0];
     assert_eq!(entry["namespace"], "public/");
+    assert_eq!(entry["namespace_id"], Value::Null);
     assert_eq!(entry["visibility"], "public");
     assert!(entry["last_push_at"].as_str().unwrap().ends_with('Z'));
 
     let list = ok(as_holder(&server, &secret, "")).await;
     assert_eq!(names(&list["repositories"]), ["public/app", "team/app"]);
+    assert_eq!(
+        column(&list["repositories"], "namespace_id"),
+        [Value::Null, json!(team)]
+    );
 
     let list = ok(as_admin(&server, "")).await;
     assert_eq!(
@@ -103,6 +110,10 @@ async fn lists_the_repositories_that_the_viewer_may_pull_from(db: PgPool) {
     assert_eq!(
         column(&list["repositories"], "namespace"),
         ["other/", "public/", "", "team/"]
+    );
+    assert_eq!(
+        column(&list["repositories"], "namespace_id"),
+        [other, public, root, team]
     );
     sweep(&db).await;
 }
@@ -216,6 +227,11 @@ async fn shows_a_repository_with_what_the_viewer_may_do_there(db: PgPool) {
     let ci = robot(&db, "ci", false).await;
     grant(&db, team, &ci, &["push"]).await;
     let ci = token(&db, &ci, None).await;
+    let ops = robot(&db, "ops", false).await;
+    grant(&db, team, &ops, &["delete"]).await;
+    let ops = token(&db, &ops, None).await;
+    let guest = robot(&db, "guest", false).await;
+    let guest = token(&db, &guest, None).await;
     tagged(&server, "team/app", "v1", 1).await;
     tagged(&server, "team/app", "v2", 2).await;
 
@@ -223,6 +239,7 @@ async fn shows_a_repository_with_what_the_viewer_may_do_there(db: PgPool) {
     assert_eq!(repository["name"], "team/app");
     assert_eq!(repository["registry"], "127.0.0.1:5000");
     assert_eq!(repository["namespace"], "team/");
+    assert_eq!(repository["namespace_id"], team);
     assert_eq!(repository["visibility"], "public");
     assert_eq!(repository["tags"], 2);
     assert_eq!(
@@ -233,10 +250,22 @@ async fn shows_a_repository_with_what_the_viewer_may_do_there(db: PgPool) {
         repository["created_at"].as_str().unwrap() <= repository["last_push_at"].as_str().unwrap()
     );
 
-    let repository = ok(as_holder(&server, &ci, "/team/app")).await;
-    assert_eq!(repository["permissions"], json!(["pull", "push"]));
+    for (holder, permissions, namespace_id) in [
+        (&ci, json!(["pull", "push"]), json!(team)),
+        (&ops, json!(["pull", "delete"]), json!(team)),
+        (&guest, json!(["pull"]), Value::Null),
+    ] {
+        let repository = ok(as_holder(&server, holder, "/team/app")).await;
+        assert_eq!(repository["permissions"], permissions);
+        assert_eq!(repository["namespace_id"], namespace_id);
+        let page = client().get(format!("{}/api/v1/namespaces/{team}", server.url));
+        let (status, _) = send(page.bearer_auth(holder.expose())).await;
+        let expected = if namespace_id.is_null() { 404 } else { 200 };
+        assert_eq!(status.as_u16(), expected, "{permissions}");
+    }
     let repository = ok(anonymous(&server, "/team/app")).await;
     assert_eq!(repository["permissions"], json!(["pull"]));
+    assert_eq!(repository["namespace_id"], Value::Null);
     sweep(&db).await;
 }
 

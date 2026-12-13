@@ -89,6 +89,8 @@ export interface Methods {
 export interface ListedRepository {
 	name: string;
 	namespace: string;
+	/** The id of the namespace, for a viewer that may open its page: null for the others. */
+	namespace_id: number | null;
 	visibility: Visibility;
 	last_push_at: string;
 }
@@ -102,6 +104,8 @@ export interface Repository {
 	name: string;
 	registry: string;
 	namespace: string;
+	/** The id of the namespace, for a viewer that may open its page: null for the others. */
+	namespace_id: number | null;
 	visibility: Visibility;
 	created_at: string;
 	last_push_at: string;

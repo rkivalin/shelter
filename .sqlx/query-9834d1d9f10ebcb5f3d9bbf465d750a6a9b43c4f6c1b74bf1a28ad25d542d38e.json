@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT repos.id, namespaces.prefix, namespaces.visibility, repos.created_at,\n                  repos.last_push_at\n           FROM repos JOIN namespaces ON namespaces.id = repos.namespace_id\n           WHERE repos.name = $1",
+  "query": "SELECT repos.id, namespaces.prefix,\n                  CASE WHEN $2 OR grants.principal_id IS NOT NULL\n                       THEN namespaces.id END AS \"namespace_id?\",\n                  namespaces.visibility, repos.created_at, repos.last_push_at\n           FROM repos\n           JOIN namespaces ON namespaces.id = repos.namespace_id\n           LEFT JOIN grants ON grants.namespace_id = namespaces.id AND grants.principal_id = $3\n           WHERE repos.name = $1",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,12 @@
       },
       {
         "ordinal": 2,
+        "name": "namespace_id?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
         "name": "visibility",
         "type_info": "Text",
         "origin": {
@@ -37,7 +43,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -48,7 +54,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "last_push_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -61,16 +67,19 @@
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Text",
+        "Bool",
+        "Int8"
       ]
     },
     "nullable": [
       false,
       false,
+      null,
       false,
       false,
       false
     ]
   },
-  "hash": "c8ad768908ecff20e97be481a1ee2fcd1f695bf1fc983c7e056bb9957f5d06e6"
+  "hash": "9834d1d9f10ebcb5f3d9bbf465d750a6a9b43c4f6c1b74bf1a28ad25d542d38e"
 }

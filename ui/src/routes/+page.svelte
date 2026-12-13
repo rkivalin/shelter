@@ -98,7 +98,15 @@
 							<a class="name" href={`/repositories/${repository.name}`}>{repository.name}</a>
 							{#if repository.visibility === 'public'}<span class="chip">public</span>{/if}
 						</td>
-						<td class="wide mono muted">{repository.namespace || '(root)'}</td>
+						<td class="wide mono muted">
+							{#if repository.namespace_id === null}
+								{repository.namespace || '(root)'}
+							{:else}
+								<a href={`/namespaces/${repository.namespace_id}`}>
+									{repository.namespace || '(root)'}
+								</a>
+							{/if}
+						</td>
 						<td class="muted"><Time at={repository.last_push_at} /></td>
 					</tr>
 				{/each}

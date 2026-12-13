@@ -6,6 +6,10 @@
 //! sees those of the public namespaces. A repository that the viewer may
 //! not pull from is answered as one that doesn't exist.
 //!
+//! A repository names its namespace by its prefix, and by its id to a
+//! viewer that may know of the namespace, as the namespace API has it: a
+//! global admin, or a principal with a grant there.
+//!
 //! A repository is named by its name, as in
 //! `/api/v1/repositories/library/app`, and what it holds by a path after
 //! `/-/`, which no name has: `…/-/tags`, `…/-/manifests/<reference>` and
@@ -62,6 +66,7 @@ fn unknown_manifest() -> Error {
 pub struct Listed {
     name: String,
     namespace: String,
+    namespace_id: Option<i64>,
     visibility: String,
     last_push_at: DateTime<Utc>,
 }
@@ -101,16 +106,16 @@ pub async fn list(
     }
     let mut repositories = sqlx::query_as!(
         Listed,
-        r#"SELECT repos.name, namespaces.prefix AS namespace, namespaces.visibility,
-                  repos.last_push_at
-           FROM repos JOIN namespaces ON namespaces.id = repos.namespace_id
+        r#"SELECT repos.name, namespaces.prefix AS namespace,
+                  CASE WHEN $3 OR grants.principal_id IS NOT NULL
+                       THEN namespaces.id END AS "namespace_id?",
+                  namespaces.visibility, repos.last_push_at
+           FROM repos
+           JOIN namespaces ON namespaces.id = repos.namespace_id
+           LEFT JOIN grants ON grants.namespace_id = namespaces.id AND grants.principal_id = $4
            WHERE repos.name > $1 AND strpos(repos.name, $2) > 0
              AND (namespaces.visibility = 'public' OR $3
-                  OR EXISTS (
-                      SELECT FROM grants
-                      WHERE grants.namespace_id = namespaces.id AND grants.principal_id = $4
-                        AND grants.perms && ARRAY['pull', 'push', 'admin']
-                  ))
+                  OR grants.perms && ARRAY['pull', 'push', 'admin'])
            ORDER BY repos.name
            LIMIT $5"#,
         after,
@@ -189,6 +194,7 @@ impl Target {
 struct Found {
     id: i64,
     namespace: String,
+    namespace_id: Option<i64>,
     visibility: String,
     created_at: DateTime<Utc>,
     last_push_at: DateTime<Utc>,
@@ -203,11 +209,17 @@ async fn find(db: &PgPool, viewer: &Viewer, name: &RepoName) -> Result<Found, Er
         return Err(unknown());
     }
     let found = sqlx::query!(
-        r#"SELECT repos.id, namespaces.prefix, namespaces.visibility, repos.created_at,
-                  repos.last_push_at
-           FROM repos JOIN namespaces ON namespaces.id = repos.namespace_id
+        r#"SELECT repos.id, namespaces.prefix,
+                  CASE WHEN $2 OR grants.principal_id IS NOT NULL
+                       THEN namespaces.id END AS "namespace_id?",
+                  namespaces.visibility, repos.created_at, repos.last_push_at
+           FROM repos
+           JOIN namespaces ON namespaces.id = repos.namespace_id
+           LEFT JOIN grants ON grants.namespace_id = namespaces.id AND grants.principal_id = $3
            WHERE repos.name = $1"#,
-        name.as_str()
+        name.as_str(),
+        viewer.admin(),
+        viewer.id()
     )
     .fetch_optional(db)
     .await?;
@@ -215,6 +227,7 @@ async fn find(db: &PgPool, viewer: &Viewer, name: &RepoName) -> Result<Found, Er
     Ok(Found {
         id: found.id,
         namespace: found.prefix,
+        namespace_id: found.namespace_id,
         visibility: found.visibility,
         created_at: found.created_at,
         last_push_at: found.last_push_at,
@@ -228,6 +241,7 @@ pub struct Repository {
     name: String,
     registry: String,
     namespace: String,
+    namespace_id: Option<i64>,
     visibility: String,
     created_at: DateTime<Utc>,
     last_push_at: DateTime<Utc>,
@@ -248,6 +262,7 @@ async fn repository(state: &AppState, name: &RepoName, repo: Found) -> Result<Re
         name: name.as_str().to_owned(),
         registry: state.signer.service().to_owned(),
         namespace: repo.namespace,
+        namespace_id: repo.namespace_id,
         visibility: repo.visibility,
         created_at: repo.created_at,
         last_push_at: repo.last_push_at,

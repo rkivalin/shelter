@@ -939,7 +939,9 @@ public, as an anonymous pull gets it. Pages:
 - **Repositories:** the repositories the viewer can pull, with search. A
   repository page lists its tags, newest first or by name, with their kind
   (image, index, chart, other artifact), digest, size, platforms and
-  referrers (signatures, SBOMs), and a pull command to copy.
+  referrers (signatures, SBOMs), and a pull command to copy. The list and
+  the page name the namespace of a repository, and link to its page for a
+  viewer that may open it.
 - **Manifest view:** by tag or by digest, with copyable pull commands
   (docker for images and indexes, helm for charts, oras for the rest), the
   config of an image or a chart, layers with sizes, the manifests of an
@@ -1027,7 +1029,9 @@ The API speaks JSON and names what it manages by id:
   repositories are what an anonymous pull and the catalog take them to
   be: the API reads them without credentials too, for what is public, and
   answers for one that the caller may not pull from as for one that
-  doesn't exist.
+  doesn't exist. A repository names its namespace by its prefix, and by
+  its id to a caller that may know of the namespace: a public namespace
+  doesn't make its id known.
 - The repositories, the tags and the events come in pages of at most 100,
   which `limit` makes smaller. A page that isn't the last has `next`,
   which `after` takes to read the page after it. A page of events looks

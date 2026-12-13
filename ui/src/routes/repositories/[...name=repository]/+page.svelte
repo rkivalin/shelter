@@ -61,9 +61,14 @@
 <p class="muted summary">
 	{repository.tags === 1 ? '1 tag' : `${repository.tags} tags`} · last push
 	<Time at={repository.last_push_at} /> · in namespace
-	<span class="mono">{repository.namespace || '(root)'}</span> · you may {repository.permissions.join(
-		', '
-	)}
+	{#if repository.namespace_id === null}
+		<span class="mono">{repository.namespace || '(root)'}</span>
+	{:else}
+		<a class="mono" href={`/namespaces/${repository.namespace_id}`}>
+			{repository.namespace || '(root)'}
+		</a>
+	{/if}
+	· you may {repository.permissions.join(', ')}
 	{#if data.viewer}
 		· <a href={activityPath({ type: '', repository: repository.name })}>activity</a>
 	{/if}
