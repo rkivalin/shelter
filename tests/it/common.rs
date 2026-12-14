@@ -1,4 +1,5 @@
 use std::env;
+use std::future::pending;
 use std::io;
 use std::net::SocketAddr;
 use std::ops::Range;
@@ -350,9 +351,10 @@ impl TestServer {
         let token_uses = server.token_uses();
         let signer = Arc::new(Signer::new(&config.auth, &config.external_url));
         let (stop, stopped) = oneshot::channel::<()>();
-        let server = tokio::spawn(server.run(async move {
+        let shutdown = async move {
             stopped.await.ok();
-        }));
+        };
+        let server = tokio::spawn(server.run(shutdown, pending()));
         Self {
             url,
             metrics_url,

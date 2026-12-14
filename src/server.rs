@@ -175,14 +175,19 @@ impl Server {
 
     /// Serves requests until `shutdown` completes. Then it stops accepting
     /// connections and returns once the requests in flight have finished, or
-    /// after [`SHUTDOWN_DEADLINE`] if they haven't. Until it returns, it
+    /// after [`SHUTDOWN_DEADLINE`] if they haven't. When `shutdown_now`
+    /// completes, it returns without waiting for them. Until it returns, it
     /// also applies the retention rules, collects garbage, ends stale
     /// upload sessions, scrubs the bucket, deletes the objects that the
     /// deletion queue names, records when access tokens were used, deletes
     /// the sessions of the UI that have expired, keeps the managed
     /// principals of the database in step with their file and serves the
     /// metrics.
-    pub async fn run(self, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<()> {
+    pub async fn run(
+        self,
+        shutdown: impl Future<Output = ()> + Send + 'static,
+        shutdown_now: impl Future<Output = ()>,
+    ) -> Result<()> {
         let AppState {
             db,
             store,
@@ -234,7 +239,14 @@ impl Server {
         jobs.spawn(sessions::sweep(db.clone(), sessions::SWEEP_INTERVAL));
         jobs.spawn(async move { managed.follow(db::RECHECK).await });
         jobs.spawn(deletions::run(db, store, metrics, deletions::INTERVAL));
-        serve(self.listener, self.router, shutdown, SHUTDOWN_DEADLINE).await
+        serve(
+            self.listener,
+            self.router,
+            shutdown,
+            shutdown_now,
+            SHUTDOWN_DEADLINE,
+        )
+        .await
     }
 }
 
@@ -286,6 +298,7 @@ async fn serve(
     listener: Listener,
     router: Router,
     shutdown: impl Future<Output = ()> + Send + 'static,
+    shutdown_now: impl Future<Output = ()>,
     deadline: Duration,
 ) -> Result<()> {
     let (stopping, stopped) = oneshot::channel();
@@ -300,9 +313,14 @@ async fn serve(
         sleep(deadline).await;
     };
     tokio::select! {
+        biased;
         result = server.into_future() => result.context("serving requests"),
         () = deadline_passed => {
             warn!("requests were still in flight at the shutdown deadline");
+            Ok(())
+        }
+        () = shutdown_now => {
+            warn!("shutting down without waiting for the requests in flight");
             Ok(())
         }
     }
@@ -324,6 +342,7 @@ mod tests {
     struct Running {
         url: String,
         stop: oneshot::Sender<()>,
+        stop_now: oneshot::Sender<()>,
         server: tokio::task::JoinHandle<Result<()>>,
     }
 
@@ -338,9 +357,18 @@ mod tests {
         let shutdown = async move {
             stopped.await.ok();
         };
+        let (stop_now, stopped_now) = oneshot::channel::<()>();
+        let shutdown_now = async move {
+            stopped_now.await.ok();
+        };
         let listener = Listener::new(listener, None);
-        let server = tokio::spawn(serve(listener, router, shutdown, deadline));
-        Running { url, stop, server }
+        let server = tokio::spawn(serve(listener, router, shutdown, shutdown_now, deadline));
+        Running {
+            url,
+            stop,
+            stop_now,
+            server,
+        }
     }
 
     #[tokio::test]
@@ -383,6 +411,31 @@ mod tests {
         timeout(Duration::from_secs(10), running.server)
             .await
             .expect("the server outlived its deadline")
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn stops_at_once_when_told_to_with_a_request_in_flight() {
+        let (entered, mut requests) = mpsc::channel(1);
+        let router = Router::new().route(
+            "/stuck",
+            get(move || async move {
+                entered.send(()).await.unwrap();
+                pending::<()>().await
+            }),
+        );
+        let mut running = run(router, Duration::from_secs(60)).await;
+        let _response = tokio::spawn(client().get(format!("{}/stuck", running.url)).send());
+        requests.recv().await.unwrap();
+
+        running.stop.send(()).unwrap();
+        let waiting = timeout(Duration::from_millis(100), &mut running.server).await;
+        assert!(waiting.is_err(), "the server didn't wait for the request");
+        running.stop_now.send(()).unwrap();
+        timeout(Duration::from_secs(10), running.server)
+            .await
+            .expect("the server kept waiting for the request")
             .unwrap()
             .unwrap();
     }

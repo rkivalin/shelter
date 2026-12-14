@@ -7,6 +7,7 @@ use clap::Parser;
 use shelter::config::Config;
 use shelter::server::Server;
 use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::oneshot;
 use tracing::level_filters::LevelFilter;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
@@ -77,15 +78,34 @@ async fn run(args: &Args) -> Result<()> {
         }
     });
 
+    let (shutdown, shutdown_now) = stop_signals()?;
+    server.run(shutdown, shutdown_now).await
+}
+
+/// Handles `SIGINT` and `SIGTERM`. Of the two futures it returns, the first
+/// completes at the first of these signals and the second at the next one.
+fn stop_signals() -> Result<(impl Future<Output = ()>, impl Future<Output = ()>)> {
     let mut interrupt = signal(SignalKind::interrupt()).context("handling SIGINT")?;
     let mut terminate = signal(SignalKind::terminate()).context("handling SIGTERM")?;
-    let shutdown = async move {
-        tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
+    let (first, first_signal) = oneshot::channel();
+    let (second, second_signal) = oneshot::channel();
+    tokio::spawn(async move {
+        for sender in [first, second] {
+            tokio::select! {
+                _ = interrupt.recv() => {}
+                _ = terminate.recv() => {}
+            }
+            sender.send(()).ok();
         }
-    };
-    server.run(shutdown).await
+    });
+    Ok((
+        async move {
+            first_signal.await.ok();
+        },
+        async move {
+            second_signal.await.ok();
+        },
+    ))
 }
 
 #[cfg(test)]

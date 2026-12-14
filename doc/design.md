@@ -1136,10 +1136,11 @@ relative path in the file is taken from the file's directory.
 - The bucket should have a lifecycle rule for incomplete multipart uploads
   (§5.5).
 - On `SIGTERM` or `SIGINT` shelter stops accepting connections and lets
-  requests finish, for up to 30 seconds. An upload cut off by that deadline
-  keeps its session, and its client can go on with it once the claim of the
-  request has run out (§5.3). The metrics are served until the process
-  ends.
+  requests finish, for up to 30 seconds. A second `SIGTERM` or `SIGINT`
+  ends that wait at once. An upload cut off by the deadline or by a second
+  signal keeps its session, and its client can go on with it once the
+  claim of the request has run out (§5.3). The metrics are served until the
+  process ends.
 
 ### 10.1 A read-only database
 
