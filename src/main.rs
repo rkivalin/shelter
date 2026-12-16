@@ -3,14 +3,17 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use shelter::config::Config;
 use shelter::server::Server;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::oneshot;
 use tracing::level_filters::LevelFilter;
-use tracing::{error, info};
-use tracing_subscriber::EnvFilter;
+use tracing::{Subscriber, error, info};
+use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::prelude::*;
+use tracing_subscriber::registry::LookupSpan;
+use tracing_subscriber::{EnvFilter, Layer};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -23,6 +26,26 @@ struct Args {
         default_value = "/etc/shelter/config.toml"
     )]
     config: PathBuf,
+
+    /// The format of the log on standard error
+    #[arg(
+        long,
+        value_name = "FORMAT",
+        env = "SHELTER_LOG_FORMAT",
+        value_enum,
+        default_value_t
+    )]
+    log_format: LogFormat,
+}
+
+#[derive(Clone, Copy, Default, ValueEnum)]
+enum LogFormat {
+    /// Lines for people to read
+    #[default]
+    Text,
+    /// A JSON object on a line of its own for each event, with the fields of
+    /// its request under `span`
+    Json,
 }
 
 #[tokio::main]
@@ -31,10 +54,9 @@ async fn main() -> ExitCode {
     let filter = EnvFilter::builder()
         .with_default_directive(LevelFilter::INFO.into())
         .from_env_lossy();
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(io::stderr)
-        .with_ansi(io::stderr().is_terminal())
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(log(args.log_format, io::stderr, io::stderr().is_terminal()))
         .init();
 
     match run(&args).await {
@@ -43,6 +65,23 @@ async fn main() -> ExitCode {
             error!("{}", describe(&err));
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Writes the log to `writer` in `format`. Text has colors if `ansi` is set.
+fn log<S, W>(format: LogFormat, writer: W, ansi: bool) -> Box<dyn Layer<S> + Send + Sync>
+where
+    S: Subscriber + for<'span> LookupSpan<'span>,
+    W: for<'writer> MakeWriter<'writer> + Send + Sync + 'static,
+{
+    let layer = tracing_subscriber::fmt::layer().with_writer(writer);
+    match format {
+        LogFormat::Text => layer.with_ansi(ansi).boxed(),
+        LogFormat::Json => layer
+            .json()
+            .flatten_event(true)
+            .with_span_list(false)
+            .boxed(),
     }
 }
 
@@ -110,9 +149,75 @@ fn stop_signals() -> Result<(impl Future<Output = ()>, impl Future<Output = ()>)
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use anyhow::anyhow;
+    use serde_json::Value;
+    use tracing::info_span;
 
     use super::*;
+
+    #[derive(Clone, Default)]
+    struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Buffer {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn json_lines(emit: impl FnOnce()) -> Vec<Value> {
+        let buffer = Buffer::default();
+        let writer = buffer.clone();
+        let subscriber =
+            tracing_subscriber::registry().with(log(LogFormat::Json, move || writer.clone(), true));
+        tracing::subscriber::with_default(subscriber, emit);
+        let bytes = buffer.0.lock().unwrap();
+        str::from_utf8(&bytes)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn writes_an_event_as_a_json_object_on_a_line() {
+        let lines = json_lines(|| info!(robots = 2, "reloaded the managed principals"));
+        assert_eq!(lines.len(), 1);
+        let line = lines[0].as_object().unwrap();
+        assert_eq!(line["level"], "INFO");
+        assert_eq!(line["message"], "reloaded the managed principals");
+        assert_eq!(line["robots"], 2);
+        assert_eq!(line["target"], module_path!());
+        assert!(line["timestamp"].is_string());
+        assert!(!line.contains_key("span"));
+    }
+
+    #[test]
+    fn writes_the_fields_of_the_request_under_span() {
+        let lines = json_lines(|| {
+            info_span!("request", method = "GET", uri = "/v2/").in_scope(|| {
+                info!(
+                    status = 200,
+                    latency_ms = 0.25,
+                    "finished processing request"
+                );
+            });
+        });
+        assert_eq!(lines.len(), 1);
+        let line = lines[0].as_object().unwrap();
+        assert_eq!(line["message"], "finished processing request");
+        assert_eq!(line["status"], 200);
+        assert_eq!(line["latency_ms"], 0.25);
+        assert_eq!(line["span"]["name"], "request");
+        assert_eq!(line["span"]["method"], "GET");
+        assert_eq!(line["span"]["uri"], "/v2/");
+        assert!(!line.contains_key("spans"));
+    }
 
     #[test]
     fn describes_an_error_with_its_causes() {

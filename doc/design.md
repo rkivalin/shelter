@@ -1113,8 +1113,16 @@ relative path in the file is taken from the file's directory.
   by. The provider has to take `/auth/oidc/callback` at `external_url` as
   a redirect URI, and `issuer` is spelled the way the provider spells it,
   down to a slash at its end.
-- Logs go to standard error. The `RUST_LOG` environment variable sets the
-  level, which is `info` by default, and can filter by module.
+- Logs go to standard error, as lines for people to read.
+  `--log-format json`, or `SHELTER_LOG_FORMAT=json` in the environment,
+  writes a JSON object on a line of its own for each event instead, for a
+  log pipeline: the fields of the event at its top, and those of the
+  request that it belongs to, such as `uri` and `source`, under `span`. The
+  format isn't set in the config file, because the log starts before the
+  file is read, to report what is wrong in it. The `RUST_LOG` environment
+  variable sets the level, which is `info` by default, and can filter by
+  module. A request is logged when its response starts, with its `status`
+  and the `latency_ms` until then.
 - shelter ships as `.deb` and Arch packages with a hardened systemd unit
   (`DynamicUser`, `ProtectSystem=strict`, no writable paths), and as a
   container image. The unit hands the configuration and the files it names

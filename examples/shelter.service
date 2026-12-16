@@ -14,6 +14,13 @@ RestartSec=5s
 TimeoutStopSec=45s
 LimitNOFILE=65536
 
+# The log goes to the journal as lines for people to read. For a log
+# pipeline, a drop-in (systemctl edit shelter) can have it written as a JSON
+# object on a line of its own for each event:
+#
+#     [Service]
+#     Environment=SHELTER_LOG_FORMAT=json
+
 # The configuration and the files it names reach shelter as credentials:
 # copies that only the service can read, so that in /etc/shelter they can be
 # readable by root alone. The configuration names its files relative to its

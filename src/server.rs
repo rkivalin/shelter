@@ -13,14 +13,16 @@ use anyhow::{Context, Result};
 use axum::Router;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::middleware::{from_fn_with_state, map_request_with_state};
+use axum::response::Response;
 use axum::routing::get;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::sleep;
-use tower_http::trace::{DefaultOnResponse, TraceLayer};
-use tracing::{Level, error, info, info_span, warn};
+use tower_http::classify::ServerErrorsFailureClass;
+use tower_http::trace::TraceLayer;
+use tracing::{Span, error, info, info_span, warn};
 
 use self::linger::{Lingering, Peer};
 use self::proxy::Listener;
@@ -267,7 +269,8 @@ pub fn router(state: AppState) -> Router {
                 source = source.map(|source| tracing::field::display(source.0)),
             )
         })
-        .on_response(DefaultOnResponse::new().level(Level::INFO));
+        .on_response(log_response)
+        .on_failure(log_failure);
     Router::new()
         .merge(api::router())
         .merge(token::router())
@@ -278,6 +281,29 @@ pub fn router(state: AppState) -> Router {
         .layer(map_request_with_state(state.clone(), locate))
         .route("/healthz", get(healthz))
         .with_state(state)
+}
+
+fn log_response(response: &Response, latency: Duration, span: &Span) {
+    info!(
+        parent: span,
+        status = response.status().as_u16(),
+        latency_ms = milliseconds(latency),
+        "finished processing request"
+    );
+}
+
+fn log_failure(failure: ServerErrorsFailureClass, latency: Duration, span: &Span) {
+    error!(
+        parent: span,
+        classification = %failure,
+        latency_ms = milliseconds(latency),
+        "response failed"
+    );
+}
+
+/// A duration in milliseconds, to the microsecond.
+fn milliseconds(duration: Duration) -> f64 {
+    duration.as_micros() as f64 / 1000.0
 }
 
 async fn locate(
@@ -369,6 +395,13 @@ mod tests {
             stop_now,
             server,
         }
+    }
+
+    #[test]
+    fn counts_milliseconds_to_the_microsecond() {
+        assert_eq!(milliseconds(Duration::from_nanos(1_234_567)), 1.234);
+        assert_eq!(milliseconds(Duration::from_nanos(999)), 0.0);
+        assert_eq!(milliseconds(Duration::from_secs(90)), 90_000.0);
     }
 
     #[tokio::test]
