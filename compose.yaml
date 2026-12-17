@@ -78,7 +78,7 @@ services:
 configs:
   replication:
     content: |
-      echo "host replication all all scram-sha-256" >> "$$PGDATA/pg_hba.conf"
+      printf 'host replication all all scram-sha-256\n' >> "$$PGDATA/pg_hba.conf"
 
   garage:
     content: |

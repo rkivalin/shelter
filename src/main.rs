@@ -16,7 +16,7 @@ use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{EnvFilter, Layer};
 
 #[derive(Parser)]
-#[command(version, about)]
+#[command(version = shelter::VERSION, about)]
 struct Args {
     /// The configuration file
     #[arg(

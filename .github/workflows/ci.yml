@@ -165,7 +165,7 @@ jobs:
         run: |
           fetch() {
             curl --fail --silent --show-error --location --output "$1" "$2"
-            echo "$3  $1" | sha256sum --check --quiet
+            printf '%s  %s\n' "$3" "$1" | sha256sum --check --quiet
           }
           fetch crane.tar.gz \
             https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_x86_64.tar.gz \

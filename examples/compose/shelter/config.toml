@@ -1,0 +1,22 @@
+# The configuration of shelter in compose.yaml, which mounts this directory
+# at /etc/shelter. ../config.toml explains every setting, and setup.sh
+# writes the files that this one names.
+
+listen = "0.0.0.0:5000"
+
+# The URL that clients reach the registry at: with a reverse proxy in front,
+# such as https://registry.example.com.
+external_url = "http://localhost:5000"
+
+[database]
+url_file = "database-url"
+
+[storage]
+endpoint = "http://garage:3900"
+region = "garage"
+bucket = "shelter"
+credentials_file = "s3-credentials"
+
+[auth]
+secret_file = "secret"
+principals_file = "principals.toml"

@@ -22,7 +22,7 @@ user=${SHELTER_USER:-dev-admin}
 password=${SHELTER_PASSWORD:-dev-admin-password}
 
 fail() {
-  echo "FAILED: $*" >&2
+  printf 'FAILED: %s\n' "$*" >&2
   exit 1
 }
 
@@ -84,9 +84,9 @@ step "versions"
 docker version --format 'docker {{.Client.Version}}, daemon {{.Server.Version}}'
 podman --version
 skopeo --version
-echo "crane $(crane version)"
+printf 'crane %s\n' "$(crane version)"
 oras version | sed --quiet 's/^Version: */oras /p'
-echo "helm $(helm version --short)"
+printf 'helm %s\n' "$(helm version --short)"
 
 step "log in with every client"
 refused docker login --username "$user" --password-stdin "$registry" <<< wrong
@@ -200,7 +200,7 @@ diff --recursive "$work/files" "$work/pulled" ||
 step "oras: attach a referrer, find it and copy it with its subject"
 type=application/vnd.example.report
 copy=$registry/clients/oras-copy:v1
-echo '{"passed":true}' > "$work/report.json"
+printf '{"passed":true}\n' > "$work/report.json"
 (cd "$work" && oras attach --plain-http --artifact-type "$type" \
   "$docker_image" report.json:application/json)
 referrers=$(oras discover --plain-http "$docker_image")

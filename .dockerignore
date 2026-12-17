@@ -1,0 +1,21 @@
+# What the Dockerfile builds from, and nothing else.
+*
+!.sqlx
+!build.rs
+!Cargo.lock
+!Cargo.toml
+!dev
+!examples
+!LICENSE
+!migrations
+!README.md
+!release
+!src
+!ui
+ui/build
+ui/node_modules
+ui/.svelte-kit
+examples/compose/garage.env
+examples/compose/postgres-password
+examples/compose/shelter/*
+!examples/compose/shelter/config.toml

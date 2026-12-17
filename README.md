@@ -25,10 +25,23 @@ and a browser signs in through an OIDC provider or with a token or a
 password. Namespaces, grants, retention rules, robots and tokens are managed
 there too, and an activity page shows what was pushed and deleted.
 [examples/](examples) has a systemd unit and a configuration to start from,
-and shelter needs PostgreSQL 15 or later. Packages, a container image and
-operator documentation are still to come.
+and shelter needs PostgreSQL 15 or later. Operator documentation is still
+to come.
 See [doc/design.md](doc/design.md) for the design and the milestones, and
 [AGENTS.md](AGENTS.md) for the layout and the build and test commands.
+
+## Install
+
+Each [release](https://github.com/rkivalin/shelter/releases) has `.deb` and
+Arch packages and archives of the binary for x86_64 and aarch64 Linux. The
+packages install the systemd unit and the configuration of
+[examples/](examples), as `/etc/shelter/config.toml`, and leave the unit
+disabled until it is enabled. The image is `cr.shl.dev/shelter`, tagged
+with the version of each release, such as `1.240`, with its first number
+and `latest`, and [examples/compose/](examples/compose) runs it with
+PostgreSQL and an object store. A version counts the commits of shelter,
+and its first number goes up only when an upgrade needs more than
+installing it.
 
 ## License
 

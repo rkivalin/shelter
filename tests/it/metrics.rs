@@ -36,12 +36,8 @@ async fn serves_the_metrics_on_a_listener_of_their_own(db: PgPool) {
         "text/plain; version=0.0.4; charset=utf-8"
     );
     let metrics = response.text().await.unwrap();
-    let version = concat!(
-        r#"shelter_build_info{version=""#,
-        env!("CARGO_PKG_VERSION"),
-        r#""}"#
-    );
-    assert_eq!(sample(&metrics, version), Some(1.0));
+    let version = format!(r#"shelter_build_info{{version="{}"}}"#, shelter::VERSION);
+    assert_eq!(sample(&metrics, &version), Some(1.0));
     assert!(sample(&metrics, "process_start_time_seconds") > Some(0.0));
     assert_eq!(sample(&metrics, "shelter_database_up"), Some(1.0));
 

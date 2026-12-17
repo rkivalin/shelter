@@ -1,0 +1,84 @@
+# shelter from its image, with PostgreSQL and Garage, an S3-compatible
+# object store, on one host. To start it:
+#
+#     ./setup.sh
+#     docker compose up --detach --wait
+#
+# setup.sh writes the secrets, and a global admin, `admin`, whose password
+# it prints. shelter is then at http://localhost:5000. Give it a namespace
+# that takes every repository name, and log in:
+#
+#     curl --user admin --json '{"prefix": ""}' http://localhost:5000/api/v1/namespaces
+#     docker login localhost:5000 --username admin
+#
+# For other hosts to reach it, put a reverse proxy that terminates TLS in
+# front of it, and set external_url in shelter/config.toml to its URL.
+
+name: shelter
+
+services:
+  shelter:
+    image: cr.shl.dev/shelter:1
+    volumes:
+      - ./shelter:/etc/shelter:ro
+    ports:
+      - 127.0.0.1:5000:5000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      garage:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: shelter
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+    secrets:
+      - postgres-password
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: [CMD, pg_isready, --host=127.0.0.1, --username=shelter]
+      start_period: 30s
+      start_interval: 1s
+    restart: unless-stopped
+
+  garage:
+    image: dxflrs/garage:v2.6.0
+    command: [/garage, server, --single-node, --default-bucket]
+    env_file: garage.env
+    configs:
+      - source: garage
+        target: /etc/garage.toml
+    volumes:
+      - garage:/var/lib/garage
+    healthcheck:
+      test: [CMD, /garage, bucket, info, shelter]
+      start_period: 30s
+      start_interval: 1s
+    restart: unless-stopped
+
+secrets:
+  postgres-password:
+    file: postgres-password
+
+configs:
+  garage:
+    content: |
+      metadata_dir = "/var/lib/garage/meta"
+      data_dir = "/var/lib/garage/data"
+      db_engine = "sqlite"
+      replication_factor = 1
+
+      rpc_bind_addr = "[::]:3901"
+      rpc_public_addr = "127.0.0.1:3901"
+
+      [s3_api]
+      api_bind_addr = "[::]:3900"
+      s3_region = "garage"
+
+volumes:
+  postgres:
+  garage:

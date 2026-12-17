@@ -60,7 +60,13 @@ it in the same commit when a decision changes.
 - `examples/` holds what a package installs beside the binary: the
   systemd unit, `shelter.service`, and the configuration, `config.toml`.
   A test in `config.rs` loads that configuration with every setting in
-  its comments turned on, and checks the defaults it names.
+  its comments turned on, and checks the defaults it names. In
+  `examples/compose/`, a Compose file runs the image with PostgreSQL and an
+  S3-compatible object store.
+- `Dockerfile` builds a release for amd64 and arm64: the binary, its
+  archives, the `.deb` and Arch packages that `release/nfpm.yaml` describes,
+  and the image. `release/publish.sh` builds a release with it and
+  publishes it.
 - `compose.yaml` is the dev stack: PostgreSQL with a hot standby and an
   S3-compatible object store. `dev/config.toml` runs shelter on it, with a
   global admin robot, `dev-admin`, in `dev/principals.toml`.
@@ -136,6 +142,33 @@ curl http://127.0.0.1:5001/metrics      # its metrics, on their own listener
   change to what the suite is told to test goes with a change to the end
   of `doc/design.md` §4, which lists it.
 
+## Releases
+
+A release is a signed tag, such as `v1.240`, a GitHub release with the
+archives and the `.deb` and Arch packages for x86_64 and aarch64 Linux,
+and the image `cr.shl.dev/shelter`, tagged `1.240`, `1` and `latest`.
+
+- The version is the base number, the first part of the version in
+  `Cargo.toml`, which stays `N.0.0`, and the build number, the count of
+  commits: `1.240`. The base number goes up when a registry can't upgrade
+  without changing its setup, `doc/design.md` §10. A build gets the version
+  as `SHELTER_VERSION`, and without it shelter reports the version in
+  `Cargo.toml`. `main` stays linear, and a commit that a release tag
+  reaches is never rewritten.
+- `release/publish.sh` releases `main` once CI has passed on it. It drafts
+  the notes from the commits since the last release and opens them in
+  `$EDITOR`, builds everything in Docker, signs the tag, whose message is
+  the notes, and `SHA256SUMS`, then pushes the tag and the image and
+  creates the GitHub release. A run that stops after the tag picks up from
+  it. There is no changelog file: the tags and the releases hold the notes.
+- It needs `gh` signed in, the GPG key that signs the tag, `docker login`
+  to the image's registry, and a buildx builder that builds for several
+  platforms at once:
+  `docker buildx create --name shelter --driver docker-container`, then
+  `--builder shelter`. `--out DIR` builds a release into a directory and
+  publishes nothing, and `--image` or `SHELTER_IMAGE` pushes the image
+  elsewhere.
+
 ## Deployment details
 
 shelter is a public tool that anyone runs on their own infrastructure.
@@ -155,6 +188,9 @@ such as `library/app` instead.
   commit that changes it, and `npm run format` formats it. It reaches
   shelter through the JSON API only, and its pages render in the browser:
   the content security policy allows no inline script or style.
+- Shell code, in scripts, the Dockerfile and CI steps alike, prints with
+  `printf`, not `echo`, whose handling of backslashes and of a first
+  argument such as `-n` differs between shells.
 - The OCI Distribution Spec and the Docker token authentication spec define
   the registry's behavior. Where code exists only because a client depends
   on it, name the client in a comment.
@@ -182,6 +218,11 @@ Conventional commits: `type(scope): summary`, e.g.
 - The summary is imperative, starts in lower case, has no final period and
   keeps the whole line within 72 characters. It says what the commit does,
   not how.
+- A change that an operator has to act on when upgrading, such as a
+  setting or a metric that is renamed, has a `!` after its type and scope:
+  `feat(db)!: require PostgreSQL 15 or later`. A `BREAKING CHANGE:` footer
+  may say what to do. The notes of the next release list it under
+  Upgrading.
 - Add a brief body only for what would be hard to understand from the diff.
   It doesn't retell the diff or the history of the change.
 - No `Co-Authored-By` or other attribution footer.

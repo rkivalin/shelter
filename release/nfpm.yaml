@@ -1,0 +1,59 @@
+# The .deb and Arch packages of a release. The Dockerfile builds them with
+# nFPM, with ARCH, SHELTER_VERSION and GLIBC, the newest version of glibc
+# that the binary needs, in the environment.
+
+name: shelter
+arch: ${ARCH}
+platform: linux
+version: ${SHELTER_VERSION}
+version_schema: none
+release: 1
+section: admin
+priority: optional
+maintainer: Roman Kivalin <roman@shl.dev>
+description: Self-hosted OCI container registry on S3-compatible storage and PostgreSQL
+homepage: https://github.com/rkivalin/shelter
+license: MIT
+
+contents:
+  - src: out/shelter
+    dst: /usr/bin/shelter
+    file_info:
+      mode: 0755
+  - src: examples/shelter.service
+    dst: /usr/lib/systemd/system/shelter.service
+    file_info:
+      mode: 0644
+  - src: examples/config.toml
+    dst: /etc/shelter/config.toml
+    type: config|noreplace
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/doc/shelter/copyright
+    packager: deb
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/licenses/shelter/LICENSE
+    packager: archlinux
+    file_info:
+      mode: 0644
+
+archlinux:
+  packager: Roman Kivalin <roman@shl.dev>
+
+overrides:
+  deb:
+    depends:
+      - libc6 (>= ${GLIBC})
+      - libgcc-s1
+      - init-system-helpers (>= 1.54~)
+    scripts:
+      postinstall: release/deb/postinst
+      preremove: release/deb/prerm
+      postremove: release/deb/postrm
+  archlinux:
+    depends:
+      - glibc
+      - libgcc

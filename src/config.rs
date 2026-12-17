@@ -590,6 +590,14 @@ mod tests {
     }
 
     #[test]
+    fn loads_the_configuration_of_the_compose_example() {
+        let example = include_str!("../examples/compose/shelter/config.toml");
+        let config = load(&dir(example)).unwrap();
+        assert_eq!(config.listen, "0.0.0.0:5000".parse().unwrap());
+        assert!(config.auth.principals_file.is_some());
+    }
+
+    #[test]
     fn loads_the_example_configuration() {
         let example = include_str!("../examples/config.toml");
         let config = load(&dir(example)).unwrap();

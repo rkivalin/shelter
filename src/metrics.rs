@@ -229,7 +229,7 @@ impl Metrics {
             "gauge",
             "The version of shelter that runs.",
         );
-        let version = [("version", env!("CARGO_PKG_VERSION"))];
+        let version = [("version", crate::VERSION)];
         sample(&mut text, "shelter_build_info", &version, 1);
         family(
             &mut text,

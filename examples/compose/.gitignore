@@ -1,0 +1,5 @@
+# What setup.sh writes.
+/garage.env
+/postgres-password
+/shelter/*
+!/shelter/config.toml

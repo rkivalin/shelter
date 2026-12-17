@@ -1132,7 +1132,20 @@ relative path in the file is taken from the file's directory.
   them among the credentials. A file that the unit doesn't load, such as
   the principals file, takes a `LoadCredential=` line in a drop-in. A
   reload reads the principals file again. On systemd 260 or later the
-  credentials are copied anew before it.
+  credentials are copied anew before it. The `.deb` leaves the unit
+  disabled until it is enabled, as the configuration needs filling in
+  first, and restarts it after an upgrade if it runs.
+- A release is versioned `1.N`, N being the number of commits on `main`, so
+  versions only go up, though not one by one. The first number goes up when
+  a registry can't upgrade without changing its setup, such as a setting or
+  the PostgreSQL that it runs on, and the notes of a release name what an
+  upgrade to it asks of an operator. A release has the packages and
+  archives of the binary for x86_64 and aarch64 Linux, built against the
+  glibc of Debian bookworm, and the image `cr.shl.dev/shelter` for both,
+  tagged with the version, with its first number and `latest`. The image
+  runs shelter as an unprivileged user and reads
+  `/etc/shelter/config.toml`, so the configuration and the files that it
+  names are mounted there, readable by that user.
 - shelter needs PostgreSQL 15 or later, the oldest release that the
   PostgreSQL project still supports, and doesn't start on an older server.
   CI runs the tests on 15 as well as on the latest release, so a migration
