@@ -27,7 +27,7 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{ConnectOptions, Connection, PgConnection, PgPool};
 use tokio::io::copy_bidirectional;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
@@ -105,12 +105,34 @@ pub fn standby_config(db: &PgPool) -> Config {
     config
 }
 
-/// An address that leads to the hot standby of the database server of a
-/// pool, and later to that server itself: what an address that follows
-/// the primary is like while a standby takes over.
+/// `config` with the hot standby's copy of the database of `db` to fall
+/// back to.
+pub fn with_fallback(mut config: Config, db: &PgPool) -> Config {
+    config.database.fallback_url = Some(Secret::new(on_standby(db).to_url_lossy()));
+    config
+}
+
+/// Where a [`Switch`] leads.
+#[derive(Clone, PartialEq)]
+enum Target {
+    /// To the server at this host and port.
+    Server(String, u16),
+    /// Nowhere: a connection is closed at once, as by a host whose
+    /// database server is down.
+    Down,
+    /// Nowhere, without a word: a connection is never answered, as by a
+    /// host that went away. Connections that it held are cut once it
+    /// leads elsewhere, as by a host that comes back.
+    Silent,
+}
+
+/// An address that leads to a database server, as an address that follows
+/// the primary does: to the hot standby of the database server of a pool
+/// and later to that server itself, while a standby takes over, or to a
+/// server that goes away and comes back.
 pub struct Switch {
     address: SocketAddr,
-    target: Arc<Mutex<(String, u16)>>,
+    target: watch::Sender<Target>,
     primary: (String, u16),
     connections: Arc<Mutex<Vec<JoinHandle<()>>>>,
     accepting: JoinHandle<()>,
@@ -120,23 +142,30 @@ impl Switch {
     /// An address that leads to the hot standby of the server of `db`.
     pub async fn to_standby(db: &PgPool) -> Self {
         let options = db.connect_options();
+        let host = options.get_host().to_owned();
+        Self::to(db, Target::Server(host, STANDBY_PORT)).await
+    }
+
+    /// An address that leads to the server of `db`.
+    pub async fn to_primary(db: &PgPool) -> Self {
+        let options = db.connect_options();
+        let host = options.get_host().to_owned();
+        Self::to(db, Target::Server(host, options.get_port())).await
+    }
+
+    async fn to(db: &PgPool, target: Target) -> Self {
+        let options = db.connect_options();
         let primary = (options.get_host().to_owned(), options.get_port());
-        let target = Arc::new(Mutex::new((primary.0.clone(), STANDBY_PORT)));
+        let (target, leads) = watch::channel(target);
         let connections = Arc::new(Mutex::new(Vec::new()));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let accepting = tokio::spawn({
-            let target = Arc::clone(&target);
             let connections = Arc::clone(&connections);
             async move {
                 loop {
-                    let (mut client, _) = listener.accept().await.unwrap();
-                    let target = target.lock().unwrap().clone();
-                    let connection = tokio::spawn(async move {
-                        if let Ok(mut server) = TcpStream::connect(target).await {
-                            copy_bidirectional(&mut client, &mut server).await.ok();
-                        }
-                    });
+                    let (client, _) = listener.accept().await.unwrap();
+                    let connection = tokio::spawn(relay(client, leads.clone()));
                     connections.lock().unwrap().push(connection);
                 }
             }
@@ -170,11 +199,46 @@ impl Switch {
     }
 
     /// Makes the address lead to the server that the standby follows, and
-    /// cuts the connections through it to the standby.
+    /// cuts the connections through it to anywhere else.
     pub fn lead_to_primary(&self) {
-        *self.target.lock().unwrap() = self.primary.clone();
-        for connection in self.connections.lock().unwrap().drain(..) {
-            connection.abort();
+        let (host, port) = self.primary.clone();
+        self.target.send_replace(Target::Server(host, port));
+    }
+
+    /// Makes the address lead nowhere: what a host does whose database
+    /// server is down. It cuts the connections through it.
+    pub fn go_down(&self) {
+        self.target.send_replace(Target::Down);
+    }
+
+    /// Makes the address lead nowhere without a word: what a host does that
+    /// went away. The connections through it are no longer answered.
+    pub fn fall_silent(&self) {
+        self.target.send_replace(Target::Silent);
+    }
+}
+
+/// Passes the bytes of `client` on to where `leads` leads, until it leads
+/// elsewhere.
+async fn relay(mut client: TcpStream, mut leads: watch::Receiver<Target>) {
+    let target = leads.borrow_and_update().clone();
+    let (host, port) = match target {
+        Target::Server(host, port) => (host, port),
+        Target::Down => return,
+        Target::Silent => {
+            leads.changed().await.ok();
+            return;
+        }
+    };
+    let Ok(mut server) = TcpStream::connect((host, port)).await else {
+        return;
+    };
+    tokio::select! {
+        _ = copy_bidirectional(&mut client, &mut server) => {}
+        _ = leads.changed() => {
+            if *leads.borrow_and_update() == Target::Silent {
+                leads.changed().await.ok();
+            }
         }
     }
 }

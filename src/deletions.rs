@@ -10,7 +10,7 @@ use sqlx::{PgExecutor, PgPool};
 use tokio::time::sleep;
 use tracing::{error, info, warn};
 
-use crate::db;
+use crate::db::{self, Db};
 use crate::metrics::Metrics;
 use crate::storage::{Key, Store};
 
@@ -135,11 +135,11 @@ async fn delete(store: &Store, key: &str, in_use: bool) -> Result<bool> {
 /// that fails is logged, and the next one starts over. A pass waits for a
 /// read-only database to take writes. `metrics` counts the passes and
 /// what they deleted.
-pub async fn run(db: PgPool, store: Store, metrics: Arc<Metrics>, interval: Duration) {
+pub async fn run(db: Db, store: Store, metrics: Arc<Metrics>, interval: Duration) {
     loop {
         sleep(interval).await;
         db::writable(&db, "deletion worker", db::RECHECK).await;
-        match metrics.deletions.pass(drain(&db, &store)).await {
+        match metrics.deletions.pass(drain(db.pool(), &store)).await {
             Ok(drained) => {
                 metrics.deletions_deleted.add(drained.deleted);
                 metrics.deletions_failures.add(drained.failed);

@@ -11,7 +11,7 @@ use sqlx::{PgExecutor, PgPool};
 use tokio::time::sleep;
 use tracing::{info, warn};
 
-use crate::db;
+use crate::db::{self, Db};
 use crate::metrics::Metrics;
 use crate::name::{Digest, RepoName, Tag};
 
@@ -250,11 +250,11 @@ async fn cut(db: &PgPool, kept: Option<Duration>) -> sqlx::Result<i64> {
 /// is polled. A pass that fails is logged, and the next one starts over. A
 /// pass waits for a read-only database to take writes. `metrics` counts
 /// the passes and the events they deleted.
-pub async fn run(db: PgPool, metrics: Arc<Metrics>, keep: Keep, interval: Duration) {
+pub async fn run(db: Db, metrics: Arc<Metrics>, keep: Keep, interval: Duration) {
     loop {
         sleep(interval).await;
         db::writable(&db, "history", db::RECHECK).await;
-        match metrics.events.pass(prune(&db, keep)).await {
+        match metrics.events.pass(prune(db.pool(), keep)).await {
             Ok(pruned) => metrics.events_deleted.add(pruned.content + pruned.changes),
             Err(err) => warn!(cause = format!("{err:#}"), "couldn't prune the history"),
         }

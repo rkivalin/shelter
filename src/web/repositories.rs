@@ -124,7 +124,7 @@ pub async fn list(
         viewer.id(),
         params.limit as i64 + 1
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.db.pool())
     .await?;
     let next = cut(&mut repositories, params.limit, |last| last.name.clone());
     Ok(Json(Repositories { repositories, next }))
@@ -139,12 +139,14 @@ pub async fn read(
     RawQuery(query): RawQuery,
 ) -> Result<Response, Error> {
     let (name, target) = Target::parse(&path, state.max_name_len)?;
-    let repo = find(&state.db, &viewer, &name).await?;
+    let repo = find(state.db.pool(), &viewer, &name).await?;
     match target {
         Target::Repository => Ok(Json(repository(&state, &name, repo).await?).into_response()),
-        Target::Tags => Ok(Json(tags(&state.db, &repo, query.as_deref()).await?).into_response()),
+        Target::Tags => {
+            Ok(Json(tags(state.db.pool(), &repo, query.as_deref()).await?).into_response())
+        }
         Target::Manifest(reference) => {
-            Ok(Json(manifest(&state.db, &repo, &reference).await?).into_response())
+            Ok(Json(manifest(state.db.pool(), &repo, &reference).await?).into_response())
         }
         Target::Config(reference) => config(&state, &repo, &reference).await,
     }
@@ -256,7 +258,7 @@ async fn repository(state: &AppState, name: &RepoName, repo: Found) -> Result<Re
         r#"SELECT count(*) AS "count!" FROM tags WHERE repo_id = $1"#,
         repo.id
     )
-    .fetch_one(&state.db)
+    .fetch_one(state.db.pool())
     .await?;
     Ok(Repository {
         name: name.as_str().to_owned(),
@@ -738,7 +740,7 @@ async fn manifest(db: &PgPool, repo: &Found, reference: &Reference) -> Result<Ma
 /// object that says what the image runs and how it was built. A config of
 /// another kind, or of more than 1 MiB, is not shown.
 async fn config(state: &AppState, repo: &Found, reference: &Reference) -> Result<Response, Error> {
-    let stored = stored(&state.db, repo, reference).await?;
+    let stored = stored(state.db.pool(), repo, reference).await?;
     let document: Option<Document> = serde_json::from_slice(&stored.raw).ok();
     let digest = document
         .and_then(|document| document.config)
@@ -752,7 +754,7 @@ async fn config(state: &AppState, repo: &Found, reference: &Reference) -> Result
         repo.id,
         digest.as_str()
     )
-    .fetch_optional(&state.db)
+    .fetch_optional(state.db.pool())
     .await?;
     let blob = blob.ok_or_else(|| Error::not_found("the repository doesn't have the config"))?;
     if blob.size > MAX_CONFIG {

@@ -111,8 +111,13 @@ async fn post_token(
                 token_uses,
                 ..
             } = &state;
-            let principal =
-                credentials::token_principal::<Error>(db, limits, token_uses, source, &token);
+            let principal = credentials::token_principal::<Error>(
+                db.pool(),
+                limits,
+                token_uses,
+                source,
+                &token,
+            );
             principal.await?.ok_or_else(bad_credentials)?
         }
         _ => {
@@ -141,8 +146,15 @@ async fn password_principal(
         token_uses,
         ..
     } = state;
-    let principal =
-        credentials::principal::<Error>(db, managed, limits, token_uses, source, user, password);
+    let principal = credentials::principal::<Error>(
+        db.pool(),
+        managed,
+        limits,
+        token_uses,
+        source,
+        user,
+        password,
+    );
     principal.await?.ok_or_else(bad_credentials)
 }
 
@@ -227,7 +239,7 @@ async fn allowed_actions(
             else {
                 return Ok(Vec::new());
             };
-            let permissions = access::permissions(&state.db, principal, &repo).await?;
+            let permissions = access::permissions(state.db.pool(), principal, &repo).await?;
             let actions = [
                 (Permission::Pull, "pull"),
                 (Permission::Push, "push"),

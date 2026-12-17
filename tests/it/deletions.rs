@@ -177,7 +177,12 @@ async fn drains_the_queue_time_after_time(db: PgPool) -> Result<()> {
     let store = dev_store();
     let interval = Duration::from_millis(10);
     let metrics = Arc::new(Metrics::new());
-    let worker = deletions::run(db.clone(), store.clone(), Arc::clone(&metrics), interval);
+    let worker = deletions::run(
+        db.clone().into(),
+        store.clone(),
+        Arc::clone(&metrics),
+        interval,
+    );
     let worker = tokio::spawn(worker);
 
     for _ in 0..2 {

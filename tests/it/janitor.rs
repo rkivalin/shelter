@@ -232,7 +232,7 @@ async fn ends_stale_sessions_time_after_time(db: PgPool) {
     let interval = Duration::from_millis(10);
     let metrics = Arc::new(Metrics::new());
     let janitor = janitor::run(
-        db.clone(),
+        db.clone().into(),
         dev_store(),
         Arc::clone(&metrics),
         Duration::ZERO,

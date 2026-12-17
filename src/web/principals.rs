@@ -57,7 +57,7 @@ pub async fn require_reader(state: &AppState, caller: &Caller) -> Result<(), Err
                ) AS "admin!""#,
             caller.id
         )
-        .fetch_one(&state.db)
+        .fetch_one(state.db.pool())
         .await?;
     match reader {
         true => Ok(()),
@@ -80,7 +80,7 @@ pub async fn list(
          FROM principals
          ORDER BY name"
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.db.pool())
     .await?;
     Ok(Json(Principals { principals }))
 }
@@ -109,7 +109,7 @@ pub async fn create(
         ));
     }
 
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.pool().begin().await?;
     let created = sqlx::query_as!(
         Principal,
         "INSERT INTO principals (kind, name, admin) VALUES ('robot', $1, $2)
@@ -138,7 +138,10 @@ pub async fn read(
     if id != caller.id {
         require_reader(&state, &caller).await?;
     }
-    find(&state.db, id).await?.map(Json).ok_or_else(unknown)
+    find(state.db.pool(), id)
+        .await?
+        .map(Json)
+        .ok_or_else(unknown)
 }
 
 /// Reads principal `id`, if there is one.
@@ -184,7 +187,7 @@ pub async fn update(
         return Err(Error::forbidden("a principal doesn't change itself"));
     }
 
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.pool().begin().await?;
     let mut principal = sqlx::query_as!(
         Principal,
         "SELECT id, name, kind, admin, disabled, managed, created_at
@@ -246,7 +249,7 @@ pub async fn delete(
         return Err(Error::forbidden("a principal doesn't delete itself"));
     }
 
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.pool().begin().await?;
     let principal = sqlx::query!(
         "SELECT name, kind, disabled, managed FROM principals WHERE id = $1 FOR UPDATE",
         id

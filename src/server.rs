@@ -15,7 +15,6 @@ use axum::extract::{ConnectInfo, Request, State};
 use axum::middleware::{from_fn_with_state, map_request_with_state};
 use axum::response::Response;
 use axum::routing::get;
-use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinSet;
@@ -55,8 +54,8 @@ pub const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
 /// What the request handlers share.
 #[derive(Clone)]
 pub struct AppState {
-    /// The connection pool of the database.
-    pub db: PgPool,
+    /// The connections to the database, and to the one to fall back to.
+    pub db: db::Db,
     /// The bucket that holds the blobs.
     pub store: Store,
     /// The most characters a repository name has: see [`RepoName::max_len`].
@@ -101,7 +100,8 @@ pub struct Server {
 impl Server {
     /// Connects to the database, brings its schema up to date, reads the
     /// managed principals and binds the listen address, and the one of
-    /// the metrics if the configuration has it.
+    /// the metrics if the configuration has it. With a database to fall
+    /// back to, it starts on that one if the primary doesn't answer.
     pub async fn start(config: &Config) -> Result<Self> {
         let store = Store::new(&config.storage)?;
         let db = db::connect(&config.database).await?;
@@ -190,7 +190,9 @@ impl Server {
     /// deletion queue names, prunes the history if it isn't kept for good,
     /// records when access tokens were used, deletes the sessions of the
     /// UI that have expired, keeps the managed principals of the database
-    /// in step with their file and serves the metrics.
+    /// in step with their file, serves the metrics and, with a database to
+    /// fall back to, sends requests to it while the primary doesn't
+    /// answer.
     pub async fn run(
         self,
         shutdown: impl Future<Output = ()> + Send + 'static,
@@ -253,6 +255,10 @@ impl Server {
             tokens::RECORD_INTERVAL,
         ));
         jobs.spawn(sessions::sweep(db.clone(), sessions::SWEEP_INTERVAL));
+        jobs.spawn({
+            let db = db.clone();
+            async move { db.follow(db::PROBE_INTERVAL, db::PROBE_PATIENCE).await }
+        });
         jobs.spawn(async move { managed.follow(db::RECHECK).await });
         jobs.spawn(deletions::run(db, store, metrics, deletions::INTERVAL));
         serve(

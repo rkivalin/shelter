@@ -32,7 +32,7 @@ use tokio::task;
 use tracing::{error, info, warn};
 
 use super::{Principal, is_principal_name};
-use crate::db;
+use crate::db::{self, Db};
 
 /// How long a password that matched its hash is taken without hashing it
 /// again.
@@ -40,7 +40,7 @@ pub const REMEMBERED: Duration = Duration::from_secs(5 * 60);
 
 /// The managed principals of the registry, as the file last read had them.
 pub struct Principals {
-    db: PgPool,
+    db: Db,
     path: Option<PathBuf>,
     robots: RwLock<Arc<HashMap<String, Arc<Robot>>>>,
     reloading: tokio::sync::Mutex<()>,
@@ -50,7 +50,7 @@ pub struct Principals {
 impl Principals {
     /// Reads the file at `path`, or takes an empty list without one, and
     /// makes the managed principals of the database match it.
-    pub async fn load(db: PgPool, path: Option<&Path>) -> Result<Self> {
+    pub async fn load(db: Db, path: Option<&Path>) -> Result<Self> {
         let principals = Self {
             db,
             path: path.map(Path::to_owned),
@@ -79,10 +79,10 @@ impl Principals {
         };
         let names: Vec<String> = robots.keys().cloned().collect();
         let admins: Vec<bool> = names.iter().map(|name| robots[name].admin).collect();
-        match sync(&self.db, &names, &admins).await {
+        match sync(self.db.pool(), &names, &admins).await {
             Ok(()) => {}
             Err(err) if db::refused_write(&err) => {
-                if !in_step(&self.db, &names, &admins).await? {
+                if !in_step(self.db.pool(), &names, &admins).await? {
                     warn!(
                         "the database is read-only: its managed principals stay as they \
                          are until it takes writes"
@@ -145,7 +145,7 @@ impl Principals {
              WHERE name = $1 AND managed AND NOT disabled",
             name
         )
-        .fetch_optional(&self.db)
+        .fetch_optional(self.db.pool())
         .await?;
         Ok(principal)
     }

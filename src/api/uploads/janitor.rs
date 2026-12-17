@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::claim::{self, Claim};
 use super::session::Session;
-use crate::db;
+use crate::db::{self, Db};
 use crate::metrics::Metrics;
 use crate::storage::Store;
 
@@ -110,17 +110,11 @@ async fn end(db: &PgPool, store: &Store, id: Uuid, ttl: Duration) -> Result<bool
 /// ones that have taken no bytes for `ttl`. A pass that fails is logged,
 /// and the next one starts over. A pass waits for a read-only database to
 /// take writes. `metrics` counts the passes and what they ended.
-pub async fn run(
-    db: PgPool,
-    store: Store,
-    metrics: Arc<Metrics>,
-    ttl: Duration,
-    interval: Duration,
-) {
+pub async fn run(db: Db, store: Store, metrics: Arc<Metrics>, ttl: Duration, interval: Duration) {
     loop {
         sleep(interval).await;
         db::writable(&db, "upload janitor", db::RECHECK).await;
-        match metrics.janitor.pass(sweep(&db, &store, ttl)).await {
+        match metrics.janitor.pass(sweep(db.pool(), &store, ttl)).await {
             Ok(swept) => {
                 metrics.janitor_ended.add(swept.ended);
                 metrics.janitor_failures.add(swept.failed);

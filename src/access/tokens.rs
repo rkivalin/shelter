@@ -14,7 +14,7 @@ use tokio::time::sleep;
 use tracing::warn;
 
 use super::Principal;
-use crate::db;
+use crate::db::{self, Db};
 
 /// How often a server writes the uses of tokens that it has noted to the
 /// database.
@@ -177,14 +177,14 @@ impl Uses {
 /// `interval`, for as long as it is polled. A write that fails is logged
 /// and tried again the next time, and one that is due waits for a
 /// read-only database to take writes.
-pub async fn record_uses(db: PgPool, uses: Arc<Uses>, interval: Duration) {
+pub async fn record_uses(db: Db, uses: Arc<Uses>, interval: Duration) {
     loop {
         sleep(interval).await;
         if !uses.has_unrecorded() {
             continue;
         }
         db::writable(&db, "token uses", db::RECHECK).await;
-        if let Err(err) = uses.record(&db, Utc::now()).await {
+        if let Err(err) = uses.record(db.pool(), Utc::now()).await {
             warn!(cause = %err, "couldn't record when tokens were last used");
         }
     }

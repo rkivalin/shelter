@@ -77,7 +77,7 @@ pub async fn list(
     caller: Caller,
     Path(namespace): Path<String>,
 ) -> Result<Json<Grants>, Error> {
-    let namespace = administered(&state.db, &caller, id(&namespace, "namespace")?).await?;
+    let namespace = administered(state.db.pool(), &caller, id(&namespace, "namespace")?).await?;
     let rows = sqlx::query!(
         "SELECT principals.id, principals.name, principals.kind, grants.perms
          FROM grants JOIN principals ON principals.id = grants.principal_id
@@ -85,7 +85,7 @@ pub async fn list(
          ORDER BY principals.name",
         namespace.id
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.db.pool())
     .await?;
     let grants = rows.into_iter().map(|row| Grant {
         permissions: granted(&row.perms),
@@ -114,7 +114,10 @@ pub async fn of_principal(
     if principal != caller.id {
         require_reader(&state, &caller).await?;
     }
-    if principals::find(&state.db, principal).await?.is_none() {
+    if principals::find(state.db.pool(), principal)
+        .await?
+        .is_none()
+    {
         return Err(Error::not_found("no such principal"));
     }
     let rows = sqlx::query!(
@@ -132,7 +135,7 @@ pub async fn of_principal(
         caller.admin || principal == caller.id,
         caller.id
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.db.pool())
     .await?;
     let grants = rows.into_iter().map(|row| Held {
         permissions: granted(&row.perms),
@@ -174,7 +177,7 @@ pub async fn set(
     }
     let permissions = granted(&input.permissions);
 
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.pool().begin().await?;
     let namespace = administer(&mut tx, &caller, namespace).await?;
     let subject = sqlx::query_as!(
         Subject,
@@ -226,7 +229,7 @@ pub async fn delete(
     let namespace = id(&namespace, "namespace")?;
     let principal = principal_id(&principal, &caller)?;
 
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.pool().begin().await?;
     let namespace = administer(&mut tx, &caller, namespace).await?;
     let name = sqlx::query_scalar!(
         "WITH deleted AS (

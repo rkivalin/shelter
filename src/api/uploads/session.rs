@@ -203,7 +203,7 @@ impl Session {
         if hashed {
             let hasher = hash(self.hasher.clone(), data.slice(tail.stored..)).await?;
             if hasher.finish() != *digest {
-                self.discard(&state.db, &state.store).await?;
+                self.discard(state.db.pool(), &state.store).await?;
                 return Err(mismatch());
             }
         }
@@ -214,7 +214,7 @@ impl Session {
                     Some(rest) if added == 0 => fetch(&state.store, rest).await?.freeze(),
                     _ => data,
                 };
-                let mut parts = self.recorded_parts(&state.db).await?;
+                let mut parts = self.recorded_parts(state.db.pool()).await?;
                 if !last.is_empty() {
                     let number = self.next_part(state)?;
                     let part = state
@@ -240,7 +240,7 @@ impl Session {
         let spare_rest = self.rest.as_ref().filter(|_| made_here);
         let matches = hashed || state.store.digest(&key, digest.algorithm()).await? == *digest;
 
-        let mut tx = state.db.begin().await?;
+        let mut tx = state.db.pool().begin().await?;
         let ended = sqlx::query!(
             "DELETE FROM uploads WHERE id = $1 AND size = $2",
             self.id,
@@ -373,7 +373,7 @@ impl Session {
             .put_part(&multipart.key, &multipart.id, number, data)
             .await?;
 
-        let mut tx = state.db.begin().await?;
+        let mut tx = state.db.pool().begin().await?;
         if !self.advance(&mut tx, size, &hasher, None).await? {
             return Err(changed());
         }
@@ -411,7 +411,7 @@ impl Session {
         let key = Key::random();
         state.store.put(&key, data).await?;
 
-        let mut tx = state.db.begin().await?;
+        let mut tx = state.db.pool().begin().await?;
         let advanced = self.advance(&mut tx, size, &hasher, Some(&key)).await?;
         let spare = if advanced {
             self.rest.as_ref()
@@ -444,7 +444,7 @@ impl Session {
             key.as_str(),
             id
         )
-        .execute(&state.db)
+        .execute(state.db.pool())
         .await;
         if !matches!(&noted, Ok(done) if done.rows_affected() == 1) {
             if let Err(err) = state.store.abort_multipart(&key, &id).await {

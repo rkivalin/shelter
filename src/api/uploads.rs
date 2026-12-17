@@ -86,14 +86,14 @@ pub async fn start(
                 };
                 return Err(insufficient(&state.signer, &needs));
             }
-        } else if link(&state.db, name, from, digest).await? {
+        } else if link(state.db.pool(), name, from, digest).await? {
             return created(name, digest);
         }
     }
     let algorithm = algorithm
         .or(mount.as_ref().map(Digest::algorithm))
         .unwrap_or(Algorithm::Sha256);
-    let id = Session::open(&state.db, name, algorithm).await?;
+    let id = Session::open(state.db.pool(), name, algorithm).await?;
 
     let mut response = (StatusCode::ACCEPTED, progress(name, id, 0)?).into_response();
     response
@@ -110,10 +110,10 @@ async fn may_pull(state: &AppState, caller: &Caller, repo: &RepoName) -> Result<
         return Ok(false);
     }
     let principal = match caller.name() {
-        Some(name) => access::principal(&state.db, name).await?,
+        Some(name) => access::principal(state.db.pool(), name).await?,
         None => None,
     };
-    let permissions = access::permissions(&state.db, principal.as_ref(), repo).await?;
+    let permissions = access::permissions(state.db.pool(), principal.as_ref(), repo).await?;
     Ok(permissions.has(Permission::Pull))
 }
 
@@ -134,21 +134,21 @@ async fn push(
     request: Request,
 ) -> Result<Response, Error> {
     let _slot = slot(state, has_body(&request)).await?;
-    let id = Session::open(&state.db, name, digest.algorithm()).await?;
+    let id = Session::open(state.db.pool(), name, digest.algorithm()).await?;
     let claim = take_claim(state, name, id).await?;
     let closed = async {
-        let session = Session::find(&state.db, name, id).await?;
+        let session = Session::find(state.db.pool(), name, id).await?;
         session.close(state, request.into_body(), digest).await
     };
     let Err(failure) = closed.await else {
         return created(name, digest);
     };
-    let ended = match Session::find(&state.db, name, id).await {
-        Ok(session) => Ok(session.discard(&state.db, &state.store).await?),
+    let ended = match Session::find(state.db.pool(), name, id).await {
+        Ok(session) => Ok(session.discard(state.db.pool(), &state.store).await?),
         Err(gone) if gone.code() == Code::BlobUploadUnknown => Ok(()),
         Err(err) => Err(err),
     };
-    claim.release(&state.db).await;
+    claim.release(state.db.pool()).await;
     ended?;
     Err(failure)
 }
@@ -209,7 +209,7 @@ async fn link(
 /// `GET /v2/<name>/blobs/uploads/<id>` tells how many bytes the session
 /// has, which is where the next chunk has to start.
 pub async fn status(state: &AppState, name: &RepoName, id: &str) -> Result<Response, Error> {
-    let session = Session::find(&state.db, name, parse_id(id)?).await?;
+    let session = Session::find(state.db.pool(), name, parse_id(id)?).await?;
     Ok((
         StatusCode::NO_CONTENT,
         progress(name, session.id(), session.size())?,
@@ -231,13 +231,13 @@ pub async fn append(
     let _slot = slot(state, has_body(&request)).await?;
     let claim = take_claim(state, name, id).await?;
     let appended = async {
-        let mut session = Session::find(&state.db, name, id).await?;
+        let mut session = Session::find(state.db.pool(), name, id).await?;
         check_order(name, &session, start)?;
         session.append(state, request.into_body()).await?;
         Ok(session.size())
     };
     let appended: Result<u64, Error> = appended.await;
-    claim.release(&state.db).await;
+    claim.release(state.db.pool()).await;
     Ok((StatusCode::ACCEPTED, progress(name, id, appended?)?).into_response())
 }
 
@@ -258,14 +258,14 @@ pub async fn finish(
     let _slot = slot(state, has_body(&request)).await?;
     let claim = take_claim(state, name, id).await?;
     let closed = async {
-        let session = Session::find(&state.db, name, id).await?;
+        let session = Session::find(state.db.pool(), name, id).await?;
         check_order(name, &session, start)?;
         session.close(state, request.into_body(), &digest).await
     };
     let Err(failure) = closed.await else {
         return created(name, &digest);
     };
-    claim.release(&state.db).await;
+    claim.release(state.db.pool()).await;
     Err(failure)
 }
 
@@ -275,14 +275,14 @@ pub async fn cancel(state: &AppState, name: &RepoName, id: &str) -> Result<Respo
     let id = parse_id(id)?;
     let claim = take_claim(state, name, id).await?;
     let discarded = async {
-        let session = Session::find(&state.db, name, id).await?;
-        session.discard(&state.db, &state.store).await?;
+        let session = Session::find(state.db.pool(), name, id).await?;
+        session.discard(state.db.pool(), &state.store).await?;
         Ok(())
     };
     let Err(failure): Result<(), Error> = discarded.await else {
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
-    claim.release(&state.db).await;
+    claim.release(state.db.pool()).await;
     Err(failure)
 }
 
@@ -293,7 +293,7 @@ fn parse_id(id: &str) -> Result<Uuid, Error> {
 }
 
 async fn take_claim(state: &AppState, name: &RepoName, id: Uuid) -> Result<Claim, Error> {
-    Claim::take(&state.db, name, id, claim::LIFETIME, claim::RENEWAL).await
+    Claim::take(state.db.pool(), name, id, claim::LIFETIME, claim::RENEWAL).await
 }
 
 fn has_body(request: &Request) -> bool {

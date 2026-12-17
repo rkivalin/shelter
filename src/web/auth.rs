@@ -78,7 +78,7 @@ struct Session {
 
 async fn session(State(state): State<AppState>, viewer: Viewer) -> Result<Json<Session>, Error> {
     let principal = match viewer.id() {
-        Some(id) => principals::find(&state.db, id).await?,
+        Some(id) => principals::find(state.db.pool(), id).await?,
         None => None,
     };
     Ok(Json(Session { principal }))
@@ -114,7 +114,11 @@ async fn sign_in(
             let principal = match &token {
                 Some(token) => {
                     let principal = credentials::token_principal::<Error>(
-                        db, limits, token_uses, source, token,
+                        db.pool(),
+                        limits,
+                        token_uses,
+                        source,
+                        token,
                     );
                     principal.await?
                 }
@@ -124,7 +128,13 @@ async fn sign_in(
         }
         (None, Some(name), Some(password)) => {
             let principal = credentials::principal::<Error>(
-                db, managed, limits, token_uses, source, &name, &password,
+                db.pool(),
+                managed,
+                limits,
+                token_uses,
+                source,
+                &name,
+                &password,
             );
             (principal.await?, AccessToken::parse(&password))
         }
@@ -145,7 +155,7 @@ async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Result<R
     let cookies = state.cookies;
     let id = cookies::read(&headers, cookies.session()).and_then(SessionId::parse);
     if let Some(id) = id {
-        sessions::end(&state.db, &id).await?;
+        sessions::end(state.db.pool(), &id).await?;
     }
     let cleared = cookies.clear(cookies.session())?;
     Ok((StatusCode::NO_CONTENT, [(SET_COOKIE, cleared)]).into_response())
@@ -160,13 +170,13 @@ async fn open(
     principal: &Principal,
     token: Option<&AccessToken>,
 ) -> anyhow::Result<Option<HeaderValue>> {
-    let Some(session) = sessions::open(&state.db, principal.id, token).await? else {
+    let Some(session) = sessions::open(state.db.pool(), principal.id, token).await? else {
         return Ok(None);
     };
     let cookies = state.cookies;
     let replaced = cookies::read(headers, cookies.session()).and_then(SessionId::parse);
     if let Some(replaced) = replaced {
-        sessions::end(&state.db, &replaced).await?;
+        sessions::end(state.db.pool(), &replaced).await?;
     }
     let cookie = cookies.set(cookies.session(), session.expose(), sessions::LIFETIME)?;
     Ok(Some(cookie))
@@ -285,7 +295,7 @@ async fn finish(
     let identity = identity.await.map_err(Failure::Provider)?;
     let email = identity.email.ok_or(Failure::NoEmail)?;
     let principal = users::sign_in(
-        &state.db,
+        state.db.pool(),
         &identity.subject,
         &email,
         identity.email_verified,

@@ -131,7 +131,7 @@ pub async fn push(
     };
     let manifest = manifest?;
     let actor = caller.name();
-    store(&state.db, actor, name, tag, &digest, &manifest, &raw).await?;
+    store(state.db.pool(), actor, name, tag, &digest, &manifest, &raw).await?;
 
     let location = format!("/v2/{}/manifests/{}", name.as_str(), digest.as_str());
     let mut headers = HeaderMap::new();
@@ -160,7 +160,7 @@ pub async fn read(
     request: Request,
 ) -> Result<Response, Error> {
     let with_body = request.method() != Method::HEAD;
-    let stored = Stored::find(&state.db, name, reference, with_body).await?;
+    let stored = Stored::find(state.db.pool(), name, reference, with_body).await?;
     if !accepts(request.headers(), &stored.media_type) {
         let message = format!(
             "the manifest is of type {}, which the request doesn't accept",
@@ -191,9 +191,9 @@ pub async fn delete(
 ) -> Result<Response, Error> {
     let actor = caller.name();
     let digest = match reference {
-        Reference::Tag(tag) => untag(&state.db, actor, name, tag).await?,
+        Reference::Tag(tag) => untag(state.db.pool(), actor, name, tag).await?,
         Reference::Digest(digest) => {
-            remove(&state.db, actor, name, digest).await?;
+            remove(state.db.pool(), actor, name, digest).await?;
             digest.as_str().to_owned()
         }
     };

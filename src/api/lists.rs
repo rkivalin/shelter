@@ -47,7 +47,7 @@ pub async fn tags(state: &AppState, name: &RepoName, request: Request) -> Result
         return Err(Error::new(Code::ManifestInvalid, "`last` is not a tag"));
     }
     let repo_id = sqlx::query_scalar!("SELECT id FROM repos WHERE name = $1", name.as_str())
-        .fetch_optional(&state.db)
+        .fetch_optional(state.db.pool())
         .await?
         .ok_or_else(|| Error::new(Code::NameUnknown, "the registry has no such repository"))?;
     let mut tags = sqlx::query_scalar!(
@@ -56,7 +56,7 @@ pub async fn tags(state: &AppState, name: &RepoName, request: Request) -> Result
         page.after(),
         page.limit()
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.db.pool())
     .await?;
 
     let path = format!("/v2/{}/tags/list", name.as_str());
@@ -104,7 +104,7 @@ pub async fn catalog(
         page.limit(),
         caller.name()
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.db.pool())
     .await?;
 
     let next = page.cut(&mut repositories, "/v2/_catalog")?;

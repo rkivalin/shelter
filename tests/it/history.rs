@@ -175,7 +175,7 @@ async fn prunes_the_history_time_after_time(db: PgPool) {
     let metrics = Arc::new(Metrics::new());
     let interval = Duration::from_millis(10);
     let job = events::run(
-        db.clone(),
+        db.clone().into(),
         Arc::clone(&metrics),
         keep(Some(DAY), Some(DAY)),
         interval,

@@ -10,6 +10,7 @@ mod common;
 mod db;
 mod deletions;
 mod events;
+mod fallback;
 mod gc;
 mod history;
 mod janitor;

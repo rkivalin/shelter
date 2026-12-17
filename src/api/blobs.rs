@@ -51,7 +51,7 @@ pub async fn read(
     digest: &Digest,
     request: Request,
 ) -> Result<Response, Error> {
-    let blob = Blob::find(&state.db, name, digest).await?;
+    let blob = Blob::find(state.db.pool(), name, digest).await?;
     let mut headers = HeaderMap::new();
     headers.insert(
         CONTENT_TYPE,
@@ -71,7 +71,7 @@ pub async fn read(
 
     if request.method() == Method::HEAD {
         if blob.marked && caller.may(name, Action::Push) {
-            unmark(&state.db, name, digest).await?;
+            unmark(state.db.pool(), name, digest).await?;
         }
         headers.insert(CONTENT_LENGTH, HeaderValue::from(blob.size));
         return Ok(headers.into_response());
@@ -129,7 +129,7 @@ pub async fn delete(
     name: &RepoName,
     digest: &Digest,
 ) -> Result<Response, Error> {
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.pool().begin().await?;
     // The lock settles the order with a manifest push that refers to the
     // blob: either its reference is in before the references are removed,
     // or the push finds the blob gone.

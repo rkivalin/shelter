@@ -23,6 +23,7 @@ use tokio::time::timeout;
 use tracing::debug;
 
 use crate::access::limits::Limit;
+use crate::db;
 use crate::server::AppState;
 
 /// How long a read of the metrics waits for the database. A Prometheus
@@ -463,7 +464,8 @@ pub async fn count(State(state): State<AppState>, request: Request, next: Next) 
 /// what [`Metrics`] has counted, what the limits have refused, how many
 /// upload slots are taken and, when the database answers, how many upload
 /// sessions there are, how long the deletion queue is and whether the
-/// database is read-only.
+/// database is read-only. With a database to fall back to, it also
+/// reports whether that one is in use and whether it answers.
 pub fn router() -> Router<AppState> {
     Router::new().route("/metrics", get(read))
 }
@@ -497,13 +499,17 @@ async fn read(State(state): State<AppState>) -> Response {
     let in_use = state.upload_slots - state.uploads.available_permits();
     sample(&mut text, name, &[], in_use);
 
-    let backlog = backlog(&state.db).await;
+    let fallback_up = async {
+        let fallback = state.db.fallback()?;
+        Some(answers(fallback).await)
+    };
+    let (backlog, fallback_up) = tokio::join!(backlog(state.db.pool()), fallback_up);
     let name = "shelter_database_up";
     family(
         &mut text,
         name,
         "gauge",
-        "Whether the database answered when the metrics were read.",
+        "Whether the database in use answered when the metrics were read.",
     );
     sample(&mut text, name, &[], u8::from(backlog.is_some()));
     let name = "shelter_database_read_only";
@@ -511,7 +517,7 @@ async fn read(State(state): State<AppState>) -> Response {
         &mut text,
         name,
         "gauge",
-        "Whether the database refused writes when the metrics were read.",
+        "Whether the database in use refused writes when the metrics were read.",
     );
     if let Some(backlog) = &backlog {
         sample(&mut text, name, &[], u8::from(backlog.read_only));
@@ -535,6 +541,32 @@ async fn read(State(state): State<AppState>) -> Response {
     );
     if let Some(backlog) = &backlog {
         sample(&mut text, name, &[], backlog.deletions);
+    }
+    if let Some(fallback_up) = fallback_up {
+        let name = "shelter_database_fallback_in_use";
+        family(
+            &mut text,
+            name,
+            "gauge",
+            "Whether requests go to the fallback database, as the primary doesn't answer.",
+        );
+        sample(&mut text, name, &[], u8::from(state.db.on_fallback()));
+        let name = "shelter_database_fallbacks_total";
+        family(
+            &mut text,
+            name,
+            "counter",
+            "The times that requests went to the fallback database.",
+        );
+        sample(&mut text, name, &[], state.db.fallbacks());
+        let name = "shelter_database_fallback_up";
+        family(
+            &mut text,
+            name,
+            "gauge",
+            "Whether the fallback database answered when the metrics were read.",
+        );
+        sample(&mut text, name, &[], u8::from(fallback_up));
     }
 
     let content_type = "text/plain; version=0.0.4; charset=utf-8";
@@ -568,6 +600,21 @@ async fn backlog(db: &PgPool) -> Option<Backlog> {
         Err(_) => {
             debug!("the database took too long to answer a read of the metrics");
             None
+        }
+    }
+}
+
+/// Whether the database of `db` answers within [`DATABASE_PATIENCE`].
+async fn answers(db: &PgPool) -> bool {
+    match timeout(DATABASE_PATIENCE, db::read_only(db)).await {
+        Ok(Ok(_)) => true,
+        Ok(Err(err)) => {
+            debug!(cause = %err, "the fallback database didn't answer a read of the metrics");
+            false
+        }
+        Err(_) => {
+            debug!("the fallback database took too long to answer a read of the metrics");
+            false
         }
     }
 }

@@ -76,7 +76,7 @@ pub async fn list(
         types.as_deref(),
         MAX_SIZE as i64
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.db.pool())
     .await?;
     let page = spawn_blocking(move || Page::of(&referrers)).await??;
 

@@ -17,7 +17,7 @@ use sqlx::PgPool;
 use tokio::time::sleep;
 use tracing::{error, info, warn};
 
-use crate::db;
+use crate::db::{self, Db};
 use crate::metrics::Metrics;
 use crate::name::Digest;
 use crate::storage::{Key, Listed, Store};
@@ -299,7 +299,7 @@ async fn digest_of(store: &Store, digest: &str, key: &str) -> Result<Digest> {
 /// pass waits for a read-only database to take writes. `metrics` counts
 /// the passes and holds what the last one found.
 pub async fn run(
-    db: PgPool,
+    db: Db,
     store: Store,
     metrics: Arc<Metrics>,
     sample: u32,
@@ -309,7 +309,7 @@ pub async fn run(
     sleep(delay).await;
     loop {
         db::writable(&db, "scrub", db::RECHECK).await;
-        let pass = scrub(&db, &store, ORPHAN_AGE, sample);
+        let pass = scrub(db.pool(), &store, ORPHAN_AGE, sample);
         match metrics.scrub.pass(pass).await {
             Ok(scrubbed) => {
                 metrics.scrub_objects.set(scrubbed.objects);

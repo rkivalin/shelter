@@ -121,7 +121,7 @@ async fn identify(parts: &mut Parts, state: &AppState) -> Result<Option<Principa
             return Ok(None);
         };
         let principal = match SessionId::parse(id) {
-            Some(id) => sessions::principal(db, &id).await?,
+            Some(id) => sessions::principal(db.pool(), &id).await?,
             None => None,
         };
         let Some(principal) = principal else {
@@ -139,10 +139,16 @@ async fn identify(parts: &mut Parts, state: &AppState) -> Result<Option<Principa
     let authorization = authorization.to_str().unwrap_or_default();
     let source = source(parts)?;
     let principal = if let Some(token) = bearer(authorization) {
-        credentials::token_principal::<Error>(db, limits, token_uses, source, &token).await?
+        credentials::token_principal::<Error>(db.pool(), limits, token_uses, source, &token).await?
     } else if let Some((user, password)) = credentials::basic(authorization) {
         let principal = credentials::principal::<Error>(
-            db, managed, limits, token_uses, source, &user, &password,
+            db.pool(),
+            managed,
+            limits,
+            token_uses,
+            source,
+            &user,
+            &password,
         );
         principal.await?
     } else {

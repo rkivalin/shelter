@@ -27,8 +27,8 @@ pub async fn read(
     caller: Caller,
     Path(namespace): Path<String>,
 ) -> Result<Json<Value>, Error> {
-    let namespace = administered(&state.db, &caller, id(&namespace, "namespace")?).await?;
-    let rules = retention::stored(&state.db, namespace.id).await?;
+    let namespace = administered(state.db.pool(), &caller, id(&namespace, "namespace")?).await?;
+    let rules = retention::stored(state.db.pool(), namespace.id).await?;
     Ok(Json(rules.unwrap_or_else(|| json!({}))))
 }
 
@@ -44,7 +44,7 @@ pub async fn set(
     let namespace = id(&namespace, "namespace")?;
     rules.policy().map_err(Error::invalid)?;
 
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.pool().begin().await?;
     let namespace = administer(&mut tx, &caller, namespace).await?;
     if retention::set(&mut *tx, namespace.id, &rules).await? {
         let detail = json!({"namespace": namespace.prefix, "rules": rules});
@@ -84,15 +84,15 @@ pub async fn dry_run(
 ) -> Result<Json<DryRun>, Error> {
     let namespace = id(&namespace, "namespace")?;
     let policy = rules.policy().map_err(Error::invalid)?;
-    let namespace = administered(&state.db, &caller, namespace).await?;
+    let namespace = administered(state.db.pool(), &caller, namespace).await?;
 
     let mut tags = Vec::new();
     let mut total = 0;
     let mut after = None;
     loop {
-        let repos = retention::repos(&state.db, namespace.id, after.as_deref()).await?;
+        let repos = retention::repos(state.db.pool(), namespace.id, after.as_deref()).await?;
         for repo in &repos {
-            let expired = policy.expired_tags(&state.db, repo.id).await?;
+            let expired = policy.expired_tags(state.db.pool(), repo.id).await?;
             total += expired.len();
             let room = DRY_RUN_TAGS - tags.len();
             tags.extend(expired.into_iter().take(room).map(|tag| Expired {

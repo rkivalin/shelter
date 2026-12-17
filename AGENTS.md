@@ -18,9 +18,10 @@ it in the same commit when a decision changes.
 - `src/main.rs` is the command line: arguments, logging and signals. The
   rest is the library crate, which the tests use to run a server in
   process: `config.rs` reads the configuration file and its secrets,
-  `db.rs` connects to the database, migrates it and tells when it is
-  read-only, and `server.rs` starts the server, routes requests and shuts
-  it down, with what it does to a connection in `server/`. `source.rs`
+  `db.rs` connects to the database, migrates it, tells when it is
+  read-only and falls back to another while it doesn't answer, and
+  `server.rs` starts the server, routes requests and shuts it down, with
+  what it does to a connection in `server/`. `source.rs`
   finds the address a request comes from, behind the proxies that are
   trusted to name it. `api.rs` serves the Distribution API under `/v2/`,
   with its endpoints, its errors and the check of a request's bearer token
@@ -55,7 +56,8 @@ it in the same commit when a decision changes.
   `common.rs` starts shelter on the dev stack, and `#[sqlx::test]` gives
   each test a database of its own. The standby has a copy of it, which
   `standby` waits for: `standby.rs` tests what shelter does on a read-only
-  database there.
+  database there, and `fallback.rs` what it does with the standby to fall
+  back to.
 - `tests/clients.sh` pushes and pulls through a running shelter with
   docker, podman, skopeo, crane, oras and helm.
 - `examples/` holds what a package installs beside the binary: the

@@ -1115,6 +1115,7 @@ change_events_ttl = "730d"              # optional, §8.4
 
 [database]
 url_file = "database-url"
+fallback_url_file = "database-url.fallback"        # optional, §10.1
 
 [storage]
 endpoint = "https://s3.example.com"
@@ -1229,6 +1230,34 @@ recovers with the database.
   where the old server keeps answering, as a standby does that the address
   only moved away from, no connection is used for more than five minutes.
 
+Where no address follows the primary, or where the primary can be out of
+reach while a standby nearby still answers, `fallback_url_file` names a
+database to fall back to: a hot standby of the database of `url_file`,
+such as one on the host of the instance, or the primary itself at another
+address. shelter uses the database of `url_file`, the primary, for as long
+as it answers, for reads too, so that a pull right after a push never
+misses it to the lag of replication: reads are not split between the two.
+While the primary doesn't answer, requests and jobs go to the fallback, and
+what this section says about a read-only database applies there.
+
+- Every 2 seconds shelter asks the primary whether it answers, on a
+  connection of its own, and gives it 5 seconds to. A primary that refuses
+  the connection or doesn't answer in time sends requests to the fallback,
+  and once it answers again they go back to it at once, without waiting for
+  the connections to the fallback to end. A primary that answers but is
+  read-only counts as one that answers.
+- A request that began on the primary isn't taken over by the fallback: it
+  fails, and its client tries again. When the host of the primary went
+  away without a word, the request waits until the operating system gives
+  up on the connection, long after its client has given up on the request.
+- shelter starts on the fallback if the primary doesn't answer then and the
+  schema of the fallback is up to date. A primary that answers with an
+  error, such as a password that it refuses, is an error, as without a
+  fallback.
+- Each instance decides for itself, and logs a warning when it turns to the
+  fallback. The metrics say which database is in use and whether the
+  fallback answers (§10.2).
+
 ### 10.2 Health and metrics
 
 `/healthz` answers `ok` for as long as the process serves requests. It says
@@ -1252,8 +1281,10 @@ Each instance counts for itself and starts from zero.
 | `shelter_rate_limited_requests_total{limit}` | requests refused for a limit (§7.4): `source_failures`, `name_failures` or `anonymous` |
 | `shelter_upload_slots_in_use` | requests that bring bytes of a blob right now, of `max_concurrent_uploads` (§5.4) |
 | `shelter_upload_sessions`, `shelter_deletion_queue_length` | rows in the database, read when the metrics are |
-| `shelter_database_up` | whether the database answered that read within 5 seconds. Without it, the two above and the one below are left out and the rest is still served |
-| `shelter_database_read_only` | whether the database refused writes then (§10.1) |
+| `shelter_database_up` | whether the database in use answered that read within 5 seconds. Without it, the two above and the one below are left out and the rest is still served |
+| `shelter_database_read_only` | whether the database in use refused writes then (§10.1) |
+| `shelter_database_fallback_in_use`, `shelter_database_fallbacks_total` | whether requests go to the database to fall back to, and how many times since the start they went to it (§10.1). Only with a fallback |
+| `shelter_database_fallback_up` | whether the fallback answered within 5 seconds when the metrics were read. Only with a fallback |
 | `shelter_job_passes_total{shelter_job,result}` | passes of a background job that ended `ok` or `failed`. The jobs are `retention`, `gc`, `janitor`, `scrub`, `deletions` and `events`, which runs only where the history is pruned (§8.4). A pass that waits for a read-only database is neither |
 | `shelter_job_last_success_timestamp_seconds{shelter_job}`, `shelter_job_last_duration_seconds{shelter_job}` | when a job last passed without failing, and how long its last pass took. Absent until there is one |
 | `shelter_retention_tags_deleted_total`, `shelter_retention_manifests_deleted_total`, `shelter_retention_failures_total` | what retention deleted, and the namespaces and repositories it had to leave (§8.1) |

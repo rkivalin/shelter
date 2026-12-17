@@ -18,7 +18,8 @@ takes the repository name. A JSON API under `/api/v1/` manages namespaces,
 grants, retention rules, robots and access tokens. Retention, garbage
 collection, an upload janitor and a scrub keep the registry and its bucket
 clean, and `/metrics` tells a Prometheus server what shelter does. On a
-read-only database, such as a hot standby, it goes on serving pulls. A
+read-only database, such as a hot standby, it goes on serving pulls, and
+it falls back to such a database while its own doesn't answer. A
 web UI lists the repositories, their tags and what their manifests hold,
 with commands to pull them. It shows what is public without signing in,
 and a browser signs in through an OIDC provider or with a token or a

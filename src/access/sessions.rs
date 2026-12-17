@@ -6,13 +6,13 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest as _, Sha256};
-use sqlx::{PgExecutor, PgPool};
+use sqlx::PgExecutor;
 use tokio::time::sleep;
 use tracing::{info, warn};
 
 use super::Principal;
 use super::tokens::AccessToken;
-use crate::db;
+use crate::db::{self, Db};
 
 /// How long a session lasts. Nothing extends it: reading a session writes
 /// nothing.
@@ -159,11 +159,11 @@ pub async fn expire(db: impl PgExecutor<'_>) -> sqlx::Result<u64> {
 /// Deletes the sessions that have expired every `interval`, for as long
 /// as it is polled. A pass that fails is logged, and one that is due
 /// waits for a read-only database to take writes.
-pub async fn sweep(db: PgPool, interval: Duration) {
+pub async fn sweep(db: Db, interval: Duration) {
     loop {
         sleep(interval).await;
         db::writable(&db, "sessions", db::RECHECK).await;
-        match expire(&db).await {
+        match expire(db.pool()).await {
             Ok(0) => {}
             Ok(sessions) => info!(sessions, "deleted the sessions that had expired"),
             Err(err) => warn!(cause = %err, "couldn't delete the sessions that have expired"),

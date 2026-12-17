@@ -63,6 +63,12 @@ external_url = "https://registry.example.com"
 # PostgreSQL 15 or later.
 url_file = "database-url"
 
+# A file that holds the URL of a database to fall back to while that one
+# doesn't answer: a hot standby of it, such as one on the same host as
+# shelter. Pulls are served from it then, and writes wait for the database
+# to answer again.
+# fallback_url_file = "database-url.fallback"
+
 [storage]
 # The S3 API of the object store, the region requests are signed for and the
 # bucket that holds the blobs. The bucket should have a lifecycle rule that

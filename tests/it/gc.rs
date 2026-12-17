@@ -651,7 +651,7 @@ async fn goes_through_more_garbage_than_a_batch_holds(db: PgPool) {
 async fn collects_garbage_time_after_time(db: PgPool) {
     let interval = Duration::from_millis(10);
     let metrics = Arc::new(Metrics::new());
-    let collector = gc::run(db.clone(), Arc::clone(&metrics), NONE, interval);
+    let collector = gc::run(db.clone().into(), Arc::clone(&metrics), NONE, interval);
     let collector = tokio::spawn(collector);
 
     for number in 0..2 {

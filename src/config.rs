@@ -86,6 +86,9 @@ pub struct Config {
 pub struct Database {
     /// The connection URL, read from `url_file`.
     pub url: Secret,
+    /// The connection URL of the database to fall back to while the one of
+    /// `url` doesn't answer, read from `fallback_url_file`.
+    pub fallback_url: Option<Secret>,
 }
 
 /// The `[storage]` section.
@@ -174,10 +177,22 @@ impl Config {
             toml::from_str(&read(path)?).with_context(|| format!("parsing {}", path.display()))?;
         let dir = path.parent().unwrap_or(Path::new(""));
 
-        let url_file = dir.join(file.database.url_file);
-        let url = read(&url_file)?;
-        let url = url.trim();
-        ensure!(!url.is_empty(), "{} is empty", url_file.display());
+        let url = |path: &Path| -> Result<Secret> {
+            let path = dir.join(path);
+            let url = read(&path)?;
+            let url = url.trim();
+            ensure!(!url.is_empty(), "{} is empty", path.display());
+            Ok(Secret::new(url))
+        };
+        let database = Database {
+            url: url(&file.database.url_file)?,
+            fallback_url: file
+                .database
+                .fallback_url_file
+                .as_deref()
+                .map(url)
+                .transpose()?,
+        };
 
         let credentials_file = dir.join(file.storage.credentials_file);
         let credentials = Credentials::parse(&read(&credentials_file)?)
@@ -228,9 +243,7 @@ impl Config {
             scrub_sample: file.scrub_sample,
             content_events_ttl: file.content_events_ttl,
             change_events_ttl: file.change_events_ttl,
-            database: Database {
-                url: Secret::new(url),
-            },
+            database,
             storage: Storage {
                 endpoint: file.storage.endpoint,
                 region: file.storage.region,
@@ -341,6 +354,7 @@ struct ConfigFile {
 #[serde(deny_unknown_fields)]
 struct DatabaseSection {
     url_file: PathBuf,
+    fallback_url_file: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -545,6 +559,8 @@ mod tests {
 
     const DATABASE_URL: &str = "postgres://user:db-secret@db.example.com/shelter";
 
+    const FALLBACK_URL: &str = "postgres://user:standby-secret@localhost/shelter";
+
     const SECRET: &str = "0123456789abcdef0123456789abcdef";
 
     const CREDENTIALS: &str =
@@ -577,6 +593,7 @@ mod tests {
         );
         assert!(config.metrics_listen.is_none());
         assert_eq!(config.database.url.expose(), DATABASE_URL);
+        assert!(config.database.fallback_url.is_none());
         assert_eq!(config.storage.endpoint.as_str(), "https://s3.example.com/");
         assert_eq!(config.storage.region, "us-east-1");
         assert_eq!(config.storage.bucket, "shelter");
@@ -642,6 +659,7 @@ mod tests {
             })
             .collect();
         let files = dir(&every_setting);
+        fs::write(files.path().join("database-url.fallback"), FALLBACK_URL).unwrap();
         fs::write(files.path().join("secret.previous"), SECRET.repeat(2)).unwrap();
         fs::write(
             files.path().join("oidc-credentials.json"),
@@ -651,6 +669,7 @@ mod tests {
 
         let every = load(&files).unwrap();
         assert!(every.metrics_listen.is_some());
+        assert!(every.database.fallback_url.is_some());
         assert!(every.content_events_ttl.is_some());
         assert!(every.change_events_ttl.is_some());
         assert!(!every.trusted_proxies.is_empty());
@@ -672,6 +691,27 @@ mod tests {
         assert_eq!(every.upload_ttl, defaults.upload_ttl);
         assert_eq!(every.scrub_sample, defaults.scrub_sample);
         assert_eq!(every.storage.part_size, defaults.storage.part_size);
+    }
+
+    #[test]
+    fn reads_the_url_of_the_database_to_fall_back_to() {
+        let config = CONFIG.replace(
+            "url_file = \"database-url\"",
+            "url_file = \"database-url\"\nfallback_url_file = \"fallback\"",
+        );
+        let dir = dir(&config);
+        fs::write(dir.path().join("fallback"), format!("{FALLBACK_URL}\n")).unwrap();
+        let database = load(&dir).unwrap().database;
+        assert_eq!(database.url.expose(), DATABASE_URL);
+        assert_eq!(database.fallback_url.unwrap().expose(), FALLBACK_URL);
+        assert!(!format!("{:?}", load(&dir).unwrap()).contains("standby-secret"));
+
+        fs::write(dir.path().join("fallback"), "\n").unwrap();
+        let error = format!("{:#}", load(&dir).unwrap_err());
+        assert!(error.contains("fallback is empty"), "{error}");
+        fs::remove_file(dir.path().join("fallback")).unwrap();
+        let error = format!("{:#}", load(&dir).unwrap_err());
+        assert!(error.contains("fallback"), "{error}");
     }
 
     #[test]

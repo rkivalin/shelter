@@ -83,7 +83,7 @@ pub async fn list(
 ) -> Result<Json<Tokens>, Error> {
     let owner = owner(&principal, &caller)?;
     sqlx::query_scalar!("SELECT id FROM principals WHERE id = $1", owner)
-        .fetch_optional(&state.db)
+        .fetch_optional(state.db.pool())
         .await?
         .ok_or_else(|| Error::not_found("no such principal"))?;
     let tokens = sqlx::query_as!(
@@ -94,7 +94,7 @@ pub async fn list(
          ORDER BY name",
         owner
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.db.pool())
     .await?;
     Ok(Json(Tokens { tokens }))
 }
@@ -130,7 +130,7 @@ pub async fn create(
         return Err(Error::invalid("the token would have expired already"));
     }
 
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.pool().begin().await?;
     let principal = sqlx::query!(
         "SELECT name, kind FROM principals WHERE id = $1 FOR KEY SHARE",
         owner
@@ -178,7 +178,7 @@ pub async fn delete(
     let owner = owner(&principal, &caller)?;
     let token = id(&token, "token")?;
 
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.pool().begin().await?;
     let deleted = sqlx::query!(
         "WITH deleted AS (
              DELETE FROM tokens WHERE id = $2 AND principal_id = $1

@@ -169,7 +169,7 @@ pub async fn list(
         caller.id,
         caller.admin
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.db.pool())
     .await?;
     let namespaces = found.into_iter();
     let namespaces = namespaces.map(|found| found.into_namespace(&caller));
@@ -210,7 +210,7 @@ pub async fn create(
         None => Visibility::Private,
     };
 
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.pool().begin().await?;
     let Some(id) = namespaces::create(&mut tx, &prefix, visibility).await? else {
         return Err(Error::conflict(
             "the registry has a namespace with this prefix already",
@@ -231,7 +231,7 @@ pub async fn read(
     caller: Caller,
     Path(namespace): Path<String>,
 ) -> Result<Json<Namespace>, Error> {
-    let found = find(&state.db, &caller, id(&namespace, "namespace")?).await?;
+    let found = find(state.db.pool(), &caller, id(&namespace, "namespace")?).await?;
     Ok(Json(found.into_namespace(&caller)))
 }
 
@@ -253,7 +253,7 @@ pub async fn update(
     let id = id(&namespace, "namespace")?;
     let visibility = visibility(&input.visibility)?;
 
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.pool().begin().await?;
     let mut found = administer(&mut tx, &caller, id).await?;
     if found.visibility != visibility.as_str() {
         sqlx::query!(
@@ -283,7 +283,7 @@ pub async fn delete(
     caller.require_admin()?;
     let id = id(&namespace, "namespace")?;
 
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.pool().begin().await?;
     let prefix = match namespaces::delete(&mut tx, id).await {
         Ok(prefix) => prefix,
         Err(DeleteError::Unknown) => return Err(unknown()),

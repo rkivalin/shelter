@@ -40,6 +40,8 @@ async fn serves_the_metrics_on_a_listener_of_their_own(db: PgPool) {
     assert_eq!(sample(&metrics, &version), Some(1.0));
     assert!(sample(&metrics, "process_start_time_seconds") > Some(0.0));
     assert_eq!(sample(&metrics, "shelter_database_up"), Some(1.0));
+    assert_eq!(sample(&metrics, "shelter_database_fallback_in_use"), None);
+    assert_eq!(sample(&metrics, "shelter_database_fallback_up"), None);
 
     let elsewhere = url.replace("/metrics", "/healthz");
     let response = client().get(elsewhere).send().await.unwrap();
@@ -273,7 +275,7 @@ async fn records_the_passes_of_retention_and_of_the_scrub(db: PgPool) {
     assert_eq!(sample(&metrics.render(), "shelter_scrub_objects"), None);
 
     let interval = Duration::from_millis(10);
-    let retention = retention::run(db.clone(), Arc::clone(&metrics), interval);
+    let retention = retention::run(db.clone().into(), Arc::clone(&metrics), interval);
     let retention = tokio::spawn(retention);
     eventually("retention never passed", async || {
         passes(&metrics.render(), "retention") >= Some(2.0)
@@ -288,7 +290,7 @@ async fn records_the_passes_of_retention_and_of_the_scrub(db: PgPool) {
     );
 
     let scrub = scrub::run(
-        db.clone(),
+        db.clone().into(),
         dev_store(),
         Arc::clone(&metrics),
         0,

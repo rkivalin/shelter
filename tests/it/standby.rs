@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use shelter::access::managed::Principals;
 use shelter::access::tokens::{self, Uses};
 use shelter::api::uploads::janitor;
-use shelter::db::{self, MIGRATOR, connect};
+use shelter::db::{self, Db, MIGRATOR, connect};
 use shelter::events::Keep;
 use shelter::metrics::Metrics;
 use shelter::storage::Key;
@@ -410,7 +410,7 @@ async fn starts_on_a_standby_with_the_schema(db: PgPool) {
 
     let pool = connect(&standby_config(&db).database).await.unwrap();
 
-    assert!(db::read_only(&pool).await.unwrap());
+    assert!(db::read_only(pool.pool()).await.unwrap());
     assert!(!db::read_only(&db).await.unwrap());
 }
 
@@ -441,7 +441,7 @@ async fn lets_the_jobs_wait_on_a_standby(db: PgPool) {
     let metrics = Arc::new(Metrics::new());
     let uses = Arc::new(Uses::default());
     uses.note(1, Utc::now());
-    let (pool, store) = (|| replica.clone(), dev_store);
+    let (pool, store) = (|| Db::from(replica.clone()), dev_store);
     let counts = || Arc::clone(&metrics);
     let jobs = [
         tokio::spawn(retention::run(pool(), counts(), interval)),
@@ -495,7 +495,7 @@ async fn lets_the_jobs_wait_on_a_standby(db: PgPool) {
 async fn lets_a_job_go_on_once_the_database_takes_writes(db: PgPool) {
     standby(&db).await;
     let switch = Switch::to_standby(&db).await;
-    let pool = switch.pool(&db);
+    let pool = Db::from(switch.pool(&db));
     let recheck = Duration::from_millis(10);
 
     let mut writable = pin!(db::writable(&pool, "test", recheck));
@@ -505,9 +505,12 @@ async fn lets_a_job_go_on_once_the_database_takes_writes(db: PgPool) {
     switch.lead_to_primary();
     let waited = timeout(Duration::from_secs(10), writable).await;
     waited.expect("the job went on waiting");
-    timeout(Duration::from_secs(10), db::writable(&db, "test", recheck))
-        .await
-        .expect("a job waited for a database that takes writes");
+    timeout(
+        Duration::from_secs(10),
+        db::writable(&db.into(), "test", recheck),
+    )
+    .await
+    .expect("a job waited for a database that takes writes");
 }
 
 #[sqlx::test(migrations = false)]
@@ -548,7 +551,7 @@ async fn brings_the_managed_principals_up_to_date_once_it_can(db: PgPool) {
     let switch = Switch::to_standby(&db).await;
     let file = dev_config(&db).auth.principals_file.unwrap();
 
-    let managed = Principals::load(switch.pool(&db), Some(&file)).await;
+    let managed = Principals::load(switch.pool(&db).into(), Some(&file)).await;
     let managed = Arc::new(managed.unwrap());
     assert_eq!(managed.len(), 1);
     let login = async || managed.principal(ADMIN, ADMIN_PASSWORD).await.unwrap();
@@ -570,11 +573,13 @@ async fn brings_the_managed_principals_up_to_date_once_it_can(db: PgPool) {
 #[sqlx::test(migrator = "shelter::db::MIGRATOR")]
 async fn leaves_the_managed_principals_that_a_standby_has_as_the_file_does(db: PgPool) {
     let file = dev_config(&db).auth.principals_file.unwrap();
-    Principals::load(db.clone(), Some(&file)).await.unwrap();
+    Principals::load(db.clone().into(), Some(&file))
+        .await
+        .unwrap();
     standby(&db).await;
     let switch = Switch::to_standby(&db).await;
 
-    let managed = Principals::load(switch.pool(&db), Some(&file)).await;
+    let managed = Principals::load(switch.pool(&db).into(), Some(&file)).await;
     let managed = Arc::new(managed.unwrap());
     let login = async || managed.principal(ADMIN, ADMIN_PASSWORD).await.unwrap();
     assert!(login().await.is_some());

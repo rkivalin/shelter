@@ -240,7 +240,7 @@ pub async fn list(
         &names(&NAMESPACE_KINDS) as &[&str],
         &names(&PRINCIPAL_KINDS) as &[&str]
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.db.pool())
     .await?;
 
     let (scanned, floor) = rows

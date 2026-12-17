@@ -9,12 +9,12 @@ async fn creates_the_schema_in_an_empty_database(db: PgPool) {
     let pool = connect(&dev_config(&db).database).await.unwrap();
 
     let repos = sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM repos"#)
-        .fetch_one(&pool)
+        .fetch_one(pool.pool())
         .await
         .unwrap();
     assert_eq!(repos, 0);
     let namespaces = sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM namespaces"#)
-        .fetch_one(&pool)
+        .fetch_one(pool.pool())
         .await
         .unwrap();
     assert_eq!(namespaces, 0);
@@ -36,7 +36,7 @@ async fn puts_the_repositories_of_an_older_schema_in_the_root_namespace(db: PgPo
          FROM repos JOIN namespaces ON namespaces.id = repos.namespace_id
          ORDER BY repos.name"
     )
-    .fetch_all(&pool)
+    .fetch_all(pool.pool())
     .await
     .unwrap();
     let repos: Vec<_> = repos
@@ -92,7 +92,7 @@ async fn keeps_the_fewest_permissions_of_the_grants_of_an_older_schema(db: PgPoo
          JOIN principals ON principals.id = grants.principal_id
          ORDER BY principals.id"
     )
-    .fetch_all(&pool)
+    .fetch_all(pool.pool())
     .await
     .unwrap();
     let grants: Vec<Vec<String>> = grants.into_iter().map(|grant| grant.perms).collect();
