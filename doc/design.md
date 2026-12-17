@@ -617,8 +617,12 @@ meanwhile waits for the change, and the change for it, so
 Permissions are a set: `pull`, `push` (includes `pull`, and creating repos
 and tags), `delete` (manifests, tags, blobs) and `admin` (everything, plus
 editing the namespace's grants, visibility and retention). Global admins are
-a principal flag. A grant holds what was granted, so `push` alone is a
-grant to pull and push. Only the grants of a repository's own namespace
+a principal flag. A grant holds the fewest permissions that give what it
+allows: `push` alone for a grant to pull and push, `admin` alone for one
+with `admin`. The API takes any set, keeps the fewest that give it, and
+answers and records them in `grant.set` that way. The UI shows every
+permission that a grant allows, in the history too, so grants that allow
+the same read the same. Only the grants of a repository's own namespace
 count for it: one on `team/` says nothing about `team/sub/app` once
 `team/sub/` is a namespace.
 

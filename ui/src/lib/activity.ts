@@ -3,6 +3,7 @@
 // retention pass folded into one entry.
 
 import { formatDay, shortDigest } from './format.js';
+import { given, isPermission } from './permissions.js';
 import type { RegistryEvent, RegistryEvents } from './types.js';
 
 /**
@@ -219,7 +220,8 @@ export function describe(event: RegistryEvent, withRules = true): Part[] {
 		case 'namespace.delete':
 			return [{ text: 'deleted the namespace ' }, namespace(event)];
 		case 'grant.set': {
-			const permissions = Array.isArray(detail.permissions) ? detail.permissions.map(text) : [];
+			const named = Array.isArray(detail.permissions) ? detail.permissions.map(text) : [];
+			const permissions = given(named.filter(isPermission));
 			return [
 				{ text: 'granted ' },
 				principal(event, text(detail.principal)),

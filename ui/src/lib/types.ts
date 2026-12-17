@@ -38,7 +38,7 @@ export interface Namespaces {
 
 export interface Grant {
 	principal: Pick<Principal, 'id' | 'name' | 'kind'>;
-	/** The permissions as they were granted, without what they include. */
+	/** The fewest permissions that give what the grant allows, such as `admin` alone. */
 	permissions: Permission[];
 }
 
@@ -49,7 +49,7 @@ export interface Grants {
 /** A grant that a principal has, in a namespace. */
 export interface HeldGrant {
 	namespace: Pick<Namespace, 'id' | 'prefix' | 'visibility'>;
-	/** The permissions as they were granted, without what they include. */
+	/** The fewest permissions that give what the grant allows, such as `admin` alone. */
 	permissions: Permission[];
 }
 

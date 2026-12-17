@@ -50,6 +50,70 @@ async fn puts_the_repositories_of_an_older_schema_in_the_root_namespace(db: PgPo
 }
 
 #[sqlx::test(migrations = false)]
+async fn keeps_the_fewest_permissions_of_the_grants_of_an_older_schema(db: PgPool) {
+    let older: Vec<Migration> = MIGRATOR.iter().take(6).cloned().collect();
+    Migrator::with_migrations(older).run(&db).await.unwrap();
+    let granted = [
+        &["pull"][..],
+        &["push"],
+        &["pull", "push"],
+        &["delete"],
+        &["delete", "delete"],
+        &["delete", "pull"],
+        &["pull", "push", "delete"],
+        &["admin"],
+        &["pull", "admin"],
+        &["admin", "delete", "push", "pull"],
+    ];
+    sqlx::raw_sql("INSERT INTO namespaces (prefix) VALUES ('')")
+        .execute(&db)
+        .await
+        .unwrap();
+    for (n, perms) in granted.iter().enumerate() {
+        let perms: Vec<String> = perms.iter().map(|&name| name.to_owned()).collect();
+        sqlx::query(
+            "WITH robot AS (
+                 INSERT INTO principals (kind, name) VALUES ('robot', $1) RETURNING id
+             )
+             INSERT INTO grants (namespace_id, principal_id, perms)
+             SELECT namespaces.id, robot.id, $2 FROM namespaces, robot",
+        )
+        .bind(format!("robot-{n}"))
+        .bind(perms)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+
+    let pool = connect(&dev_config(&db).database).await.unwrap();
+
+    let grants = sqlx::query!(
+        "SELECT grants.perms FROM grants
+         JOIN principals ON principals.id = grants.principal_id
+         ORDER BY principals.id"
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let grants: Vec<Vec<String>> = grants.into_iter().map(|grant| grant.perms).collect();
+    assert_eq!(
+        grants,
+        [
+            &["pull"][..],
+            &["push"],
+            &["push"],
+            &["delete"],
+            &["delete"],
+            &["pull", "delete"],
+            &["push", "delete"],
+            &["admin"],
+            &["admin"],
+            &["admin"],
+        ]
+    );
+}
+
+#[sqlx::test(migrations = false)]
 async fn lets_instances_that_start_together_take_turns(db: PgPool) {
     let database = dev_config(&db).database;
 

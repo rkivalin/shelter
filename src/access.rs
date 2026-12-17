@@ -116,11 +116,27 @@ impl Permissions {
         names.into_iter().filter_map(Permission::parse).collect()
     }
 
-    /// The names of the permissions in the set, as the `perms` of a grant
-    /// have them.
+    /// The names of every permission in the set.
     pub fn names(self) -> Vec<&'static str> {
         let held = Permission::ALL.into_iter().filter(|&each| self.has(each));
         held.map(Permission::as_str).collect()
+    }
+
+    /// The names of the fewest permissions that give the set, which is
+    /// what a grant holds: `admin` alone for every permission, and `push`
+    /// for `pull` and `push`.
+    pub fn fewest(self) -> Vec<&'static str> {
+        let held = || {
+            Permission::ALL
+                .into_iter()
+                .filter(move |&each| self.has(each))
+        };
+        let given_by_another = |permission| {
+            let others: Self = held().filter(|&each| each != permission).collect();
+            others.has(permission)
+        };
+        let fewest = held().filter(|&each| !given_by_another(each));
+        fewest.map(Permission::as_str).collect()
     }
 }
 
@@ -253,5 +269,23 @@ mod tests {
         assert!(read(&["push"]).has(Permission::Pull));
         assert!(!read(&["push"]).has(Permission::Delete));
         assert_eq!(format!("{:?}", read(&["push"])), r#"{"pull", "push"}"#);
+    }
+
+    #[test]
+    fn names_the_fewest_permissions_that_give_a_set() {
+        let fewest = |names: &[&str]| Permissions::from_names(names.iter().copied()).fewest();
+        assert_eq!(fewest(&[]), [""; 0]);
+        assert_eq!(fewest(&["pull"]), ["pull"]);
+        assert_eq!(fewest(&["push"]), ["push"]);
+        assert_eq!(fewest(&["pull", "push"]), ["push"]);
+        assert_eq!(fewest(&["delete"]), ["delete"]);
+        assert_eq!(fewest(&["delete", "pull"]), ["pull", "delete"]);
+        assert_eq!(fewest(&["delete", "push", "pull"]), ["push", "delete"]);
+        assert_eq!(fewest(&["pull", "admin"]), ["admin"]);
+        assert_eq!(fewest(&["pull", "push", "delete", "admin"]), ["admin"]);
+        for names in [&["pull"][..], &["push", "delete"], &["admin"]] {
+            let set = Permissions::from_names(names.iter().copied());
+            assert_eq!(Permissions::from_names(set.fewest()), set, "{names:?}");
+        }
     }
 }

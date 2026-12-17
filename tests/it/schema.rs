@@ -604,13 +604,26 @@ async fn refuses_a_token_hash_that_is_no_sha256_or_is_taken(db: PgPool) -> sqlx:
 }
 
 #[sqlx::test(migrator = "shelter::db::MIGRATOR")]
-async fn refuses_a_grant_of_nothing_or_of_an_unknown_permission(db: PgPool) -> sqlx::Result<()> {
+async fn refuses_a_grant_of_other_than_the_fewest_known_permissions(
+    db: PgPool,
+) -> sqlx::Result<()> {
     let namespace = insert_namespace(&db, "").await?;
     let robot = insert_robot(&db, "ci").await?;
     let other = insert_robot(&db, "deploy").await?;
-    insert_grant(&db, namespace, robot, &["pull", "push", "delete", "admin"]).await?;
+    insert_grant(&db, namespace, robot, &["admin"]).await?;
 
-    for perms in [&[][..], &["read"], &["pull", "write"], &["Pull"], &[""]] {
+    for perms in [
+        &[][..],
+        &["read"],
+        &["pull", "write"],
+        &["Pull"],
+        &[""],
+        &["pull", "pull"],
+        &["pull", "push"],
+        &["delete", "pull"],
+        &["push", "delete", "admin"],
+        &["pull", "push", "delete", "admin"],
+    ] {
         assert_violates(
             insert_grant(&db, namespace, other, perms).await,
             CheckViolation,
@@ -622,7 +635,12 @@ async fn refuses_a_grant_of_nothing_or_of_an_unknown_permission(db: PgPool) -> s
         UniqueViolation,
         "grants_pkey",
     );
-    insert_grant(&db, namespace, other, &["push"]).await?;
+    let fewest = [&["pull"][..], &["push"], &["delete"], &["pull", "delete"]];
+    for (n, perms) in fewest.into_iter().enumerate() {
+        let robot = insert_robot(&db, &format!("robot-{n}")).await?;
+        insert_grant(&db, namespace, robot, perms).await?;
+    }
+    insert_grant(&db, namespace, other, &["push", "delete"]).await?;
     Ok(())
 }
 

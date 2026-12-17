@@ -4,8 +4,9 @@
 //! An admin of the namespace, or a global admin, reads and changes the
 //! grants of a namespace. A principal reads its own grants, and an admin
 //! of a namespace those of any principal in the namespaces it administers.
-//! A grant holds the permissions as they were granted: `push` alone, which
-//! lets its principal pull too, stays `push`.
+//! A grant holds the fewest permissions that give what it was set to:
+//! `pull` and `admin` become `admin` alone, which lets its principal pull
+//! too.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -17,7 +18,7 @@ use super::input::Input;
 use super::namespaces::{administer, administered};
 use super::principals::{self, require_reader};
 use super::{Caller, Error, id, principal_id};
-use crate::access::Permission;
+use crate::access::{Permission, Permissions};
 use crate::events::{self, Kind};
 use crate::server::AppState;
 
@@ -63,12 +64,10 @@ struct Scope {
     visibility: String,
 }
 
-/// The permissions that `names` has, each once, in the order they are
-/// documented in.
+/// The fewest permissions that give what `names` gives, in the order they
+/// are documented in.
 fn granted(names: &[String]) -> Vec<&'static str> {
-    let named = |permission: &Permission| names.iter().any(|name| name == permission.as_str());
-    let granted = Permission::ALL.into_iter().filter(named);
-    granted.map(Permission::as_str).collect()
+    Permissions::from_names(names.iter().map(String::as_str)).fewest()
 }
 
 /// `GET /api/v1/namespaces/{id}/grants` lists the grants of a namespace,
@@ -158,7 +157,7 @@ pub struct Set {
 
 /// `PUT /api/v1/namespaces/{id}/grants/{principal}` grants a principal
 /// the permissions of the request in the namespace, in place of what it
-/// was granted there before.
+/// was granted there before, and answers with the fewest that give them.
 pub async fn set(
     State(state): State<AppState>,
     caller: Caller,
@@ -250,17 +249,15 @@ pub async fn delete(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn keeps_the_permissions_of_a_grant_as_they_were_granted() {
+    fn keeps_the_fewest_permissions_that_give_a_grant() {
         let granted = |names: &[&str]| {
             let names: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
             super::granted(&names)
         };
         assert_eq!(granted(&["push"]), ["push"]);
-        assert_eq!(granted(&["admin", "pull", "admin"]), ["pull", "admin"]);
-        assert_eq!(
-            granted(&["delete", "push", "pull"]),
-            ["pull", "push", "delete"]
-        );
+        assert_eq!(granted(&["admin", "pull", "admin"]), ["admin"]);
+        assert_eq!(granted(&["delete", "push", "pull"]), ["push", "delete"]);
+        assert_eq!(granted(&["delete", "pull", "delete"]), ["pull", "delete"]);
         assert_eq!(granted(&[]), [""; 0]);
     }
 }

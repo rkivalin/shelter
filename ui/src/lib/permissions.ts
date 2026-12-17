@@ -1,6 +1,7 @@
 // The permissions of a grant and what each of them includes, as shelter
-// has them: a grant holds what was granted, and `push` alone lets its
-// principal pull as well.
+// has them: a grant holds the fewest permissions that give what it
+// allows, such as `push` alone for `pull` and `push`, and a page shows
+// everything that it allows.
 
 import type { Permission } from './types.js';
 
@@ -26,10 +27,24 @@ function includes(permission: Permission): readonly Permission[] {
 	}
 }
 
+/** Whether `name` is the name of a permission. */
+export function isPermission(name: string): name is Permission {
+	return (PERMISSIONS as readonly string[]).includes(name);
+}
+
 /** The permissions that a grant of `granted` gives, each once, in the documented order. */
 export function given(granted: readonly Permission[]): Permission[] {
 	const held = new Set(granted.flatMap((each) => [each, ...includes(each)]));
 	return PERMISSIONS.filter((each) => held.has(each));
+}
+
+/**
+ * The fewest permissions that give what `granted` gives, in the
+ * documented order, as a grant holds them.
+ */
+export function fewest(granted: readonly Permission[]): Permission[] {
+	const all = given(granted);
+	return all.filter((each) => givenBy(each, all) === null);
 }
 
 /**
@@ -40,16 +55,21 @@ export function givenBy(permission: Permission, granted: readonly Permission[]):
 	return granted.find((each) => each !== permission && includes(each).includes(permission)) ?? null;
 }
 
-/** `granted` with `permission` added to it or taken from it, in the documented order. */
+/**
+ * The fewest permissions that give what `granted` gives with `permission`
+ * added to it, or taken from it: the others that it gave stay.
+ */
 export function toggle(
 	granted: readonly Permission[],
 	permission: Permission,
 	on: boolean
 ): Permission[] {
-	return PERMISSIONS.filter((each) => (each === permission ? on : granted.includes(each)));
+	const all = given(granted);
+	return fewest(on ? [...all, permission] : all.filter((each) => each !== permission));
 }
 
-/** Whether two grants hold the same permissions. */
+/** Whether two grants give the same permissions. */
 export function same(a: readonly Permission[], b: readonly Permission[]): boolean {
-	return PERMISSIONS.every((each) => a.includes(each) === b.includes(each));
+	const [all, other] = [given(a), given(b)];
+	return PERMISSIONS.every((each) => all.includes(each) === other.includes(each));
 }

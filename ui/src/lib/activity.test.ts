@@ -204,11 +204,19 @@ describe('describe', () => {
 					{ namespace: 'team/', principal: 'ci', permissions: ['pull', 'delete', 'admin'] },
 					linked
 				),
-				'granted ci [/principals/5] pull, delete and admin in team/ [/namespaces/3]'
+				'granted ci [/principals/5] pull, push, delete and admin in team/ [/namespaces/3]'
+			],
+			[
+				change('grant.set', { namespace: 'team/', principal: 'ci', permissions: ['admin'] }),
+				'granted ci pull, push, delete and admin in team/'
 			],
 			[
 				change('grant.set', { namespace: 'team/', principal: 'ci', permissions: ['push'] }),
-				'granted ci push in team/'
+				'granted ci pull and push in team/'
+			],
+			[
+				change('grant.set', { namespace: '', principal: 'ci', permissions: ['delete', 'read'] }),
+				'granted ci delete in (root)'
 			],
 			[
 				change('grant.delete', { namespace: 'team/', principal: 'ci' }, linked),

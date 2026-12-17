@@ -584,6 +584,16 @@ async fn sets_and_deletes_the_grants_of_a_namespace(db: PgPool) {
         put(ci.id, json!(["pull", "delete"])).await.0,
         StatusCode::OK
     );
+    let (code, set) = put(ci.id, json!(["pull", "admin"])).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(set["permissions"], json!(["admin"]));
+    assert_eq!(pull("ci").await.unwrap(), ["pull", "push", "delete"]);
+    let (code, set) = put(ci.id, json!(["admin", "push", "delete", "pull"])).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(set["permissions"], json!(["admin"]));
+    let (code, set) = put(ci.id, json!(["delete", "pull", "push"])).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(set["permissions"], json!(["push", "delete"]));
     assert_eq!(put(reader.id, json!(["pull"])).await.0, StatusCode::OK);
 
     let list = ok(
@@ -597,7 +607,7 @@ async fn sets_and_deletes_the_grants_of_a_namespace(db: PgPool) {
         json!({"grants": [
             {
                 "principal": {"id": ci.id, "name": "ci", "kind": "robot"},
-                "permissions": ["pull", "delete"],
+                "permissions": ["push", "delete"],
             },
             {
                 "principal": {"id": reader.id, "name": "reader@example.com", "kind": "user"},
@@ -655,6 +665,16 @@ async fn sets_and_deletes_the_grants_of_a_namespace(db: PgPool) {
             change(
                 "grant.set",
                 ADMIN,
+                json!({"namespace": "team/", "principal": "ci", "permissions": ["admin"]})
+            ),
+            change(
+                "grant.set",
+                ADMIN,
+                json!({"namespace": "team/", "principal": "ci", "permissions": ["push", "delete"]})
+            ),
+            change(
+                "grant.set",
+                ADMIN,
                 json!({
                     "namespace": "team/",
                     "principal": "reader@example.com",
@@ -678,7 +698,7 @@ async fn lets_the_admin_of_a_namespace_manage_its_grants_and_no_others(db: PgPoo
     let lead = robot(&db, "lead", false).await;
     let ci = robot(&db, "ci", false).await;
     grant(&db, team, &lead, &["admin"]).await;
-    grant(&db, tools, &lead, &["pull", "push", "delete"]).await;
+    grant(&db, tools, &lead, &["push", "delete"]).await;
     let secret = token(&db, &lead, None).await;
     let put = |namespace: i64, principal: &str| {
         let path = format!("/namespaces/{namespace}/grants/{principal}");
@@ -975,7 +995,7 @@ async fn shows_the_principals_to_admins_only(db: PgPool) {
     let lead = robot(&db, "lead", false).await;
     let ci = robot(&db, "ci", false).await;
     grant(&db, team, &lead, &["admin"]).await;
-    grant(&db, team, &ci, &["pull", "push", "delete"]).await;
+    grant(&db, team, &ci, &["push", "delete"]).await;
     let lead_secret = token(&db, &lead, None).await;
     let ci_secret = token(&db, &ci, None).await;
     let call = |secret: &AccessToken, method: Method, path: String, body: Option<Value>| {
@@ -1050,9 +1070,9 @@ async fn shows_the_grants_of_a_principal_where_the_caller_administers(db: PgPool
     let guest = robot(&db, "guest", false).await;
     grant(&db, open, &ci, &["admin"]).await;
     grant(&db, team, &ci, &["push"]).await;
-    grant(&db, tools, &ci, &["delete", "pull"]).await;
+    grant(&db, tools, &ci, &["pull", "delete"]).await;
     grant(&db, team, &lead, &["admin"]).await;
-    grant(&db, tools, &lead, &["pull", "push", "delete"]).await;
+    grant(&db, tools, &lead, &["push", "delete"]).await;
     grant(&db, tools, &guest, &["pull"]).await;
     let ci_secret = token(&db, &ci, None).await;
     let lead_secret = token(&db, &lead, None).await;
@@ -1088,7 +1108,7 @@ async fn shows_the_grants_of_a_principal_where_the_caller_administers(db: PgPool
         read(&lead_secret, own).await,
         json!({"grants": [
             held(team, "team/", "private", json!(["admin"])),
-            held(tools, "tools", "private", json!(["pull", "push", "delete"])),
+            held(tools, "tools", "private", json!(["push", "delete"])),
         ]})
     );
     let admin = as_admin(&server, Method::GET, "/principals/self");
@@ -1503,7 +1523,7 @@ async fn lets_the_admin_of_a_namespace_manage_its_retention_and_no_others(db: Pg
     let hidden = namespace(&db, "hidden/", "public").await;
     let lead = robot(&db, "lead", false).await;
     grant(&db, team, &lead, &["admin"]).await;
-    grant(&db, tools, &lead, &["pull", "push", "delete"]).await;
+    grant(&db, tools, &lead, &["push", "delete"]).await;
     let secret = token(&db, &lead, None).await;
     let rules = json!({"keep": [{"pattern": "^v"}]});
     let calls = |namespace: i64| {

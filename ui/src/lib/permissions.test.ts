@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { given, givenBy, same, toggle } from './permissions.js';
+import { fewest, given, givenBy, isPermission, same, toggle } from './permissions.js';
+
+describe('isPermission', () => {
+	it('tells the names of permissions', () => {
+		expect(['pull', 'push', 'delete', 'admin'].every(isPermission)).toBe(true);
+		expect(['', 'Pull', 'read', '*'].some(isPermission)).toBe(false);
+	});
+});
 
 describe('given', () => {
 	it('adds what each granted permission includes', () => {
@@ -9,6 +16,18 @@ describe('given', () => {
 		expect(given(['delete'])).toEqual(['delete']);
 		expect(given(['delete', 'push'])).toEqual(['pull', 'push', 'delete']);
 		expect(given(['admin'])).toEqual(['pull', 'push', 'delete', 'admin']);
+	});
+});
+
+describe('fewest', () => {
+	it('keeps only the permissions that no other one includes', () => {
+		expect(fewest([])).toEqual([]);
+		expect(fewest(['pull'])).toEqual(['pull']);
+		expect(fewest(['pull', 'push'])).toEqual(['push']);
+		expect(fewest(['delete', 'pull'])).toEqual(['pull', 'delete']);
+		expect(fewest(['delete', 'push', 'pull'])).toEqual(['push', 'delete']);
+		expect(fewest(['pull', 'admin'])).toEqual(['admin']);
+		expect(fewest(['pull', 'push', 'delete', 'admin'])).toEqual(['admin']);
 	});
 });
 
@@ -24,18 +43,30 @@ describe('givenBy', () => {
 });
 
 describe('toggle', () => {
-	it('keeps a grant as it was granted, in the documented order', () => {
+	it('keeps the fewest permissions, in the documented order', () => {
 		expect(toggle(['delete'], 'push', true)).toEqual(['push', 'delete']);
-		expect(toggle(['pull', 'push'], 'push', false)).toEqual(['pull']);
-		expect(toggle(['push'], 'push', false)).toEqual([]);
+		expect(toggle(['pull', 'delete'], 'admin', true)).toEqual(['admin']);
+		expect(toggle(['push'], 'push', false)).toEqual(['pull']);
+		expect(toggle(['pull'], 'pull', false)).toEqual([]);
 		expect(toggle(['admin'], 'admin', true)).toEqual(['admin']);
+	});
+
+	it('keeps what a permission that is taken away included', () => {
+		expect(toggle(['admin'], 'admin', false)).toEqual(['push', 'delete']);
+		expect(toggle(['push', 'delete'], 'delete', false)).toEqual(['push']);
+	});
+
+	it('takes nothing that another permission includes', () => {
+		expect(toggle(['push'], 'pull', false)).toEqual(['push']);
+		expect(toggle(['admin'], 'delete', false)).toEqual(['admin']);
 	});
 });
 
 describe('same', () => {
-	it('compares the permissions as granted', () => {
-		expect(same(['push', 'pull'], ['pull', 'push'])).toBe(true);
-		expect(same(['push'], ['pull', 'push'])).toBe(false);
+	it('compares what the permissions give', () => {
+		expect(same(['push', 'pull'], ['push'])).toBe(true);
+		expect(same(['pull', 'admin'], ['admin'])).toBe(true);
+		expect(same(['push'], ['pull'])).toBe(false);
 		expect(same([], [])).toBe(true);
 	});
 });

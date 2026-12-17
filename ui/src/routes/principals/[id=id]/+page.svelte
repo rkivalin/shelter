@@ -106,8 +106,7 @@
 				<thead>
 					<tr>
 						<th>Namespace</th>
-						<th>Granted</th>
-						<th>Allows</th>
+						<th>Permissions</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -121,12 +120,11 @@
 							</td>
 							<td>
 								<div class="chips">
-									{#each grant.permissions as permission (permission)}
+									{#each given(grant.permissions) as permission (permission)}
 										<span class="chip" title={ALLOWS[permission]}>{permission}</span>
 									{/each}
 								</div>
 							</td>
-							<td class="muted">{given(grant.permissions).join(', ')}</td>
 						</tr>
 					{/each}
 				</tbody>

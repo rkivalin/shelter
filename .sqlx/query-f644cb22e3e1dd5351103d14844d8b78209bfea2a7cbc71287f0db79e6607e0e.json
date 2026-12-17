@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT grants.perms FROM grants\n         JOIN principals ON principals.id = grants.principal_id\n         ORDER BY principals.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "perms",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "grants",
+            "name": "perms"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f644cb22e3e1dd5351103d14844d8b78209bfea2a7cbc71287f0db79e6607e0e"
+}
