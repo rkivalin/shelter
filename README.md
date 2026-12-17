@@ -25,9 +25,9 @@ with commands to pull them. It shows what is public without signing in,
 and a browser signs in through an OIDC provider or with a token or a
 password. Namespaces, grants, retention rules, robots and tokens are managed
 there too, and an activity page shows what was pushed and deleted.
-[examples/](examples) has a systemd unit and a configuration to start from,
-and shelter needs PostgreSQL 15 or later. Operator documentation is still
-to come.
+[examples/](examples) has a systemd unit and a configuration to start from
+and a Grafana dashboard of the metrics, and shelter needs PostgreSQL 15 or
+later. Operator documentation is still to come.
 See [doc/design.md](doc/design.md) for the design and the milestones, and
 [AGENTS.md](AGENTS.md) for the layout and the build and test commands.
 

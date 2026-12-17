@@ -1303,7 +1303,7 @@ Each instance counts for itself and starts from zero.
 | `shelter_http_request_duration_seconds{endpoint,method}` | a histogram of how long requests took until the head of their answer, in buckets from 5 ms to 60 seconds. The body of an answer, such as a blob that is pulled, is not in that time; the body of a request that is read before the answer, such as the bytes of an upload, is |
 | `shelter_blob_bytes_received_total`, `shelter_blob_bytes_sent_total` | bytes of blobs pushed and pulled |
 | `shelter_rate_limited_requests_total{limit}` | requests refused for a limit (§7.4): `source_failures`, `name_failures` or `anonymous` |
-| `shelter_upload_slots_in_use` | requests that bring bytes of a blob right now, of `max_concurrent_uploads` (§5.4) |
+| `shelter_upload_slots`, `shelter_upload_slots_in_use` | `max_concurrent_uploads` (§5.4), and the requests that bring bytes of a blob right now |
 | `shelter_upload_sessions`, `shelter_deletion_queue_length` | rows in the database, read when the metrics are |
 | `shelter_database_up` | whether the database in use answered that read within 5 seconds. Without it, the two above and the one below are left out and the rest is still served |
 | `shelter_database_read_only` | whether the database in use refused writes then (§10.1) |
@@ -1324,6 +1324,16 @@ A job's counters count the passes that ended well: what a pass did before
 it failed is not in them. A request whose client went away before the
 answer is not counted either. The label that names a job is `shelter_job`
 and not `job`, which a Prometheus server gives the target it scrapes.
+
+`examples/grafana/shelter.json` is a Grafana dashboard of these metrics,
+for a data source of the Prometheus type. Its variables name the job that
+the instances are scraped as and the label that tells them apart:
+`instance`, or another name where the metrics come another way, such as
+`service.instance.id` through OpenTelemetry. The queries write that label
+in quotes, which Prometheus takes from version 3 on, so that its name can
+have dots. They add up the counters of the instances for the registry and
+split them by instance, and of the gauges that every instance reads from
+the database, they show one value, as the instances report the same.
 
 ## 11. Moving from another registry
 

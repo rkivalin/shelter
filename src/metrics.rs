@@ -542,10 +542,10 @@ pub async fn count(State(state): State<AppState>, request: Request, next: Next) 
 
 /// Builds the routes of the metrics listener: `/metrics`, which reports
 /// what [`Metrics`] has counted, what the limits have refused, how many
-/// upload slots are taken and, when the database answers, how many upload
-/// sessions there are, how long the deletion queue is and whether the
-/// database is read-only. With a database to fall back to, it also
-/// reports whether that one is in use and whether it answers.
+/// upload slots there are and how many are taken and, when the database
+/// answers, how many upload sessions there are, how long the deletion queue
+/// is and whether the database is read-only. With a database to fall back
+/// to, it also reports whether that one is in use and whether it answers.
 pub fn router() -> Router<AppState> {
     Router::new().route("/metrics", get(read))
 }
@@ -569,6 +569,14 @@ async fn read(State(state): State<AppState>) -> Response {
         sample(&mut text, name, &[("limit", label)], refused);
     }
 
+    let name = "shelter_upload_slots";
+    family(
+        &mut text,
+        name,
+        "gauge",
+        "The requests that may bring the bytes of a blob at once: max_concurrent_uploads.",
+    );
+    sample(&mut text, name, &[], state.upload_slots);
     let name = "shelter_upload_slots_in_use";
     family(
         &mut text,

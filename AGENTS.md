@@ -65,7 +65,10 @@ it in the same commit when a decision changes.
   A test in `config.rs` loads that configuration with every setting in
   its comments turned on, and checks the defaults it names. In
   `examples/compose/`, a Compose file runs the image with PostgreSQL and an
-  S3-compatible object store.
+  S3-compatible object store. `examples/grafana/shelter.json` is a Grafana
+  dashboard of the metrics. A test in `tests/it/metrics.rs` checks that
+  `/metrics` serves every metric it queries, so a change to a metric is a
+  change to the dashboard too.
 - `Dockerfile` builds a release for amd64 and arm64: the binary, its
   archives, the `.deb` and Arch packages that `release/nfpm.yaml` describes,
   and the image. `release/publish.sh` builds a release with it and

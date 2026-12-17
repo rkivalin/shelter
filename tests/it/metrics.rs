@@ -1,11 +1,14 @@
 //! The metrics: what the server counts and where it reports it.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use regex::Regex;
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_TYPE, LOCATION, RANGE};
+use serde_json::Value;
 use shelter::metrics::Metrics;
 use shelter::retention;
 use shelter::scrub;
@@ -13,6 +16,7 @@ use sqlx::PgPool;
 
 use crate::common::{
     TestServer, client, content, dev_config, dev_store, eventually, fed, push_blob, sample, sha256,
+    with_fallback,
 };
 
 const REPO: &str = "library/app";
@@ -58,6 +62,61 @@ async fn serves_the_metrics_on_a_listener_of_their_own(db: PgPool) {
             .unwrap()
             .contains("shelter_build_info")
     );
+}
+
+/// Adds to `queries` the PromQL of every query under `node` of a Grafana
+/// dashboard.
+fn queries<'a>(node: &'a Value, queries: &mut Vec<&'a str>) {
+    match node {
+        Value::Object(members) => {
+            if let Some(Value::String(query)) = members.get("expr") {
+                queries.push(query);
+            }
+            for member in members.values() {
+                self::queries(member, queries);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| self::queries(item, queries)),
+        _ => {}
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn reports_every_metric_of_the_example_dashboard(db: PgPool) {
+    let server = TestServer::start_with(with_fallback(dev_config(&db), &db)).await;
+    let metrics = server.metrics().await;
+    let families: HashMap<&str, &str> = metrics
+        .lines()
+        .filter_map(|line| line.strip_prefix("# TYPE ")?.split_once(' '))
+        .collect();
+    let of_histogram = |name: &str| {
+        ["_bucket", "_sum", "_count"].iter().any(|suffix| {
+            let family = name.strip_suffix(suffix);
+            family.is_some_and(|family| families.get(family) == Some(&"histogram"))
+        })
+    };
+
+    let dashboard = include_str!("../../examples/grafana/shelter.json");
+    let dashboard: Value = serde_json::from_str(dashboard).unwrap();
+    let mut found = Vec::new();
+    queries(&dashboard, &mut found);
+    let selector = Regex::new(r"([a-zA-Z_:][a-zA-Z0-9_:]*)\{([^}]*)\}").unwrap();
+    let mut selected = 0;
+    for query in found {
+        for captures in selector.captures_iter(query) {
+            let (name, labels) = (&captures[1], &captures[2]);
+            assert!(
+                labels.starts_with(r#"job="$job""#),
+                "{name} isn't selected by job in {query}"
+            );
+            assert!(
+                name == "up" || families.contains_key(name) || of_histogram(name),
+                "the dashboard queries {name}, which /metrics doesn't report"
+            );
+            selected += 1;
+        }
+    }
+    assert!(selected > 40, "only {selected} metrics in the dashboard");
 }
 
 #[sqlx::test(migrations = false)]
@@ -209,6 +268,7 @@ async fn reports_the_uploads_and_the_deletion_queue(db: PgPool) {
     let server = TestServer::start(&db).await;
     let metrics = server.metrics().await;
     assert_eq!(sample(&metrics, "shelter_upload_sessions"), Some(0.0));
+    assert_eq!(sample(&metrics, "shelter_upload_slots"), Some(16.0));
     assert_eq!(sample(&metrics, "shelter_upload_slots_in_use"), Some(0.0));
     assert_eq!(sample(&metrics, "shelter_deletion_queue_length"), Some(0.0));
 
