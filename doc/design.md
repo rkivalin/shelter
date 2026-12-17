@@ -1300,6 +1300,7 @@ Each instance counts for itself and starts from zero.
 | Metric | What |
 | ------ | ---- |
 | `shelter_http_requests_total{endpoint,method,status}` | requests answered. `endpoint` is the path with its parameters named, such as `/v2/{name}/blobs/{digest}`, or `unmatched` |
+| `shelter_http_request_duration_seconds{endpoint,method}` | a histogram of how long requests took until the head of their answer, in buckets from 5 ms to 60 seconds. The body of an answer, such as a blob that is pulled, is not in that time; the body of a request that is read before the answer, such as the bytes of an upload, is |
 | `shelter_blob_bytes_received_total`, `shelter_blob_bytes_sent_total` | bytes of blobs pushed and pulled |
 | `shelter_rate_limited_requests_total{limit}` | requests refused for a limit (§7.4): `source_failures`, `name_failures` or `anonymous` |
 | `shelter_upload_slots_in_use` | requests that bring bytes of a blob right now, of `max_concurrent_uploads` (§5.4) |

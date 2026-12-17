@@ -121,6 +121,48 @@ async fn counts_requests_by_endpoint_method_and_status(db: PgPool) {
     }
     let counted = |line: &&str| line.starts_with("shelter_http_requests_total{");
     assert_eq!(metrics.lines().filter(counted).count(), 9, "{metrics}");
+
+    let timed = |endpoint: &str, method: &str, suffix: &str, le: &str| {
+        let series = format!(
+            r#"shelter_http_request_duration_seconds_{suffix}{{endpoint="{endpoint}",method="{method}"{le}}}"#
+        );
+        sample(&metrics, &series)
+    };
+    assert_eq!(timed("/v2/", "GET", "count", ""), Some(3.0));
+    let every = r#",le="+Inf""#;
+    assert_eq!(timed("/v2/", "GET", "bucket", every), Some(3.0));
+    assert!(timed("/v2/", "GET", "sum", "") > Some(0.0));
+    assert_eq!(timed("unmatched", "GET", "count", ""), Some(1.0));
+    let timed = |line: &&str| line.starts_with("shelter_http_request_duration_seconds_count{");
+    assert_eq!(metrics.lines().filter(timed).count(), 8, "{metrics}");
+}
+
+#[sqlx::test(migrations = false)]
+async fn times_a_request_with_the_body_that_is_read_before_the_answer(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let uploads = format!("{}/v2/{REPO}/blobs/uploads/", server.url);
+    let response = server.client().post(&uploads).send().await.unwrap();
+    let location = response.headers()[LOCATION].to_str().unwrap();
+    let (pieces, body) = fed();
+    let request = server
+        .client()
+        .patch(format!("{}{location}", server.url))
+        .body(body)
+        .send();
+    let request = tokio::spawn(request);
+    pieces.send(Ok(Bytes::from_static(b"some"))).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(pieces);
+    let response = request.await.unwrap().unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+
+    let metrics = server.metrics().await;
+    let series = r#"{endpoint="/v2/{name}/blobs/uploads/{id}",method="PATCH"}"#;
+    let took = format!("shelter_http_request_duration_seconds_sum{series}");
+    assert!(sample(&metrics, &took) >= Some(0.3), "{metrics}");
+    let within = r#"{endpoint="/v2/{name}/blobs/uploads/{id}",method="PATCH",le="0.25"}"#;
+    let within = format!("shelter_http_request_duration_seconds_bucket{within}");
+    assert_eq!(sample(&metrics, &within), Some(0.0));
 }
 
 #[sqlx::test(migrations = false)]

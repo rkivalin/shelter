@@ -38,6 +38,13 @@ const UNMATCHED: &str = "unmatched";
 /// targets it scrapes a `job` label of its own.
 const JOB: &str = "shelter_job";
 
+/// The upper bounds of the buckets that a [`Histogram`] counts durations
+/// in, in seconds. Above the last, a duration is only in the bucket that
+/// takes every duration.
+const BUCKETS: [f64; 13] = [
+    0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0,
+];
+
 /// A number that only grows.
 #[derive(Debug, Default)]
 pub struct Counter(AtomicU64);
@@ -77,6 +84,43 @@ impl Gauge {
 impl Default for Gauge {
     fn default() -> Self {
         Self(AtomicU64::new(Self::UNSET))
+    }
+}
+
+/// How many durations there were, how long they were in all and how many
+/// were no longer than each bound of [`BUCKETS`].
+#[derive(Debug, Default)]
+struct Histogram {
+    /// The durations that were no longer than a bound and longer than the
+    /// bound before it, and in the last place those longer than every
+    /// bound.
+    buckets: [u64; BUCKETS.len() + 1],
+    sum: Duration,
+}
+
+impl Histogram {
+    fn observe(&mut self, duration: Duration) {
+        let seconds = duration.as_secs_f64();
+        let bucket = BUCKETS.partition_point(|&bound| bound < seconds);
+        self.buckets[bucket] += 1;
+        self.sum += duration;
+    }
+
+    /// Adds to `text` the samples of the histogram `name` for `labels`:
+    /// one for each bucket, with the durations of the buckets below it,
+    /// then their sum and their count.
+    fn render(&self, text: &mut String, name: &str, labels: &[(&str, &str)]) {
+        let bucket = format!("{name}_bucket");
+        let mut count = 0;
+        let bounds = BUCKETS.map(|bound| bound.to_string());
+        let bounds = bounds.iter().map(String::as_str).chain(["+Inf"]);
+        for (bound, in_bucket) in bounds.zip(self.buckets) {
+            count += in_bucket;
+            let labels = [labels, &[("le", bound)]].concat();
+            sample(text, &bucket, &labels, count);
+        }
+        sample(text, &format!("{name}_sum"), labels, self.sum.as_secs_f64());
+        sample(text, &format!("{name}_count"), labels, count);
     }
 }
 
@@ -168,7 +212,17 @@ pub struct Metrics {
     pub events_deleted: Counter,
 }
 
-type Requests = BTreeMap<String, BTreeMap<(&'static str, u16), u64>>;
+/// The requests that were answered, by endpoint and method.
+type Requests = BTreeMap<String, BTreeMap<&'static str, Answered>>;
+
+/// The requests to an endpoint with a method that were answered.
+#[derive(Debug, Default)]
+struct Answered {
+    /// How many were answered with each status.
+    statuses: BTreeMap<u16, u64>,
+    /// How long they took to answer.
+    durations: Histogram,
+}
 
 impl Metrics {
     /// Metrics of a server that starts now, with nothing counted.
@@ -204,10 +258,10 @@ impl Metrics {
         }
     }
 
-    /// Counts a request to `endpoint` that was answered with `status`. A
-    /// method that no endpoint takes is counted as `other`, so that
-    /// clients can't make up series.
-    pub fn request(&self, endpoint: &str, method: &Method, status: StatusCode) {
+    /// Counts a request to `endpoint` that was answered with `status`, and
+    /// that `took` that long to answer. A method that no endpoint takes is
+    /// counted as `other`, so that clients can't make up series.
+    pub fn request(&self, endpoint: &str, method: &Method, status: StatusCode, took: Duration) {
         let method = match *method {
             Method::GET => "GET",
             Method::HEAD => "HEAD",
@@ -223,7 +277,9 @@ impl Metrics {
             Some(by_endpoint) => by_endpoint,
             None => requests.entry(endpoint.to_owned()).or_default(),
         };
-        *by_endpoint.entry((method, status.as_u16())).or_default() += 1;
+        let answered = by_endpoint.entry(method).or_default();
+        *answered.statuses.entry(status.as_u16()).or_default() += 1;
+        answered.durations.observe(took);
     }
 
     /// Everything that is counted here, in the text format that Prometheus
@@ -253,17 +309,34 @@ impl Metrics {
             "counter",
             "The requests that were answered, but for health checks.",
         );
-        for (endpoint, counts) in self.requests.lock().unwrap().iter() {
-            for (&(method, status), count) in counts {
-                let status = status.to_string();
-                let labels = [
-                    ("endpoint", endpoint.as_str()),
-                    ("method", method),
-                    ("status", status.as_str()),
-                ];
-                sample(&mut text, "shelter_http_requests_total", &labels, count);
+        let requests = self.requests.lock().unwrap();
+        for (endpoint, by_method) in requests.iter() {
+            for (method, answered) in by_method {
+                for (status, count) in &answered.statuses {
+                    let status = status.to_string();
+                    let labels = [
+                        ("endpoint", endpoint.as_str()),
+                        ("method", method),
+                        ("status", status.as_str()),
+                    ];
+                    sample(&mut text, "shelter_http_requests_total", &labels, count);
+                }
             }
         }
+        let name = "shelter_http_request_duration_seconds";
+        family(
+            &mut text,
+            name,
+            "histogram",
+            "How long requests took until the head of their answer, but for health checks.",
+        );
+        for (endpoint, by_method) in requests.iter() {
+            for (method, answered) in by_method {
+                let labels = [("endpoint", endpoint.as_str()), ("method", method)];
+                answered.durations.render(&mut text, name, &labels);
+            }
+        }
+        drop(requests);
         for (name, help, counter) in [
             (
                 "shelter_blob_bytes_received_total",
@@ -444,19 +517,26 @@ impl Default for Metrics {
 #[derive(Clone, Copy, Debug)]
 pub struct Endpoint(pub &'static str);
 
-/// A middleware that counts each request once it is answered: under the
-/// [`Endpoint`] of its response, or else under the path of its route as
-/// the router spells it, with the names of its parameters.
+/// A middleware that counts each request once it is answered, with the
+/// time until the head of its response: under the [`Endpoint`] of its
+/// response, or else under the path of its route as the router spells it,
+/// with the names of its parameters. That time leaves out the body of the
+/// response, but not the body of a request that a handler reads before it
+/// answers.
 pub async fn count(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let started = Instant::now();
     let method = request.method().clone();
     let route = request.extensions().get::<MatchedPath>().cloned();
     let response = next.run(request).await;
+    let took = started.elapsed();
     let endpoint = match (response.extensions().get::<Endpoint>(), &route) {
         (Some(endpoint), _) => endpoint.0,
         (None, Some(route)) => route.as_str(),
         (None, None) => UNMATCHED,
     };
-    state.metrics.request(endpoint, &method, response.status());
+    state
+        .metrics
+        .request(endpoint, &method, response.status(), took);
     response
 }
 
@@ -690,12 +770,13 @@ mod tests {
     fn counts_requests_by_endpoint_method_and_status() {
         let metrics = Metrics::new();
         let brewed = Method::from_bytes(b"BREW").unwrap();
-        metrics.request("/token", &Method::GET, StatusCode::OK);
-        metrics.request("/token", &Method::GET, StatusCode::OK);
-        metrics.request("/token", &Method::GET, StatusCode::UNAUTHORIZED);
-        metrics.request("/token", &Method::POST, StatusCode::OK);
-        metrics.request("/token", &brewed, StatusCode::METHOD_NOT_ALLOWED);
-        metrics.request("/v2/", &Method::HEAD, StatusCode::OK);
+        let took = Duration::from_millis(1);
+        metrics.request("/token", &Method::GET, StatusCode::OK, took);
+        metrics.request("/token", &Method::GET, StatusCode::OK, took);
+        metrics.request("/token", &Method::GET, StatusCode::UNAUTHORIZED, took);
+        metrics.request("/token", &Method::POST, StatusCode::OK, took);
+        metrics.request("/token", &brewed, StatusCode::METHOD_NOT_ALLOWED, took);
+        metrics.request("/v2/", &Method::HEAD, StatusCode::OK, took);
         assert_eq!(
             lines(&metrics.render(), "shelter_http_requests_total"),
             [
@@ -704,6 +785,72 @@ mod tests {
                 r#"shelter_http_requests_total{endpoint="/token",method="POST",status="200"} 1"#,
                 r#"shelter_http_requests_total{endpoint="/token",method="other",status="405"} 1"#,
                 r#"shelter_http_requests_total{endpoint="/v2/",method="HEAD",status="200"} 1"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn counts_how_long_requests_took_by_endpoint_and_method() {
+        let metrics = Metrics::new();
+        for (method, status, millis) in [
+            (Method::GET, StatusCode::OK, 3),
+            (Method::GET, StatusCode::OK, 5),
+            (Method::GET, StatusCode::NOT_FOUND, 7),
+            (Method::GET, StatusCode::OK, 2_000),
+            (Method::GET, StatusCode::OK, 90_000),
+            (Method::HEAD, StatusCode::OK, 60_000),
+        ] {
+            let took = Duration::from_millis(millis);
+            metrics.request("/v2/{*path}", &method, status, took);
+        }
+        let text = metrics.render();
+        assert!(text.contains(
+            "# TYPE shelter_http_request_duration_seconds histogram\n\
+             shelter_http_request_duration_seconds_bucket{"
+        ));
+        let series = |method: &str, bound: &str| {
+            format!(
+                r#"shelter_http_request_duration_seconds_bucket{{endpoint="/v2/{{*path}}",method="{method}",le="{bound}"}}"#
+            )
+        };
+        let bucket = |method: &str, bound: &str| {
+            let series = series(method, bound);
+            let value = |line| {
+                Some(
+                    str::strip_prefix(line, &series)?
+                        .strip_prefix(' ')?
+                        .to_owned(),
+                )
+            };
+            text.lines().find_map(value).unwrap()
+        };
+        for (bound, count) in [
+            ("0.005", "2"),
+            ("0.01", "3"),
+            ("1", "3"),
+            ("2.5", "4"),
+            ("30", "4"),
+            ("60", "4"),
+            ("+Inf", "5"),
+        ] {
+            assert_eq!(bucket("GET", bound), count, "le={bound} in\n{text}");
+        }
+        assert_eq!(bucket("HEAD", "30"), "0");
+        assert_eq!(bucket("HEAD", "60"), "1");
+        let buckets = lines(&text, "shelter_http_request_duration_seconds_bucket");
+        assert_eq!(buckets.len(), 2 * (BUCKETS.len() + 1));
+        assert_eq!(
+            lines(&text, "shelter_http_request_duration_seconds_sum"),
+            [
+                r#"shelter_http_request_duration_seconds_sum{endpoint="/v2/{*path}",method="GET"} 92.015"#,
+                r#"shelter_http_request_duration_seconds_sum{endpoint="/v2/{*path}",method="HEAD"} 60"#,
+            ]
+        );
+        assert_eq!(
+            lines(&text, "shelter_http_request_duration_seconds_count"),
+            [
+                r#"shelter_http_request_duration_seconds_count{endpoint="/v2/{*path}",method="GET"} 5"#,
+                r#"shelter_http_request_duration_seconds_count{endpoint="/v2/{*path}",method="HEAD"} 1"#,
             ]
         );
     }
