@@ -32,8 +32,9 @@ external_url = "https://registry.example.com"
 # holds up to a part of the blob in memory.
 # max_concurrent_uploads = 16
 
-# The most requests without credentials that one address may make in a
-# minute.
+# The most requests without credentials that one address may make to an
+# instance in a minute. Each instance counts them on its own: behind a
+# balancer, divide a limit for the registry by the number of instances.
 # anonymous_requests_per_minute = 3000
 
 # How long garbage collection keeps a blob that no manifest uses any more,

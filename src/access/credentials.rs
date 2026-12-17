@@ -50,11 +50,11 @@ where
         let _turn = limits.password_turn(source.0, user).await?;
         let principal = managed.principal(user, password).await?;
         if principal.is_none() {
-            limits.failed(source.0, Some(user));
+            limits.failed(source.0, Some(user)).await;
         }
         return Ok(principal);
     };
-    limits.check(source.0, None)?;
+    limits.check(source.0, None).await?;
     let found = tokens::principal(db, &token).await;
     match found.map_err(anyhow::Error::from)? {
         Some((token, principal)) if principal.name == user => {
@@ -62,7 +62,7 @@ where
             Ok(Some(principal))
         }
         _ => {
-            limits.failed(source.0, None);
+            limits.failed(source.0, None).await;
             Ok(None)
         }
     }
@@ -85,7 +85,7 @@ pub async fn token_principal<E>(
 where
     E: From<Exceeded> + From<anyhow::Error>,
 {
-    limits.check(source.0, None)?;
+    limits.check(source.0, None).await?;
     let found = tokens::principal(db, token).await;
     match found.map_err(anyhow::Error::from)? {
         Some((token, principal)) => {
@@ -93,7 +93,7 @@ where
             Ok(Some(principal))
         }
         None => {
-            limits.failed(source.0, None);
+            limits.failed(source.0, None).await;
             Ok(None)
         }
     }

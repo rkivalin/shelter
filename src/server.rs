@@ -26,7 +26,7 @@ use tracing::{Span, error, info, info_span, warn};
 use self::linger::{Lingering, Peer};
 use self::proxy::Listener;
 use crate::access::bearer::Signer;
-use crate::access::limits::Limits;
+use crate::access::limits::{self, Limits};
 use crate::access::managed::Principals;
 use crate::access::oidc::Provider;
 use crate::access::sessions;
@@ -112,6 +112,7 @@ impl Server {
         }
         let oidc = config.auth.oidc.as_ref();
         let oidc = oidc.map(|oidc| Provider::new(oidc, &config.external_url));
+        let limits = Limits::shared(config.anonymous_requests_per_minute, db.clone());
         let state = AppState {
             db,
             store,
@@ -121,7 +122,7 @@ impl Server {
             upload_slots: config.max_concurrent_uploads,
             signer: Arc::new(Signer::new(&config.auth, &config.external_url)),
             managed: Arc::new(managed),
-            limits: Arc::new(Limits::new(config.anonymous_requests_per_minute)),
+            limits: Arc::new(limits),
             token_uses: Arc::default(),
             oidc: oidc.transpose()?.map(Arc::new),
             cookies: Cookies::new(&config.external_url),
@@ -189,7 +190,8 @@ impl Server {
     /// upload sessions, scrubs the bucket, deletes the objects that the
     /// deletion queue names, prunes the history if it isn't kept for good,
     /// records when access tokens were used, deletes the sessions of the
-    /// UI that have expired, keeps the managed principals of the database
+    /// UI that have expired and the counts of failed logins that ran out,
+    /// keeps the managed principals of the database
     /// in step with their file, serves the metrics and, with a database to
     /// fall back to, sends requests to it while the primary doesn't
     /// answer.
@@ -255,6 +257,7 @@ impl Server {
             tokens::RECORD_INTERVAL,
         ));
         jobs.spawn(sessions::sweep(db.clone(), sessions::SWEEP_INTERVAL));
+        jobs.spawn(limits::sweep(db.clone(), limits::SWEEP_INTERVAL));
         jobs.spawn({
             let db = db.clone();
             async move { db.follow(db::PROBE_INTERVAL, db::PROBE_PATIENCE).await }

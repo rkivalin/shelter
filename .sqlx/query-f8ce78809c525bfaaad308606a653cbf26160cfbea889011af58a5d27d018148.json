@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO login_failures AS failures (kind, key, since, count)\n         SELECT kind, key, now(), 1\n           FROM (VALUES ('source', $1::bytea), ('name', $2::bytea)) AS failed (kind, key)\n          WHERE key IS NOT NULL\n             ON CONFLICT (kind, key) DO UPDATE\n            SET since = CASE WHEN failures.since > now() - make_interval(secs => $3)\n                             THEN failures.since ELSE now() END,\n                count = CASE WHEN failures.since > now() - make_interval(secs => $3)\n                             THEN failures.count + 1 ELSE 1 END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Bytea",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f8ce78809c525bfaaad308606a653cbf26160cfbea889011af58a5d27d018148"
+}

@@ -4,14 +4,16 @@
 use reqwest::header::{RETRY_AFTER, WWW_AUTHENTICATE};
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
-use shelter::access::limits::{NAME_FAILURES, SOURCE_FAILURES};
+use shelter::access::limits::{self, NAME_FAILURES, SOURCE_FAILURES};
 use shelter::access::tokens::AccessToken;
 use shelter::config::Config;
 use sqlx::PgPool;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use crate::common::{ADMIN, TestServer, client, dev_config, failure, robot, token};
+use crate::common::{
+    ADMIN, TestServer, client, dev_config, failure, robot, standby, standby_config, token,
+};
 
 const PASSWORD: &str = "dev-admin-password";
 
@@ -23,6 +25,26 @@ async fn behind_a_proxy(db: &PgPool, configure: impl FnOnce(&mut Config)) -> Tes
     config.trusted_proxies = vec!["127.0.0.0/8".parse().unwrap()];
     configure(&mut config);
     TestServer::start_with(config).await
+}
+
+/// The counts of failed credential checks that the database has, as their
+/// kind and count, in order.
+async fn counted(db: &PgPool) -> Vec<(String, i32)> {
+    let rows = sqlx::query!("SELECT kind, count FROM login_failures ORDER BY kind, count");
+    let rows = rows.fetch_all(db).await.unwrap();
+    rows.into_iter().map(|row| (row.kind, row.count)).collect()
+}
+
+/// Moves the counts of failed credential checks that the database has
+/// back by `seconds`.
+async fn age(db: &PgPool, seconds: f64) {
+    sqlx::query!(
+        "UPDATE login_failures SET since = since - make_interval(secs => $1)",
+        seconds
+    )
+    .execute(db)
+    .await
+    .unwrap();
 }
 
 /// A request for a token without credentials.
@@ -242,6 +264,114 @@ async fn limits_the_anonymous_requests_of_a_source(db: PgPool) {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[sqlx::test(migrations = false)]
+async fn shares_the_failed_checks_of_a_source_between_instances(db: PgPool) {
+    let one = TestServer::start(&db).await;
+    let other = TestServer::start(&db).await;
+    for attempt in 0..SOURCE_FAILURES {
+        let server = [&one, &other][attempt as usize % 2];
+        let response = login(server, "ci", &unknown_token()).send().await.unwrap();
+        assert_eq!(failure(response).await, unauthorized(), "{attempt}");
+    }
+    assert_eq!(
+        counted(&db).await,
+        [("source".to_owned(), SOURCE_FAILURES as i32)]
+    );
+    limited(login(&one, ADMIN, PASSWORD).send().await.unwrap()).await;
+    limited(login(&other, ADMIN, PASSWORD).send().await.unwrap()).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn shares_the_failed_passwords_of_a_name_between_instances(db: PgPool) {
+    let one = behind_a_proxy(&db, |_| {}).await;
+    let other = behind_a_proxy(&db, |_| {}).await;
+    let from = |server: &TestServer, user: &str, password: &str, source: u32| {
+        login(server, user, password).header(FORWARDED_FOR, format!("203.0.113.{source}"))
+    };
+    for source in 0..NAME_FAILURES {
+        let server = [&one, &other][source as usize % 2];
+        let response = from(server, "ci", "wrong", source).send().await.unwrap();
+        assert_eq!(failure(response).await, unauthorized(), "{source}");
+    }
+    limited(from(&one, "ci", "wrong", 101).send().await.unwrap()).await;
+    limited(from(&other, "ci", "wrong", 102).send().await.unwrap()).await;
+    let response = from(&other, ADMIN, PASSWORD, 103).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[sqlx::test(migrations = false)]
+async fn counts_the_anonymous_requests_of_each_instance_apart(db: PgPool) {
+    let configure = |config: &mut Config| config.anonymous_requests_per_minute = 2;
+    let one = behind_a_proxy(&db, configure).await;
+    let other = behind_a_proxy(&db, configure).await;
+    let from = |server: &TestServer| anonymously(server).header(FORWARDED_FOR, "203.0.113.9");
+    for server in [&one, &one, &other, &other] {
+        assert_eq!(from(server).send().await.unwrap().status(), StatusCode::OK);
+    }
+    limited(from(&one).send().await.unwrap()).await;
+    limited(from(&other).send().await.unwrap()).await;
+    assert_eq!(counted(&db).await, []);
+}
+
+#[sqlx::test(migrations = false)]
+async fn begins_a_count_again_once_its_window_is_over(db: PgPool) {
+    let one = TestServer::start(&db).await;
+    let other = TestServer::start(&db).await;
+    for _ in 0..SOURCE_FAILURES {
+        let response = login(&one, "ci", &unknown_token()).send().await.unwrap();
+        assert_eq!(failure(response).await, unauthorized());
+    }
+    limited(login(&other, ADMIN, PASSWORD).send().await.unwrap()).await;
+
+    age(&db, 61.0).await;
+    let response = login(&other, ADMIN, PASSWORD).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(limits::expire(&db).await.unwrap(), 1);
+    assert_eq!(counted(&db).await, []);
+
+    for _ in 0..SOURCE_FAILURES - 1 {
+        let response = login(&other, "ci", &unknown_token()).send().await.unwrap();
+        assert_eq!(failure(response).await, unauthorized());
+    }
+    age(&db, 61.0).await;
+    let response = login(&other, "ci", &unknown_token()).send().await.unwrap();
+    assert_eq!(failure(response).await, unauthorized());
+    assert_eq!(counted(&db).await, [("source".to_owned(), 1)]);
+    assert_eq!(limits::expire(&db).await.unwrap(), 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn goes_by_its_own_count_on_a_read_only_database(db: PgPool) {
+    let primary = behind_a_proxy(&db, |_| {}).await;
+    let from = |server: &TestServer, source: &str| {
+        login(server, "ci", &unknown_token()).header(FORWARDED_FOR, source)
+    };
+    for _ in 0..SOURCE_FAILURES {
+        let response = from(&primary, "203.0.113.9").send().await.unwrap();
+        assert_eq!(failure(response).await, unauthorized());
+    }
+    standby(&db).await;
+    let mut config = standby_config(&db);
+    config.trusted_proxies = vec!["127.0.0.0/8".parse().unwrap()];
+    let on_standby = TestServer::serve(config).await;
+    limited(from(&on_standby, "203.0.113.9").send().await.unwrap()).await;
+
+    for _ in 0..SOURCE_FAILURES {
+        let response = from(&on_standby, "203.0.113.10").send().await.unwrap();
+        assert_eq!(failure(response).await, unauthorized());
+    }
+    limited(from(&on_standby, "203.0.113.10").send().await.unwrap()).await;
+    let response = from(&primary, "203.0.113.10").send().await.unwrap();
+    assert_eq!(failure(response).await, unauthorized());
+    assert_eq!(
+        counted(&db).await,
+        [
+            ("source".to_owned(), 1),
+            ("source".to_owned(), SOURCE_FAILURES as i32)
+        ]
+    );
 }
 
 /// The status line of the answer to a request for a token without

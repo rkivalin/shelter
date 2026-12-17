@@ -54,7 +54,8 @@ pub struct Config {
     /// them holds up to a part of the blob in memory.
     pub max_concurrent_uploads: usize,
     /// The most requests without credentials that one source address may
-    /// make in a minute.
+    /// make to an instance in a minute. Each instance counts them on its
+    /// own.
     pub anonymous_requests_per_minute: u32,
     /// How long garbage collection leaves a blob in a repository once it
     /// has found that no manifest uses it, and an empty repository after

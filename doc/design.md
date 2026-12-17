@@ -123,6 +123,8 @@ grants         (namespace_id, principal_id,
 retention      (namespace_id PK, rules JSONB)
 sessions       (hash PK, principal_id, token_id NULL,   -- UI sign-ins
                 created_at, expires_at)
+login_failures (kind, key, since, count,            -- kind: 'source' | 'name'
+                PRIMARY KEY (kind, key))            -- §7.4
 
 -- uploads, deletion, history
 uploads        (id PK, repo_id, algorithm, size, hash_state,
@@ -713,6 +715,13 @@ aren't accepted. All mainstream clients do the bearer flow.
   says otherwise. Past that the address gets `429` until the minute is over,
   and what it sends with credentials is served as before. The `401` that
   sends a client to the token service counts towards no limit.
+- Each instance counts the anonymous requests that it serves on its own,
+  so the limit is that of an instance: behind a balancer that spreads an
+  address over several instances, it makes that many to each, and a limit
+  meant for the registry is divided by the number of instances. Counting
+  them together would take a write to the database for every anonymous
+  pull, or counts that the instances add up now and then, which are always
+  a little late.
 - The source address is that of the peer, unless the peer is one of
   `trusted_proxies`. A trusted proxy names it as the last address of
   `X-Forwarded-For`. If that is a trusted proxy too, the address before it
@@ -726,8 +735,21 @@ aren't accepted. All mainstream clients do the bearer flow.
   `trusted_proxies` is an error.
 - An IPv6 source is counted as its `/64`, which is what one client
   usually has to itself.
-- Counters are per instance and in memory. They are the one thing here that
-  is lost on a restart, and nothing depends on them.
+- The credential checks that fail are counted in the database, so that
+  every instance goes by what all of them counted. A failure costs a write,
+  and a credential check a read of the rows of its address and its name,
+  which have none unless something failed there lately. A minute goes by
+  the clock of the database, and the first failure after it is over begins
+  the next one. Every instance deletes the rows of minutes that are over
+  once an hour. A name is kept as its SHA-256, so that what a client sent
+  as a name isn't stored.
+- Each instance counts the failures that it sees in memory too, and goes by
+  that count as well. While the database refuses writes (§10.1) or doesn't
+  answer, the instances count apart: each goes by its own failures, and by
+  what the database counted before if it can read that. A read-only
+  database neither locks everybody out nor lifts the limits.
+- What is counted in memory, the anonymous requests and the failures, is
+  lost on a restart, and nothing depends on it.
 
 ## 8. Retention and garbage collection
 
@@ -1218,7 +1240,8 @@ recovers with the database.
 - Before each pass, a background job (§5.5, §8) asks whether the database
   is read-only. While it is, the job asks again every 10 seconds, and its
   pass is neither run nor counted as failed. The writes of `last_used_at`
-  wait the same way, with the uses kept in memory.
+  wait the same way, with the uses kept in memory. A credential check that
+  fails is counted in the memory of its instance alone (§7.4).
 - shelter starts on a read-only database whose schema is up to date. It
   can't migrate one, so it doesn't start on an older schema there. The
   managed principals (§7.1) can't be written either: the passwords of the
