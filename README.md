@@ -1,48 +1,65 @@
 # shelter
 
-A self-hosted OCI container registry: blobs in an S3-compatible object
-store, everything else in PostgreSQL, Docker token authentication with
-per-namespace permissions and anonymous pull, and a web UI to manage them.
+A self-hosted OCI container registry. Blobs live in an S3-compatible
+object store and everything else in PostgreSQL. People sign in through an
+OIDC provider or with access tokens, machines use robot accounts, and
+permissions, visibility and retention are set per namespace in a web UI.
 
-Status: early development. The server starts, reads its configuration,
-creates its database schema, answers health checks and serves the registry
-API: it takes, serves and deletes blobs, manifests and tags, and lists
-tags, referrers and repositories. It issues bearer tokens to robots that
-log in with an access token or with a password from a principals file, and
-the registry API takes only what a token allows: a pull from a public
-namespace needs no credentials. Failed logins and anonymous requests are
-limited for each client address, which a trusted proxy may name. It passes
-the conformance suite of the OCI Distribution Spec, and docker, podman,
-skopeo, crane, oras and helm push to it and pull from it, once a namespace
-takes the repository name. A JSON API under `/api/v1/` manages namespaces,
-grants, retention rules, robots and access tokens. Retention, garbage
-collection, an upload janitor and a scrub keep the registry and its bucket
-clean, and `/metrics` tells a Prometheus server what shelter does. On a
-read-only database, such as a hot standby, it goes on serving pulls, and
-it falls back to such a database while its own doesn't answer. A
-web UI lists the repositories, their tags and what their manifests hold,
-with commands to pull them. It shows what is public without signing in,
-and a browser signs in through an OIDC provider or with a token or a
-password. Namespaces, grants, retention rules, robots and tokens are managed
-there too, and an activity page shows what was pushed and deleted.
-[examples/](examples) has a systemd unit and a configuration to start from
-and a Grafana dashboard of the metrics, and shelter needs PostgreSQL 15 or
-later. Operator documentation is still to come.
-See [doc/design.md](doc/design.md) for the design and the milestones, and
-[AGENTS.md](AGENTS.md) for the layout and the build and test commands.
+## Features
 
-## Install
+- **OCI and Docker API.** The OCI Distribution Spec 1.1 with referrers,
+  and the Docker Registry v2 API. Tested with docker, podman, skopeo,
+  crane, oras and helm.
+- **Thousands of tags.** Tags and manifests live in PostgreSQL, so pushes,
+  pulls and tag lists stay fast however many tags a repository has.
+- **Users and robots.** People sign in with an OIDC provider. Robots and
+  scripts use access tokens, or passwords from a file, which takes the
+  bcrypt hashes of an htpasswd file as they are.
+- **Permissions per namespace.** Pull, push, delete and admin on a prefix
+  of repository names. A public namespace allows anonymous pulls.
+- **Web UI.** Browse repositories and tags, manage permissions, retention,
+  robots and tokens, and see who pushed and deleted what.
+- **Retention.** Rules per namespace delete old tags and untagged images,
+  with a dry run to check them first.
+- **Several instances.** Run more than one instance behind a load
+  balancer, with one database and one bucket.
+- **Metrics.** Prometheus metrics and a sample Grafana dashboard.
 
-Each [release](https://github.com/rkivalin/shelter/releases) has `.deb` and
-Arch packages and archives of the binary for x86_64 and aarch64 Linux. The
-packages install the systemd unit and the configuration of
-[examples/](examples), as `/etc/shelter/config.toml`, and leave the unit
-disabled until it is enabled. The image is `cr.shl.dev/shelter`, tagged
-with the version of each release, such as `1.240`, with its first number
-and `latest`, and [examples/compose/](examples/compose) runs it with
-PostgreSQL and an object store. A version counts the commits of shelter,
-and its first number goes up only when an upgrade needs more than
-installing it.
+## Getting shelter
+
+Each [release](https://github.com/rkivalin/shelter/releases) has `.deb`
+and Arch packages and archives of the binary for x86_64 and aarch64 Linux.
+The image is `cr.shl.dev/shelter`, tagged `1` for every release that an
+upgrade can take without a change of setup. shelter needs PostgreSQL 15 or
+later, an S3-compatible object store, and a reverse proxy that terminates
+TLS. [Installing shelter](doc/install.md) goes through it all.
+
+To try it on one machine, [examples/compose](examples/compose) runs the
+image with PostgreSQL and an object store:
+
+```sh
+git clone https://github.com/rkivalin/shelter
+cd shelter/examples/compose
+./setup.sh
+docker compose up --detach --wait
+```
+
+`compose.yaml` says how to log in and push from there.
+
+## Documentation
+
+- [Installing shelter](doc/install.md)
+- [Configuration](doc/configuration.md)
+- [Users, robots and permissions](doc/access.md)
+- [Retention and cleanup](doc/retention.md)
+- [Running in production](doc/production.md)
+- [Monitoring](doc/monitoring.md)
+- [Upgrading](doc/upgrading.md)
+- [Moving from another registry](doc/migrating.md)
+- [Design](doc/design.md)
+
+[AGENTS.md](AGENTS.md) describes the layout of the code and how to build
+and test it.
 
 ## License
 

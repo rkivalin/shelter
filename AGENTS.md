@@ -11,7 +11,9 @@ visibility and retention, are edited in a web UI, not in a config file.
 It is a single Rust binary (axum, tokio, sqlx, object_store) with a
 SvelteKit UI embedded in it. `doc/design.md` has the design and the
 milestones: read the relevant section before changing behavior, and change
-it in the same commit when a decision changes.
+it in the same commit when a decision changes. The rest of `doc/` is the
+documentation for operators: a change that they see, such as a setting, a
+metric or what a command does, changes it in the same commit too.
 
 ## Layout
 
@@ -82,7 +84,11 @@ it in the same commit when a decision changes.
   oldest PostgreSQL that shelter supports, the distribution-spec
   conformance suite and `tests/clients.sh`, and checks and builds the UI
   into a release build.
-- `doc/design.md` is the design.
+- `doc/` holds the design, `design.md`, and the documentation for
+  operators, which `doc/README.md` lists: installing, configuring,
+  managing access, retention, running in production, monitoring,
+  upgrading and moving from another registry. It is plain Markdown with
+  relative links, so that it reads on GitHub and on a web site alike.
 
 ## Build and test
 

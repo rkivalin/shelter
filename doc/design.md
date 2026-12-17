@@ -460,7 +460,7 @@ client that vanished without closing its connection would otherwise keep
 its slot and its claim for good.
 
 S3 allows 10 000 parts, so the largest blob is about `part_size` × 10 000:
-160 GiB by default, and an upload that needs another part gets `413`.
+156 GiB by default, and an upload that needs another part gets `413`.
 `part_size` can be set from 5 MiB to 5115 MiB: S3 takes
 parts of 5 MiB to 5 GiB, and a blob's last part can be almost 5 MiB larger
 than `part_size` (§5.2).

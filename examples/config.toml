@@ -1,5 +1,7 @@
 # The configuration of shelter, which it reads from /etc/shelter/config.toml
 # or from the file that --config names. A key it doesn't know is an error.
+# https://github.com/rkivalin/shelter/blob/main/doc/configuration.md
+# explains every setting in full.
 #
 # Secrets are kept in files of their own, named relative to the directory of
 # this file. The systemd unit hands this file and the ones it names to
