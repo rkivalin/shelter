@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO events (at, actor, kind, detail)\n           VALUES (now() - $1::text::interval, 'admin', 'grant.set',\n                   '{\"namespace\": \"library/\", \"principal\": \"ci\", \"permissions\": [\"pull\"]}')\n           RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "443c2030756537ba308a55a63e310aa1dacb00bd4a9b770a939d83690ab43aec"
+}

@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH pruned AS (\n                   DELETE FROM events\n                   WHERE id IN (\n                       SELECT id FROM events\n                       WHERE id > $1\n                         AND id < GREATEST($2::bigint, $3::bigint)\n                         AND CASE WHEN repo IS NULL\n                                  THEN id < $3 AND at < now() - make_interval(secs => $5)\n                                  ELSE id < $2 AND at < now() - make_interval(secs => $4)\n                             END\n                       ORDER BY id\n                       LIMIT $6\n                       FOR UPDATE SKIP LOCKED\n                   )\n                   RETURNING id, repo IS NULL AS change\n               )\n               SELECT count(*) FILTER (WHERE NOT change) AS \"content!\",\n                      count(*) FILTER (WHERE change) AS \"changes!\",\n                      max(id) AS last\n               FROM pruned",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "content!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "changes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "last",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Float8",
+        "Float8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "e73087cba218b956afbd16cb1716a76af97bb3333534acd843fa606e87626832"
+}

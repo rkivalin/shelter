@@ -43,7 +43,8 @@ it in the same commit when a decision changes.
   `scrub.rs` compares the bucket with the database, and `deletions.rs` has
   the queue of objects to delete and the worker that drains it. The janitor
   that ends stale upload sessions is with the uploads, in `api/uploads/`.
-  `events.rs` appends to the history of what was pushed and deleted.
+  `events.rs` appends to the history of what was pushed and deleted, and
+  prunes it.
   `metrics.rs` has what the server counts about itself, and serves it at
   `/metrics` on a listener of its own.
 - `ui/` holds the UI, a SvelteKit app. Its build in `ui/build` is

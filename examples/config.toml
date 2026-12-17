@@ -47,6 +47,16 @@ external_url = "https://registry.example.com"
 # again.
 # scrub_sample = 0
 
+# How long the history that the activity page shows keeps a push or a
+# delete of a tag, a manifest or a blob. Without it, the history keeps them
+# for good.
+# content_events_ttl = "90d"
+
+# How long the history keeps an administrative change: one to a namespace,
+# a grant, a principal, an access token or the retention rules of a
+# namespace. Without it, the history keeps them for good.
+# change_events_ttl = "730d"
+
 [database]
 # A file that holds the URL of the PostgreSQL database, such as
 # postgres://shelter:password@db.example.com/shelter. shelter needs

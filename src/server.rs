@@ -37,6 +37,7 @@ use crate::api::uploads::janitor;
 use crate::config::Config;
 use crate::db;
 use crate::deletions;
+use crate::events::{self, Keep};
 use crate::gc;
 use crate::metrics::{self, Metrics};
 use crate::name::RepoName;
@@ -94,6 +95,7 @@ pub struct Server {
     gc_grace: Duration,
     upload_ttl: Duration,
     scrub_sample: u32,
+    keep: Keep,
 }
 
 impl Server {
@@ -150,6 +152,10 @@ impl Server {
             gc_grace: config.gc_grace,
             upload_ttl: config.upload_ttl,
             scrub_sample: config.scrub_sample,
+            keep: Keep {
+                content: config.content_events_ttl,
+                changes: config.change_events_ttl,
+            },
         })
     }
 
@@ -181,10 +187,10 @@ impl Server {
     /// completes, it returns without waiting for them. Until it returns, it
     /// also applies the retention rules, collects garbage, ends stale
     /// upload sessions, scrubs the bucket, deletes the objects that the
-    /// deletion queue names, records when access tokens were used, deletes
-    /// the sessions of the UI that have expired, keeps the managed
-    /// principals of the database in step with their file and serves the
-    /// metrics.
+    /// deletion queue names, prunes the history if it isn't kept for good,
+    /// records when access tokens were used, deletes the sessions of the
+    /// UI that have expired, keeps the managed principals of the database
+    /// in step with their file and serves the metrics.
     pub async fn run(
         self,
         shutdown: impl Future<Output = ()> + Send + 'static,
@@ -233,6 +239,14 @@ impl Server {
             scrub::DELAY,
             scrub::INTERVAL,
         ));
+        if !self.keep.forever() {
+            jobs.spawn(events::run(
+                db.clone(),
+                Arc::clone(&metrics),
+                self.keep,
+                events::INTERVAL,
+            ));
+        }
         jobs.spawn(tokens::record_uses(
             db.clone(),
             token_uses,

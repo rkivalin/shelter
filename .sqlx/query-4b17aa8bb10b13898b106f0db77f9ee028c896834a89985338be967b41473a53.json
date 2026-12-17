@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COALESCE(\n               (SELECT id FROM events\n                WHERE at >= now() - make_interval(secs => $1)\n                ORDER BY id\n                LIMIT 1),\n               (SELECT max(id) + 1 FROM events),\n               0\n           ) AS \"cut!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "cut!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4b17aa8bb10b13898b106f0db77f9ee028c896834a89985338be967b41473a53"
+}

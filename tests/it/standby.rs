@@ -14,9 +14,10 @@ use shelter::access::managed::Principals;
 use shelter::access::tokens::{self, Uses};
 use shelter::api::uploads::janitor;
 use shelter::db::{self, MIGRATOR, connect};
+use shelter::events::Keep;
 use shelter::metrics::Metrics;
 use shelter::storage::Key;
-use shelter::{deletions, gc, retention, scrub};
+use shelter::{deletions, events, gc, retention, scrub};
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::{PgPool, SqlSafeStr};
 use tokio::time::{sleep, timeout};
@@ -461,13 +462,22 @@ async fn lets_the_jobs_wait_on_a_standby(db: PgPool) {
             interval,
         )),
         tokio::spawn(deletions::run(pool(), store(), counts(), interval)),
+        tokio::spawn(events::run(
+            pool(),
+            counts(),
+            Keep {
+                content: Some(Duration::from_secs(1)),
+                changes: Some(Duration::from_secs(1)),
+            },
+            interval,
+        )),
         tokio::spawn(tokens::record_uses(pool(), Arc::clone(&uses), interval)),
     ];
 
     sleep(Duration::from_millis(500)).await;
 
     let metrics = metrics.render();
-    for job in ["retention", "gc", "janitor", "scrub", "deletions"] {
+    for job in ["retention", "gc", "janitor", "scrub", "deletions", "events"] {
         for result in ["ok", "failed"] {
             let passes =
                 format!(r#"shelter_job_passes_total{{shelter_job="{job}",result="{result}"}}"#);

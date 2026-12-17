@@ -1,10 +1,25 @@
 //! The history of the registry: a row for each change that someone may
-//! later ask about.
+//! later ask about, and the job that deletes the rows that are older than
+//! the history keeps them.
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
 use serde_json::Value;
-use sqlx::PgExecutor;
+use sqlx::{PgExecutor, PgPool};
+use tokio::time::sleep;
+use tracing::{info, warn};
 
+use crate::db;
+use crate::metrics::Metrics;
 use crate::name::{Digest, RepoName, Tag};
+
+/// How often a server prunes the history.
+pub const INTERVAL: Duration = Duration::from_secs(60 * 60);
+
+/// The most events that a pass deletes in one statement.
+pub const BATCH: i64 = 10_000;
 
 /// What an event tells of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,4 +129,134 @@ pub async fn record_change(
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// How long the history keeps its events. It keeps an event for good where
+/// there is no time for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Keep {
+    /// How long it keeps an event about content: a push or a delete of a
+    /// tag, a manifest or a blob, which names its repository.
+    pub content: Option<Duration>,
+    /// How long it keeps an administrative change, which names no
+    /// repository.
+    pub changes: Option<Duration>,
+}
+
+impl Keep {
+    /// Whether the history keeps every event for good, so that a pass
+    /// has nothing to do.
+    pub fn forever(&self) -> bool {
+        self.content.is_none() && self.changes.is_none()
+    }
+}
+
+/// What a pass deleted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pruned {
+    /// The events about content.
+    pub content: u64,
+    /// The administrative changes.
+    pub changes: u64,
+}
+
+/// Deletes the events that are older than `keep` keeps them, at most
+/// [`BATCH`] of them in a transaction. It never deletes an event that is
+/// younger. An event has the time its transaction began, and one may be
+/// left for as long as that transaction took, until a later pass.
+///
+/// Passes can run at the same time, in this instance or in others: what
+/// one has locked the others pass over.
+pub async fn prune(db: &PgPool, keep: Keep) -> Result<Pruned> {
+    let mut pruned = Pruned::default();
+    if keep.forever() {
+        return Ok(pruned);
+    }
+    let content = cut(db, keep.content).await;
+    let content = content.context("finding the oldest event about content to keep")?;
+    let changes = cut(db, keep.changes).await;
+    let changes = changes.context("finding the oldest administrative change to keep")?;
+    let seconds = |kept: Option<Duration>| kept.map(|kept| kept.as_secs_f64());
+    let mut after = 0;
+    loop {
+        let batch = sqlx::query!(
+            r#"WITH pruned AS (
+                   DELETE FROM events
+                   WHERE id IN (
+                       SELECT id FROM events
+                       WHERE id > $1
+                         AND id < GREATEST($2::bigint, $3::bigint)
+                         AND CASE WHEN repo IS NULL
+                                  THEN id < $3 AND at < now() - make_interval(secs => $5)
+                                  ELSE id < $2 AND at < now() - make_interval(secs => $4)
+                             END
+                       ORDER BY id
+                       LIMIT $6
+                       FOR UPDATE SKIP LOCKED
+                   )
+                   RETURNING id, repo IS NULL AS change
+               )
+               SELECT count(*) FILTER (WHERE NOT change) AS "content!",
+                      count(*) FILTER (WHERE change) AS "changes!",
+                      max(id) AS last
+               FROM pruned"#,
+            after,
+            content,
+            changes,
+            seconds(keep.content),
+            seconds(keep.changes),
+            BATCH
+        )
+        .fetch_one(db)
+        .await
+        .context("deleting old events")?;
+        pruned.content += batch.content as u64;
+        pruned.changes += batch.changes as u64;
+        match batch.last {
+            Some(last) if batch.content + batch.changes == BATCH => after = last,
+            _ => break,
+        }
+    }
+    if pruned != Pruned::default() {
+        let Pruned { content, changes } = pruned;
+        info!(content, changes, "pruned the history");
+    }
+    Ok(pruned)
+}
+
+/// The id of the oldest event that is younger than `kept`, or one past
+/// the newest event when none is: no event before it is younger. Without
+/// a time, it is 0, which no event comes before.
+async fn cut(db: &PgPool, kept: Option<Duration>) -> sqlx::Result<i64> {
+    let Some(kept) = kept else {
+        return Ok(0);
+    };
+    sqlx::query_scalar!(
+        r#"SELECT COALESCE(
+               (SELECT id FROM events
+                WHERE at >= now() - make_interval(secs => $1)
+                ORDER BY id
+                LIMIT 1),
+               (SELECT max(id) + 1 FROM events),
+               0
+           ) AS "cut!""#,
+        kept.as_secs_f64()
+    )
+    .fetch_one(db)
+    .await
+}
+
+/// Prunes the history every `interval` as `keep` says, for as long as it
+/// is polled. A pass that fails is logged, and the next one starts over. A
+/// pass waits for a read-only database to take writes. `metrics` counts
+/// the passes and the events they deleted.
+pub async fn run(db: PgPool, metrics: Arc<Metrics>, keep: Keep, interval: Duration) {
+    loop {
+        sleep(interval).await;
+        db::writable(&db, "history", db::RECHECK).await;
+        match metrics.events.pass(prune(&db, keep)).await {
+            Ok(pruned) => metrics.events_deleted.add(pruned.content + pruned.changes),
+            Err(err) => warn!(cause = format!("{err:#}"), "couldn't prune the history"),
+        }
+    }
 }

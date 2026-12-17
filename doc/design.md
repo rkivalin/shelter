@@ -29,7 +29,8 @@ Goals:
   `docker login`, and anonymous pull on public namespaces. OIDC is optional:
   without it the registry is run with tokens alone.
 - Permissions, visibility and retention live in the database and are edited
-  from the UI. The config file holds only what the process needs to start.
+  from the UI. The config file holds what the process needs to start, and
+  the limits and periods of the registry as a whole.
 - shelter keeps nothing on local disk, and nothing in memory that another
   instance would need. Durability is that of the database and the object
   store, and several instances can serve the same registry.
@@ -200,8 +201,8 @@ Notes:
   changed, as in `namespace.create`, `grant.set`, `retention.set`,
   `principal.update` or `token.delete`, and `detail` says which one and
   how. A token itself is never part of an event. An index on
-  `(repo, id)` lists the events of a repository. Nothing deletes an event
-  yet: how long the history is kept is open (§13).
+  `(repo, id)` lists the events of a repository. The history is kept for
+  good, unless the config file says for how long (§8.4).
 
 ## 4. Distribution API
 
@@ -914,6 +915,31 @@ though, belong to one database: to a second registry on the same bucket,
 or to this one started on an empty database or on an old backup, they are
 orphans, and its scrub queues them.
 
+### 8.4 History
+
+The history (§3) is kept for good, unless the config file limits it.
+`content_events_ttl` is how long it keeps an event about content: a push
+or a delete of a tag, a manifest or a blob, which names its repository,
+retention's deletions included. `change_events_ttl` is how long it keeps
+an administrative change, which names none, so that changes to access
+can stay on record for longer than the churn of pushes. Both are
+durations as `gc_grace` is, and without one the events of its kind stay.
+
+Every instance with either setting prunes the history once an hour, in
+batches of 10 000 events, each in a transaction of its own that locks its
+events with `FOR UPDATE SKIP LOCKED`, so that the passes of several
+instances share the work. Instances should have the same settings: where
+they differ, the shortest wins. A pass appends nothing to the history,
+and logs how many events it deleted. The activity page and the events
+API (§9) page by id, so they show what is left.
+
+`at` has no index. A pass walks the primary key from the oldest event to
+the first one it keeps, and deletes the older ones of the right kind
+before it. Ids follow time to within the length of a transaction, as
+`at` is when the transaction that recorded an event began. So a pass
+never deletes an event before its time, but can leave one for as long as
+its transaction took, until a later pass.
+
 ## 9. UI
 
 SvelteKit with Svelte 5 and `adapter-static`, in `ui/`. Its build is one
@@ -1070,7 +1096,8 @@ The API speaks JSON and names what it manages by id:
 
 ## 10. Configuration and deployment
 
-The config file holds only what the process needs to start:
+The config file holds what the process needs to start, and the limits and
+periods of the registry as a whole:
 
 ```toml
 listen = "127.0.0.1:5000"
@@ -1083,6 +1110,8 @@ anonymous_requests_per_minute = 3000    # optional, §7.4
 gc_grace = "6h"                         # optional, §8.2
 upload_ttl = "24h"                      # optional, §5.5
 scrub_sample = 100                      # optional, §8.3
+content_events_ttl = "90d"              # optional, §8.4
+change_events_ttl = "730d"              # optional, §8.4
 
 [database]
 url_file = "database-url"
@@ -1225,7 +1254,7 @@ Each instance counts for itself and starts from zero.
 | `shelter_upload_sessions`, `shelter_deletion_queue_length` | rows in the database, read when the metrics are |
 | `shelter_database_up` | whether the database answered that read within 5 seconds. Without it, the two above and the one below are left out and the rest is still served |
 | `shelter_database_read_only` | whether the database refused writes then (§10.1) |
-| `shelter_job_passes_total{shelter_job,result}` | passes of a background job that ended `ok` or `failed`. The jobs are `retention`, `gc`, `janitor`, `scrub` and `deletions`. A pass that waits for a read-only database is neither |
+| `shelter_job_passes_total{shelter_job,result}` | passes of a background job that ended `ok` or `failed`. The jobs are `retention`, `gc`, `janitor`, `scrub`, `deletions` and `events`, which runs only where the history is pruned (§8.4). A pass that waits for a read-only database is neither |
 | `shelter_job_last_success_timestamp_seconds{shelter_job}`, `shelter_job_last_duration_seconds{shelter_job}` | when a job last passed without failing, and how long its last pass took. Absent until there is one |
 | `shelter_retention_tags_deleted_total`, `shelter_retention_manifests_deleted_total`, `shelter_retention_failures_total` | what retention deleted, and the namespaces and repositories it had to leave (§8.1) |
 | `shelter_gc_blobs_unlinked_total`, `shelter_gc_blobs_deleted_total`, `shelter_gc_repositories_removed_total` | what garbage collection removed (§8.2) |
@@ -1233,6 +1262,7 @@ Each instance counts for itself and starts from zero.
 | `shelter_scrub_objects`, `shelter_scrub_missing_blobs`, `shelter_scrub_corrupt_blobs`, `shelter_scrub_unread_blobs` | what the last scrub found (§8.3). Absent until there is one. Anything but 0 missing and corrupt blobs is worth an alert |
 | `shelter_scrub_orphans_total`, `shelter_scrub_blobs_rehashed_total` | objects that scrubs queued for deletion, and blobs they hashed again |
 | `shelter_deletions_objects_deleted_total`, `shelter_deletions_failures_total` | objects deleted from the store, and deletions that failed and stay queued |
+| `shelter_events_deleted_total` | events deleted from the history because it keeps them no longer (§8.4) |
 | `shelter_build_info{version}`, `process_start_time_seconds` | the version that runs, and since when |
 
 A job's counters count the passes that ended well: what a pass did before
@@ -1266,19 +1296,15 @@ and not `job`, which a Prometheus server gives the target it scrapes.
 
 ## 13. Open questions
 
-- **Webhooks.** `events` is the outbox. What a delivery looks like, and what
-  is promised about retries and ordering, is undecided.
+- **Webhooks.** `events` is the outbox. What a delivery looks like, what
+  is promised about retries and ordering, and how pruning the history
+  (§8.4) leaves an event until it is delivered are undecided.
 - **Groups.** Grants are per principal. Mapping an OIDC group claim to grants
   would save large teams the bookkeeping, but it makes the provider part of
   the authorization path.
 - **Robots owned by a namespace.** Today only global admins create robots.
   Letting namespace admins create robots that can only be granted inside
   their namespace would let teams manage their own CI credentials.
-- **How long events are kept.** Nothing deletes an event yet, and every
-  tag that retention deletes adds one. Whether the history is pruned by
-  age or by count, whether administrative changes are kept longer as an
-  audit trail, where that is set, and what webhooks will need of the
-  outbox are undecided.
 - **Retention by last pull.** "Not pulled in 90 days" needs the pull path to
   record something. A batched counter would keep it off the request path, but
   it ends the rule that pulls write nothing (§10.1).

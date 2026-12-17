@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO events (at, actor, kind, repo, tag)\n         SELECT now() - $1::text::interval, 'ci', 'tag.push', 'library/app', 'v' || n\n         FROM generate_series(1, $2::bigint) AS n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8ffcc99010d34c7821fe87c620c7106ecb8b66dfd922a39b263012e4302bd31a"
+}

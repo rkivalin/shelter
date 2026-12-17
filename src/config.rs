@@ -66,6 +66,13 @@ pub struct Config {
     /// The number of blobs that a scrub reads back from the object store
     /// to hash them again.
     pub scrub_sample: u32,
+    /// How long the history keeps an event about content: a push or a
+    /// delete of a tag, a manifest or a blob. Without it, for good.
+    pub content_events_ttl: Option<Duration>,
+    /// How long the history keeps an administrative change: one to a
+    /// namespace, a grant, a principal, an access token or the retention
+    /// rules of a namespace. Without it, for good.
+    pub change_events_ttl: Option<Duration>,
     /// The PostgreSQL database.
     pub database: Database,
     /// The object store that holds the blobs.
@@ -219,6 +226,8 @@ impl Config {
             gc_grace: file.gc_grace,
             upload_ttl: file.upload_ttl,
             scrub_sample: file.scrub_sample,
+            content_events_ttl: file.content_events_ttl,
+            change_events_ttl: file.change_events_ttl,
             database: Database {
                 url: Secret::new(url),
             },
@@ -319,6 +328,10 @@ struct ConfigFile {
     upload_ttl: Duration,
     #[serde(default)]
     scrub_sample: u32,
+    #[serde(default, deserialize_with = "some_duration")]
+    content_events_ttl: Option<Duration>,
+    #[serde(default, deserialize_with = "some_duration")]
+    change_events_ttl: Option<Duration>,
     database: DatabaseSection,
     storage: StorageSection,
     auth: AuthSection,
@@ -479,6 +492,10 @@ fn duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::E
     parse_duration(&text).map_err(de::Error::custom)
 }
 
+fn some_duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Duration>, D::Error> {
+    duration(deserializer).map(Some)
+}
+
 /// Parses a duration as a setting spells it: a whole number of `s`, `m`,
 /// `h` or `d`, which are seconds, minutes, hours and days, from `1s` to
 /// `36500d`. The error says what is expected instead.
@@ -574,6 +591,8 @@ mod tests {
         assert_eq!(config.gc_grace, Duration::from_secs(6 * 60 * 60));
         assert_eq!(config.upload_ttl, Duration::from_secs(24 * 60 * 60));
         assert_eq!(config.scrub_sample, 0);
+        assert_eq!(config.content_events_ttl, None);
+        assert_eq!(config.change_events_ttl, None);
         assert_eq!(config.auth.secret.expose(), SECRET);
         assert!(config.auth.previous_secret.is_none());
         assert!(config.auth.principals_file.is_none());
@@ -632,6 +651,8 @@ mod tests {
 
         let every = load(&files).unwrap();
         assert!(every.metrics_listen.is_some());
+        assert!(every.content_events_ttl.is_some());
+        assert!(every.change_events_ttl.is_some());
         assert!(!every.trusted_proxies.is_empty());
         assert!(every.auth.previous_secret.is_some());
         assert!(every.auth.principals_file.is_some());
@@ -804,6 +825,27 @@ mod tests {
         assert_eq!(ttl("\"7d\"").unwrap(), Duration::from_secs(7 * 86400));
         for value in ["\"0s\"", "\"24\"", "24", "\"1 day\""] {
             assert!(ttl(value).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn reads_how_long_the_history_keeps_events() {
+        for setting in ["content_events_ttl", "change_events_ttl"] {
+            let ttl = |value: &str| {
+                let config = format!("{setting} = {value}\n{CONFIG}");
+                load(&dir(&config))
+                    .map(|config| (config.content_events_ttl, config.change_events_ttl))
+            };
+            let (content, changes) = ttl("\"90d\"").unwrap();
+            let expected = Some(Duration::from_secs(90 * 86400));
+            if setting == "content_events_ttl" {
+                assert_eq!((content, changes), (expected, None));
+            } else {
+                assert_eq!((content, changes), (None, expected));
+            }
+            for value in ["\"0d\"", "\"90\"", "90", "\"1y\"", "\"\""] {
+                assert!(ttl(value).is_err(), "{setting} = {value}");
+            }
         }
     }
 

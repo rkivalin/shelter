@@ -11,6 +11,7 @@ mod db;
 mod deletions;
 mod events;
 mod gc;
+mod history;
 mod janitor;
 mod limits;
 mod lists;

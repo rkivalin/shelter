@@ -161,6 +161,10 @@ pub struct Metrics {
     pub deletions_deleted: Counter,
     /// The times the deletion worker couldn't delete an object.
     pub deletions_failures: Counter,
+    /// The passes that pruned the history.
+    pub events: Job,
+    /// The events that were deleted from the history.
+    pub events_deleted: Counter,
 }
 
 type Requests = BTreeMap<String, BTreeMap<(&'static str, u16), u64>>;
@@ -194,6 +198,8 @@ impl Metrics {
             deletions: Job::default(),
             deletions_deleted: Counter::default(),
             deletions_failures: Counter::default(),
+            events: Job::default(),
+            events_deleted: Counter::default(),
         }
     }
 
@@ -336,6 +342,11 @@ impl Metrics {
                 "The times the deletion worker couldn't delete an object, which stayed queued.",
                 &self.deletions_failures,
             ),
+            (
+                "shelter_events_deleted_total",
+                "The events that were deleted from the history because it keeps them no longer.",
+                &self.events_deleted,
+            ),
         ] {
             family(&mut text, name, "counter", help);
             sample(&mut text, name, &[], counter.get());
@@ -377,6 +388,7 @@ impl Metrics {
             ("janitor", &self.janitor),
             ("scrub", &self.scrub),
             ("deletions", &self.deletions),
+            ("events", &self.events),
         ];
         let name = "shelter_job_passes_total";
         family(
