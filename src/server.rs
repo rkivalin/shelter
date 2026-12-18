@@ -79,6 +79,9 @@ pub struct AppState {
     pub oidc: Option<Arc<Provider>>,
     /// How the cookies of the UI are named and sent.
     pub cookies: Cookies,
+    /// The text that the UI shows at the top of every page, if there is
+    /// one.
+    pub banner: Option<Arc<str>>,
     /// The proxies that are believed about where a request comes from.
     pub proxies: Arc<Proxies>,
     /// What the server counts about itself.
@@ -126,6 +129,7 @@ impl Server {
             token_uses: Arc::default(),
             oidc: oidc.transpose()?.map(Arc::new),
             cookies: Cookies::new(&config.external_url),
+            banner: config.ui.banner.as_deref().map(Arc::from),
             proxies: Arc::new(Proxies::new(config.trusted_proxies.clone())),
             metrics: Arc::new(Metrics::new()),
         };

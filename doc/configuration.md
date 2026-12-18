@@ -262,6 +262,28 @@ regard to case, at every sign-in: for as long as the setting names a user,
 that user gets the admin flag back at its next sign-in
 ([The first admin](access.md#the-first-admin)).
 
+## `[ui]`
+
+### `ui.banner`
+
+A short text that the web UI shows at the top of every page, to everyone
+who opens it, signed in or not: a notice of maintenance, as in
+`"Read-only on Saturday from 10:00 to 11:00 UTC, for maintenance."`.
+Without it, there is no banner. It is plain text: an `http` or `https` URL
+in it becomes a link, and a line break starts a new line, as in a string
+between `"""`:
+
+```toml
+[ui]
+banner = """
+Read-only on Saturday from 10:00 to 11:00 UTC, for maintenance.
+See https://status.example.com for how it goes.
+"""
+```
+
+White space at its ends is left out, and HTML or Markdown in it shows as
+it is written. A new banner takes a restart.
+
 ## The command line and the environment
 
 ```

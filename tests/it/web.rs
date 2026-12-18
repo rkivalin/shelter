@@ -1,6 +1,6 @@
 //! The JSON API under `/api/v1/`.
 
-use reqwest::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE, LOCATION, WWW_AUTHENTICATE};
+use reqwest::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, WWW_AUTHENTICATE};
 use reqwest::{Method, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 use shelter::access::Principal;
@@ -8,8 +8,8 @@ use shelter::access::tokens::AccessToken;
 use sqlx::PgPool;
 
 use crate::common::{
-    ADMIN, TestServer, client, grant, image_in, index, namespace, push, robot, root_namespace,
-    sha256, sweep, token,
+    ADMIN, TestServer, client, dev_config, grant, image_in, index, namespace, push, robot,
+    root_namespace, sha256, sweep, token,
 };
 
 const PASSWORD: &str = "dev-admin-password";
@@ -1692,4 +1692,29 @@ async fn notes_the_use_of_a_token_that_a_request_carries(db: PgPool) {
     let request = request.basic_auth("ci", Some(secret.expose()));
     assert_eq!(status(request, None).await, StatusCode::OK);
     assert!(!uses.has_unrecorded());
+}
+
+#[sqlx::test(migrations = false)]
+async fn says_what_the_ui_shows_on_every_page(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let ui = ok(request(&server, Method::GET, "/ui"), None, StatusCode::OK).await;
+    assert_eq!(ui, json!({"banner": null}));
+    drop(server);
+
+    let banner = "A demo: https://registry.example.com/docs\n\nSign in as demo.";
+    let mut config = dev_config(&db);
+    config.ui.banner = Some(banner.to_owned());
+    let server = TestServer::start_with(config).await;
+    let get = || request(&server, Method::GET, "/ui");
+    for (case, request) in [
+        ("anonymous", get()),
+        ("over", get().header(COOKIE, "shelter-session=over")),
+        ("wrong password", get().basic_auth(ADMIN, Some("wrong"))),
+        ("admin", as_admin(&server, Method::GET, "/ui")),
+    ] {
+        let ui = ok(request, None, StatusCode::OK).await;
+        assert_eq!(ui, json!({"banner": banner}), "{case}");
+    }
+    let response = request(&server, Method::POST, "/ui").send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
 }

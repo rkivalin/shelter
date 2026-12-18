@@ -23,6 +23,12 @@ export interface Session {
 	principal: Principal | null;
 }
 
+/** What the configuration of shelter says the UI shows. */
+export interface Ui {
+	/** The text at the top of every page, if there is one. */
+	banner: string | null;
+}
+
 export interface Namespace {
 	id: number;
 	prefix: string;

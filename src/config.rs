@@ -80,6 +80,8 @@ pub struct Config {
     pub storage: Storage,
     /// How clients authenticate.
     pub auth: Auth,
+    /// What the web UI shows.
+    pub ui: Ui,
 }
 
 /// The `[database]` section.
@@ -137,6 +139,15 @@ pub struct Oidc {
     /// The email address of the user who becomes a global admin by signing
     /// in.
     pub bootstrap_admin: Option<String>,
+}
+
+/// The `[ui]` section.
+#[derive(Debug)]
+pub struct Ui {
+    /// The text that the UI shows at the top of every page, if there is
+    /// one: plain text, without white space at its ends, which may have
+    /// line breaks.
+    pub banner: Option<String>,
 }
 
 /// An S3 access key.
@@ -253,6 +264,9 @@ impl Config {
                 part_size: file.storage.part_size,
             },
             auth,
+            ui: Ui {
+                banner: file.ui.banner,
+            },
         })
     }
 }
@@ -349,6 +363,8 @@ struct ConfigFile {
     database: DatabaseSection,
     storage: StorageSection,
     auth: AuthSection,
+    #[serde(default)]
+    ui: UiSection,
 }
 
 #[derive(Deserialize)]
@@ -389,6 +405,13 @@ struct OidcSection {
     credentials_file: PathBuf,
     #[serde(default, deserialize_with = "some_non_empty")]
     bootstrap_admin: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct UiSection {
+    #[serde(default, deserialize_with = "some_text")]
+    banner: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -464,6 +487,16 @@ fn issuer<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error
 
 fn some_non_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     non_empty(deserializer).map(Some)
+}
+
+/// Text with more than white space in it, which is left out at its ends.
+fn some_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(de::Error::custom("expected some text"));
+    }
+    Ok(Some(text.to_owned()))
 }
 
 fn non_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
@@ -615,6 +648,7 @@ mod tests {
         assert!(config.auth.previous_secret.is_none());
         assert!(config.auth.principals_file.is_none());
         assert!(config.auth.oidc.is_none());
+        assert!(config.ui.banner.is_none());
     }
 
     #[test]
@@ -677,6 +711,7 @@ mod tests {
         assert!(every.auth.previous_secret.is_some());
         assert!(every.auth.principals_file.is_some());
         assert!(every.auth.oidc.is_some());
+        assert!(every.ui.banner.is_some());
 
         let defaults = load(&dir(example)).unwrap();
         assert_eq!(every.proxy_protocol, defaults.proxy_protocol);
@@ -1005,6 +1040,34 @@ mod tests {
             let error = format!("{:#}", oidc(OIDC, credentials).unwrap_err());
             assert!(error.contains("oidc-credentials.json"), "{error}");
             assert!(!error.contains("oidc-secret"), "{error}");
+        }
+    }
+
+    #[test]
+    fn reads_the_banner_of_the_ui() {
+        let banner = |section: &str| {
+            let config = format!("{CONFIG}[ui]\n{section}\n");
+            load(&dir(&config)).map(|config| config.ui.banner)
+        };
+        assert_eq!(banner("").unwrap(), None);
+        assert_eq!(
+            banner("banner = \"  Read-only until 11:00 UTC. \"").unwrap(),
+            Some("Read-only until 11:00 UTC.".to_owned())
+        );
+        let lines =
+            "banner = \"\"\"\nA demo: https://registry.example.com\n\nSign in as demo.\n\"\"\"";
+        assert_eq!(
+            banner(lines).unwrap(),
+            Some("A demo: https://registry.example.com\n\nSign in as demo.".to_owned())
+        );
+        for section in [
+            "banner = \"\"",
+            "banner = \" \\n \"",
+            "banner = 1",
+            "banner = [\"a\"]",
+            "title = \"shelter\"",
+        ] {
+            assert!(banner(section).is_err(), "{section}");
         }
     }
 

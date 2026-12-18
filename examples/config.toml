@@ -110,3 +110,9 @@ secret_file = "secret"
 # issuer = "https://auth.example.com"
 # credentials_file = "oidc-credentials.json"
 # bootstrap_admin = "admin@example.com"
+
+# A short text that the web UI shows at the top of every page, such as a
+# notice of maintenance. It is plain text, in which a URL becomes a link and
+# a line break starts a new line.
+# [ui]
+# banner = "Read-only on Saturday from 10:00 to 11:00 UTC, for maintenance."

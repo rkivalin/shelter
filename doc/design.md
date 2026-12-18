@@ -1025,6 +1025,15 @@ public, as an anonymous pull gets it. Pages:
   retention made one after another by the rules of one namespace show as
   one entry, which opens to the list of them.
 
+Every page, signed in or not, shows the banner of the configuration at its
+top, if it has one (§10): a notice of maintenance, or what a demo is and
+how to sign in to it. It is plain text, set by whoever runs the registry,
+and the UI renders it as text: an `http` or `https` URL in it is a link,
+and a line break starts a new line. Nothing else in it is markup, so the
+banner can't run a script or bring a style that the content security
+policy would refuse. Like the rest of the configuration, it changes with
+a restart.
+
 Everything the UI does goes through `/api/v1`, which is also the automation
 surface. A browser authenticates with the session cookie, and CSRF protection
 is `SameSite` cookies plus a required custom header on mutating requests:
@@ -1069,6 +1078,7 @@ The API speaks JSON and names what it manages by id:
 | `repositories/{name}`, `…/-/tags`      | read a repository, and list its tags newest first or by name (`sort=name`) |
 | `…/-/manifests/{reference}`, `…/-/manifests/{reference}/config` | read a manifest by tag or digest, and the config of an image |
 | `events`                               | list the history that the caller may see, the most recent first, of one `repository` or of one `type`: `pushes`, `deletions`, `retention` or `changes` |
+| `ui`                                   | read the banner of the configuration, `{"banner": "…"}` or `{"banner": null}`, which takes no credentials |
 
 - A global admin may do all of it. The admin of a namespace sets its
   visibility, edits its grants and its retention rules, and lists the
@@ -1155,6 +1165,9 @@ principals_file = "principals.toml"                # optional, §7.1
 issuer = "https://auth.example.com"
 credentials_file = "oidc-credentials.json"
 bootstrap_admin = "admin@example.com"              # optional, §7.1
+
+[ui]
+banner = "Read-only on Saturday from 10:00 UTC"    # optional, §9
 ```
 
 shelter reads `/etc/shelter/config.toml`, or the file that `--config` names.

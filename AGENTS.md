@@ -35,10 +35,10 @@ metric or what a command does, changes it in the same commit too.
   users that sign in through it and the sessions of the UI in `access/`.
   `token.rs` serves that token service at `/token`. `web.rs` serves the
   JSON API under `/api/v1/`, which manages namespaces, grants, retention
-  rules, principals and access tokens and reads the repositories and the
-  history for the UI, with a file for each of them in `web/`, and the
-  sign-in of the UI under `/auth/`. `ui.rs` serves the UI on every path
-  that the APIs leave. `hash.rs`
+  rules, principals and access tokens and reads the repositories, the
+  history and the banner of the configuration for the UI, with a file for
+  each of them in `web/`, and the sign-in of the UI under `/auth/`.
+  `ui.rs` serves the UI on every path that the APIs leave. `hash.rs`
   computes a digest over several requests. `storage.rs` reads, writes and
   lists the objects in the bucket, `retention.rs` has the retention rules
   of a namespace and deletes the tags and the manifests that they don't

@@ -1,7 +1,8 @@
 //! The JSON API under `/api/v1/`, which the UI and automation manage the
 //! registry with: its namespaces with their grants and retention rules,
 //! its principals and their access tokens. The UI reads the repositories
-//! and the history of the registry there too. With it comes `/auth/`,
+//! and the history of the registry there too, and the banner that the
+//! configuration gives it. With it comes `/auth/`,
 //! where a browser signs in to the UI and out of it.
 //!
 //! A request carries the credentials of a principal, or the cookie of a
@@ -33,6 +34,7 @@ mod principals;
 mod repositories;
 mod retention;
 mod tokens;
+mod ui;
 
 use axum::Router;
 use axum::http::header::CACHE_CONTROL;
@@ -94,7 +96,8 @@ pub fn router() -> Router<AppState> {
             delete(tokens::delete),
         )
         .route("/repositories", get(repositories::list))
-        .route("/repositories/{*path}", get(repositories::read));
+        .route("/repositories/{*path}", get(repositories::read))
+        .route("/ui", get(ui::read));
     Router::new()
         .nest("/api", complete(Router::new().nest("/v1", v1)))
         .nest("/auth", complete(auth::router()))

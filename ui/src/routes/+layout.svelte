@@ -3,12 +3,15 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, signInPath } from '#lib/api.js';
+	import { bannerLines } from '#lib/banner.js';
 	import { sentence } from '#lib/format.js';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
 
 	let failed = $state<string | null>(null);
+
+	let banner = $derived(data.banner === null ? null : bannerLines(data.banner));
 
 	let sections = $derived([
 		{ path: '/', label: 'Repositories', shown: true },
@@ -39,6 +42,18 @@
 </script>
 
 <header>
+	{#if banner}
+		<aside class="banner" aria-label="Notice">
+			<p>
+				{#each banner as line, index (index)}
+					{#if index > 0}<br />{/if}
+					{#each line as piece, at (at)}
+						{#if piece.href}<a href={piece.href}>{piece.text}</a>{:else}{piece.text}{/if}
+					{/each}
+				{/each}
+			</p>
+		</aside>
+	{/if}
 	<div class="bar">
 		<div class="start">
 			<a class="brand" href="/">shelter</a>
@@ -83,11 +98,28 @@
 	}
 
 	.bar,
+	.banner p,
 	main {
 		width: 100%;
 		max-width: 76rem;
 		margin: 0 auto;
 		padding: 0 1.25rem;
+	}
+
+	.banner {
+		background: var(--accent);
+		color: var(--accent-text);
+	}
+
+	.banner p {
+		padding-top: 0.5rem;
+		padding-bottom: 0.5rem;
+		overflow-wrap: anywhere;
+	}
+
+	.banner a {
+		color: inherit;
+		text-decoration: underline;
 	}
 
 	.bar {
