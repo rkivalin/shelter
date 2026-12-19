@@ -8,7 +8,7 @@ use bytes::Bytes;
 use futures_util::stream;
 use reqwest::header::{CONNECTION, CONTENT_RANGE, LOCATION, RANGE};
 use reqwest::{Body, Response, StatusCode};
-use shelter::config::Config;
+use shelter::config::{Config, Secret};
 use shelter::storage::{Key, MIN_PART_SIZE};
 use sqlx::PgPool;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -17,8 +17,8 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::common::{
-    TestServer, content, dev_config, dev_store, eventually, failure, fed, held_up, read, sha256,
-    sha512, sweep,
+    TestServer, content, dev_config, dev_store, eventually, failure, fed, held_up, read, sample,
+    sha256, sha512, sweep,
 };
 
 const REPO: &str = "library/app";
@@ -29,6 +29,15 @@ const MIB: usize = 1024 * 1024;
 fn small_parts(db: &PgPool) -> Config {
     let mut config = dev_config(db);
     config.storage.part_size = MIN_PART_SIZE;
+    config
+}
+
+/// The configuration of [`small_parts`] with a secret key that the object
+/// store doesn't know, so that it refuses every write, as a full bucket
+/// does.
+fn refused(db: &PgPool) -> Config {
+    let mut config = small_parts(db);
+    config.storage.credentials.secret_access_key = Secret::new("0".repeat(64));
     config
 }
 
@@ -925,6 +934,61 @@ async fn leaves_no_session_behind_a_post_that_fails_to_bring_its_blob(db: PgPool
 
     assert_eq!(blob(&db, &sha256(&data)).await, None);
     assert!(queue(&db).await.is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn answers_denied_and_ends_the_session_when_the_store_refuses_a_write(db: PgPool) {
+    let server = TestServer::start_with(refused(&db)).await;
+    let denied = (StatusCode::FORBIDDEN, "DENIED".to_owned());
+    let small = content(26, 1000);
+    let large = content(27, 6 * MIB);
+
+    let response = post_blob(&server, REPO, &sha256(&small), small.clone()).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        response.text().await.unwrap(),
+        r#"{"errors":[{"code":"DENIED","message":"the registry's storage refused the upload: it may be full"}]}"#
+    );
+    for data in [&small, &large] {
+        let location = start(&server, REPO).await;
+        let response = patch(&server, &location, data.clone()).await;
+        assert_eq!(failure(response).await, denied);
+        assert_eq!(session(&db, &location).await, None);
+    }
+    let location = start(&server, REPO).await;
+    let response = put(&server, &location, &sha256(&large), large.clone()).await;
+    assert_eq!(failure(response).await, denied);
+    assert_eq!(sessions(&db).await, 0);
+
+    let metrics = server.metrics().await;
+    let refused = sample(&metrics, "shelter_storage_writes_refused_total");
+    assert_eq!(refused, Some(4.0));
+    assert!(queue(&db).await.is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn answers_denied_when_the_store_refuses_to_end_a_session_too(db: PgPool) {
+    let server = TestServer::start_with(small_parts(&db)).await;
+    let refusing = TestServer::start_with(refused(&db)).await;
+    let data = content(28, 6 * MIB);
+    let digest = sha256(&data);
+    let location = start(&server, REPO).await;
+    let response = patch(&server, &location, data.clone()).await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+
+    let response = put(&refusing, &location, &digest, "").await;
+    assert_eq!(
+        failure(response).await,
+        (StatusCode::FORBIDDEN, "DENIED".to_owned())
+    );
+    let stored = session(&db, &location).await.unwrap();
+    assert_eq!(stored.parts, [6 * MIB]);
+    assert!(takes_parts(&stored.multipart.unwrap()).await);
+    assert!(!is_claimed(&db, &location).await);
+
+    let response = put(&server, &location, &digest, "").await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    sweep(&db).await;
 }
 
 #[sqlx::test(migrations = false)]

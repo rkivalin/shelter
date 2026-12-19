@@ -8,7 +8,12 @@ use serde::Serialize;
 use tracing::error;
 
 use crate::access::limits::Exceeded;
-use crate::db;
+use crate::{db, storage};
+
+/// What a client learns when the object store refused to take what it
+/// uploaded. Why the store refused is in the log: its own message can name
+/// the access key of the bucket.
+const STORE_REFUSED: &str = "the registry's storage refused the upload: it may be full";
 
 /// An error code of the Distribution Spec.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,7 +116,9 @@ impl Code {
 /// Any other error turns into one with `?`: a failure of the registry
 /// itself, answered with `500`. Its cause is logged and kept from the
 /// client. A write that a read-only database refused is no failure: it is
-/// answered with `503`.
+/// answered with `503`. Nor is a write that the object store refused,
+/// which may be full: that is answered with `403` and `DENIED`, and its
+/// cause is logged.
 #[derive(Debug)]
 pub struct Error {
     status: StatusCode,
@@ -155,6 +162,12 @@ impl Error {
     pub fn status(&self) -> StatusCode {
         self.status
     }
+
+    /// Whether the request failed because the object store refused a
+    /// write.
+    pub fn refused_by_store(&self) -> bool {
+        self.cause.as_ref().is_some_and(storage::refused_write)
+    }
 }
 
 impl<E: Into<anyhow::Error>> From<E> for Error {
@@ -163,9 +176,14 @@ impl<E: Into<anyhow::Error>> From<E> for Error {
         if db::refused_write(&cause) {
             return Self::new(Code::Unavailable, db::READ_ONLY);
         }
+        let error = if storage::refused_write(&cause) {
+            Self::new(Code::Denied, STORE_REFUSED)
+        } else {
+            Self::new(Code::Unknown, "the registry failed to handle the request")
+        };
         Self {
             cause: Some(cause),
-            ..Self::new(Code::Unknown, "the registry failed to handle the request")
+            ..error
         }
     }
 }

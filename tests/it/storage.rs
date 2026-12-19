@@ -8,7 +8,7 @@ use chrono::Utc;
 use futures_util::TryStreamExt;
 use shelter::config::Secret;
 use shelter::name::Algorithm;
-use shelter::storage::{Key, Listed, MIN_PART_SIZE, Store};
+use shelter::storage::{Key, Listed, MIN_PART_SIZE, Store, refused_write};
 
 use crate::common::{dev_storage, dev_store, read};
 
@@ -188,5 +188,40 @@ async fn fails_without_the_right_credentials() -> Result<()> {
     let key = Key::random();
     let error = store.delete(&key).await.unwrap_err();
     assert_eq!(error.to_string(), format!("deleting object {key}"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn tells_the_writes_that_the_store_refuses_apart() -> Result<()> {
+    let mut storage = dev_storage();
+    storage.credentials.secret_access_key = Secret::new("0".repeat(64));
+    let refusing = Store::new(&storage)?;
+    let store = dev_store();
+    let key = Key::random();
+
+    let error = refusing.put(&key, filled(1, 1)).await.unwrap_err();
+    assert!(refused_write(&error), "{error:#}");
+    let error = refusing.create_multipart(&key).await.unwrap_err();
+    assert!(refused_write(&error), "{error:#}");
+    let upload = store.create_multipart(&key).await?;
+    let error = refusing
+        .put_part(&key, &upload, 1, filled(1, 1))
+        .await
+        .unwrap_err();
+    assert!(refused_write(&error), "{error:#}");
+    let part = store.put_part(&key, &upload, 1, filled(1, 1)).await?;
+    let error = refusing
+        .complete_multipart(&key, &upload, &[part])
+        .await
+        .unwrap_err();
+    assert!(refused_write(&error), "{error:#}");
+
+    let error = read(&refusing, &key, None).await.unwrap_err();
+    assert!(!refused_write(&error), "{error:#}");
+    let error = refusing.abort_multipart(&key, &upload).await.unwrap_err();
+    assert!(!refused_write(&error), "{error:#}");
+    let error = refusing.delete(&key).await.unwrap_err();
+    assert!(!refused_write(&error), "{error:#}");
+    store.abort_multipart(&key, &upload).await?;
     Ok(())
 }

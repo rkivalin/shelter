@@ -162,6 +162,8 @@ pub struct Metrics {
     pub blob_bytes_received: Counter,
     /// The bytes of blobs that were sent to clients.
     pub blob_bytes_sent: Counter,
+    /// The uploads that failed because the object store refused a write.
+    pub storage_refused: Counter,
     /// The passes that applied the retention rules.
     pub retention: Job,
     /// The tags that retention deleted.
@@ -232,6 +234,7 @@ impl Metrics {
             requests: Mutex::default(),
             blob_bytes_received: Counter::default(),
             blob_bytes_sent: Counter::default(),
+            storage_refused: Counter::default(),
             retention: Job::default(),
             retention_tags: Counter::default(),
             retention_manifests: Counter::default(),
@@ -347,6 +350,11 @@ impl Metrics {
                 "shelter_blob_bytes_sent_total",
                 "The bytes of blobs that clients have pulled.",
                 &self.blob_bytes_sent,
+            ),
+            (
+                "shelter_storage_writes_refused_total",
+                "The uploads that failed because the object store refused a write, which it may do when the bucket is full.",
+                &self.storage_refused,
             ),
         ] {
             family(&mut text, name, "counter", help);

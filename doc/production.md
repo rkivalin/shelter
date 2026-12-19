@@ -175,6 +175,15 @@ and doesn't need the bucket to keep versions. The bucket's lifecycle rule
 for incomplete multipart uploads is in [Preparing the
 bucket](install.md#preparing-the-bucket).
 
+A quota on the bucket, where the store has them, bounds what pushes can
+take. When the store refuses a write over it with `403 Forbidden`, as some
+stores do, the push fails with `denied: the registry's storage refused the
+upload: it may be full`, and `shelter_storage_writes_refused_total` counts
+it ([Monitoring](monitoring.md#alerts)). A store that answers otherwise
+fails the push with `500`, and the log says why. Deleting images makes
+room only once garbage collection has deleted their blobs, hours later
+([Garbage collection](retention.md#garbage-collection)).
+
 ## Backups
 
 The database holds everything but the bytes of the blobs: the names of

@@ -17,6 +17,7 @@ use sqlx::PgPool;
 use sqlx::error::ErrorKind;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
+use tracing::warn;
 use url::form_urlencoded;
 use uuid::Uuid;
 
@@ -143,13 +144,11 @@ async fn push(
     let Err(failure) = closed.await else {
         return created(name, digest);
     };
-    let ended = match Session::find(state.db.pool(), name, id).await {
-        Ok(session) => Ok(session.discard(state.db.pool(), &state.store).await?),
-        Err(gone) if gone.code() == Code::BlobUploadUnknown => Ok(()),
-        Err(err) => Err(err),
-    };
+    if failure.refused_by_store() {
+        state.metrics.storage_refused.add(1);
+    }
+    end(state, id).await;
     claim.release(state.db.pool()).await;
-    ended?;
     Err(failure)
 }
 
@@ -219,7 +218,9 @@ pub async fn status(state: &AppState, name: &RepoName, id: &str) -> Result<Respo
 
 /// `PATCH /v2/<name>/blobs/uploads/<id>` adds the body to the session. A
 /// `Content-Range` has to start where the session ends, or the answer is
-/// `416`. Without one, the body is taken as what comes next.
+/// `416`. Without one, the body is taken as what comes next. When the
+/// object store refuses to take the bytes, the answer is `DENIED` and the
+/// session is gone.
 pub async fn append(
     state: &AppState,
     name: &RepoName,
@@ -237,6 +238,9 @@ pub async fn append(
         Ok(session.size())
     };
     let appended: Result<u64, Error> = appended.await;
+    if let Err(failure) = &appended {
+        end_if_refused(state, id, failure).await;
+    }
     claim.release(state.db.pool()).await;
     Ok((StatusCode::ACCEPTED, progress(name, id, appended?)?).into_response())
 }
@@ -244,6 +248,8 @@ pub async fn append(
 /// `PUT /v2/<name>/blobs/uploads/<id>?digest=<digest>` adds the body, if
 /// there is one, and makes the blob of the session. The blob has to have
 /// the digest, or the answer is `DIGEST_INVALID` and the session is gone.
+/// So is the session when the object store refuses to take the blob, and
+/// the answer is `DENIED`.
 pub async fn finish(
     state: &AppState,
     name: &RepoName,
@@ -265,6 +271,7 @@ pub async fn finish(
     let Err(failure) = closed.await else {
         return created(name, &digest);
     };
+    end_if_refused(state, id, &failure).await;
     claim.release(state.db.pool()).await;
     Err(failure)
 }
@@ -290,6 +297,35 @@ pub async fn cancel(state: &AppState, name: &RepoName, id: &str) -> Result<Respo
 /// names no session.
 fn parse_id(id: &str) -> Result<Uuid, Error> {
     Uuid::try_parse(id).map_err(|_| claim::unknown())
+}
+
+/// Ends session `id` after its request failed with `failure`, if that is
+/// because the object store refused a write, and counts the refusal. A
+/// client starts the blob over after a failure, and a store that refused to
+/// complete a multipart upload may have dropped the upload.
+async fn end_if_refused(state: &AppState, id: Uuid, failure: &Error) {
+    if failure.refused_by_store() {
+        state.metrics.storage_refused.add(1);
+        end(state, id).await;
+    }
+}
+
+/// Ends session `id` and discards what it has taken, if it is still there.
+/// A session that can't be ended now is left to the janitor.
+async fn end(state: &AppState, id: Uuid) {
+    let ended = async {
+        if let Some(session) = Session::get(state.db.pool(), id).await? {
+            session.discard(state.db.pool(), &state.store).await?;
+        }
+        anyhow::Ok(())
+    };
+    if let Err(err) = ended.await {
+        warn!(
+            cause = format!("{err:#}"),
+            upload = %id,
+            "couldn't end an upload session after its request failed"
+        );
+    }
 }
 
 async fn take_claim(state: &AppState, name: &RepoName, id: Uuid) -> Result<Claim, Error> {

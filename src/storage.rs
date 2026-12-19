@@ -1,5 +1,6 @@
 //! The object store: the bucket that holds the bytes of the blobs.
 
+use std::error::Error as StdError;
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
@@ -66,6 +67,40 @@ impl fmt::Display for Key {
     }
 }
 
+/// A write that the object store refused: it answered `403 Forbidden`. That
+/// is how some stores refuse a write that would take the bucket over its
+/// quota, and how S3 refuses credentials that may not write.
+#[derive(Debug)]
+struct Refused(object_store::Error);
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the object store refused it")
+    }
+}
+
+impl StdError for Refused {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        Some(&self.0)
+    }
+}
+
+/// Whether `err` is the failure of a write that the object store refused:
+/// of an object, a part, or the start or the completion of a multipart
+/// upload.
+pub fn refused_write(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| cause.is::<Refused>())
+}
+
+/// The error of a write that failed, which tells a refusal of the store
+/// apart.
+fn write_error(err: object_store::Error) -> anyhow::Error {
+    match err {
+        object_store::Error::PermissionDenied { .. } => anyhow::Error::new(Refused(err)),
+        err => anyhow!(err),
+    }
+}
+
 /// An object of the bucket, as a listing has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
@@ -126,6 +161,7 @@ impl Store {
         self.backend
             .put(&key.0, data.into())
             .await
+            .map_err(write_error)
             .with_context(|| format!("writing object {key}"))?;
         Ok(())
     }
@@ -190,6 +226,7 @@ impl Store {
         self.backend
             .create_multipart(&key.0)
             .await
+            .map_err(write_error)
             .with_context(|| format!("starting a multipart upload of {key}"))
     }
 
@@ -211,6 +248,7 @@ impl Store {
             .backend
             .put_part(&key.0, &upload.to_owned(), number as usize - 1, data.into())
             .await
+            .map_err(write_error)
             .with_context(|| format!("uploading part {number} of {key}"))?;
         Ok(Part {
             number,
@@ -235,6 +273,7 @@ impl Store {
         self.backend
             .complete_multipart(&key.0, &upload.to_owned(), ids)
             .await
+            .map_err(write_error)
             .with_context(completing)?;
         Ok(())
     }
@@ -533,6 +572,27 @@ mod tests {
         );
         assert!(read(&store, &key, None).await.is_err());
         Ok(())
+    }
+
+    #[test]
+    fn tells_a_write_that_the_store_refused_apart() {
+        let denied = object_store::Error::PermissionDenied {
+            path: UUID.to_owned(),
+            source: "403 Forbidden".into(),
+        };
+        let error = write_error(denied).context("writing object");
+        assert!(refused_write(&error));
+        assert!(format!("{error:#}").starts_with(
+            "writing object: the object store refused it: The operation lacked the necessary privileges"
+        ));
+
+        let missing = object_store::Error::NotFound {
+            path: UUID.to_owned(),
+            source: "404 Not Found".into(),
+        };
+        let error = write_error(missing).context("writing object");
+        assert!(!refused_write(&error));
+        assert!(!refused_write(&anyhow!("connection refused")));
     }
 
     #[test]

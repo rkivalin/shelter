@@ -36,6 +36,7 @@ ones to watch:
 | `shelter_http_requests_total{endpoint,method,status}` | requests answered, by the path with its parameters named, such as `/v2/{name}/blobs/{digest}` |
 | `shelter_http_request_duration_seconds{endpoint,method}` | a histogram of how long requests took until their answer began |
 | `shelter_blob_bytes_received_total`, `shelter_blob_bytes_sent_total` | bytes of blobs pushed and pulled |
+| `shelter_storage_writes_refused_total` | uploads that failed because the bucket refused a write: it may be full |
 | `shelter_rate_limited_requests_total{limit}` | requests refused for a limit: `source_failures`, `name_failures` or `anonymous` |
 | `shelter_upload_slots`, `shelter_upload_slots_in_use` | `max_concurrent_uploads`, and the uploads that hold a slot now |
 | `shelter_database_up`, `shelter_database_read_only` | whether the database in use answers, and whether it refuses writes |
@@ -96,12 +97,16 @@ Rules worth having, in PromQL:
 | Objects aren't deleted | `time() - shelter_job_last_success_timestamp_seconds{shelter_job="deletions"} > 15 * 60`, or `min_over_time(shelter_deletion_queue_length[6h]) > 0` |
 | The scrub doesn't succeed | `time() - shelter_job_last_success_timestamp_seconds{shelter_job="scrub"} > 26 * 3600` |
 | Uploads wait for a slot | `shelter_upload_slots_in_use >= shelter_upload_slots`, for 10 minutes |
+| The bucket refuses writes | `sum(increase(shelter_storage_writes_refused_total[10m])) > 0` |
 | Requests fail | `sum(rate(shelter_http_requests_total{status=~"5.."}[5m])) / sum(rate(shelter_http_requests_total[5m])) > 0.01` |
 | Pulls are slow | `histogram_quantile(0.99, sum by (le) (rate(shelter_http_request_duration_seconds_bucket{endpoint="/v2/{name}/manifests/{reference}",method="GET"}[5m]))) > 1` |
 
 While the database is read-only, the jobs wait and their last success
 stops moving, so their alerts follow the one of the database. Leave
-uploads out of a latency alert: their time is that of the client.
+uploads out of a latency alert: their time is that of the client. A push
+that the bucket refuses is answered with `403`, so that the client shows
+why and doesn't try again: the alert on failing requests doesn't see it,
+and the one on refused writes does.
 
 ## Logs
 
@@ -157,6 +162,12 @@ It logs why as an error, and exits:
   denied, or `unauthorized`: no namespace takes the name of the repository,
   or the principal has no grant in it that allows pushing. Even a global
   admin can't push to a name that no namespace takes.
+- **`denied: the registry's storage refused the upload: it may be full`**:
+  the bucket refused to take a blob with `403 Forbidden`, as some stores do
+  when the bucket is over its quota, and as S3 does when the access key may
+  not write. The log says why the store refused, at `error`, in the `cause`
+  of `the request failed`. The upload is gone, and the client has to push
+  again once the bucket takes it.
 - **`docker login` fails**: a user logs in with its email address as the
   name and an access token as the password, not the password of its
   account at the OIDC provider.

@@ -300,6 +300,15 @@ Details that clients actually depend on:
   codes (`BLOB_UNKNOWN`, `DIGEST_INVALID`, `NAME_UNKNOWN`, `DENIED`, …). A
   failure of shelter itself is a `500` with `UNKNOWN`, the reference
   implementation's code for it, because the spec has none.
+- A write that the object store refuses with `403` is answered with `403`
+  and `DENIED`: the registry's storage refused the upload, and may be full.
+  Some stores refuse a write that would take a bucket over its quota that
+  way, and registries with quotas answer a push over one with `DENIED`
+  too. docker then shows the message and gives up, where it tries a `500`
+  five times, sending the blob each time. S3 answers a key that may not
+  write with the same `403`, so the message only says that the storage may
+  be full. The store's own message, which can name the access key, goes to
+  the log. The upload session ends with the request (§5.3).
 - Repository names follow the spec grammar. The registry's host, a `/` and
   the name together must fit in 255 characters, the limit many clients
   impose. The host is that of `external_url`, with its port when it has one.
@@ -437,6 +446,12 @@ offset is always true. A request doesn't stop where its client goes away:
 what it has written to the store, it still records. After a failed request,
 `GET` on the session reports where to resume. Most clients start the blob
 over instead, which also works.
+
+A write that the store refused (§4) ends the session, whichever request
+made it: the client starts over, and a store that refused to complete a
+multipart upload may have dropped the upload, which no request could
+complete again. A session that can't be ended then is left to the janitor
+(§5.5).
 
 Whatever became of a claim, a request changes the row only while the offset
 is the one it read. Two requests can't both add to a session: the one that
@@ -1315,6 +1330,7 @@ Each instance counts for itself and starts from zero.
 | `shelter_http_requests_total{endpoint,method,status}` | requests answered. `endpoint` is the path with its parameters named, such as `/v2/{name}/blobs/{digest}`, or `unmatched` |
 | `shelter_http_request_duration_seconds{endpoint,method}` | a histogram of how long requests took until the head of their answer, in buckets from 5 ms to 60 seconds. The body of an answer, such as a blob that is pulled, is not in that time; the body of a request that is read before the answer, such as the bytes of an upload, is |
 | `shelter_blob_bytes_received_total`, `shelter_blob_bytes_sent_total` | bytes of blobs pushed and pulled |
+| `shelter_storage_writes_refused_total` | uploads that failed because the object store refused a write, as it does when the bucket is full (§4). They are answered with `403`, which an alert on `5xx` answers doesn't see |
 | `shelter_rate_limited_requests_total{limit}` | requests refused for a limit (§7.4): `source_failures`, `name_failures` or `anonymous` |
 | `shelter_upload_slots`, `shelter_upload_slots_in_use` | `max_concurrent_uploads` (§5.4), and the requests that bring bytes of a blob right now |
 | `shelter_upload_sessions`, `shelter_deletion_queue_length` | rows in the database, read when the metrics are |
