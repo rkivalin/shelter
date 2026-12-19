@@ -25,6 +25,21 @@ permissions, visibility and retention are set per namespace in a web UI.
   balancer, with one database and one bucket.
 - **Metrics.** Prometheus metrics and a sample Grafana dashboard.
 
+## Try it
+
+A demo runs at <https://shelter-demo.shl.dev>. Sign in as `demo` with the
+password `demo`, in a browser or with a client, and push what you like:
+whatever you make there is deleted once it is an hour old. The samples
+stay, and anyone may pull those under `library/`. Everyone shares the
+demo, so its requests, bandwidth and storage are limited.
+
+```sh
+printf demo | docker login shelter-demo.shl.dev --username demo --password-stdin
+docker pull shelter-demo.shl.dev/library/hello-world
+docker tag shelter-demo.shl.dev/library/hello-world shelter-demo.shl.dev/try/hello-world
+docker push shelter-demo.shl.dev/try/hello-world
+```
+
 ## Getting shelter
 
 Each [release](https://github.com/rkivalin/shelter/releases) has `.deb`
