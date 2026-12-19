@@ -541,11 +541,28 @@ S3 endpoint reachable by clients.
   when it starts, so a registry starts and serves without its provider. It
   proves itself to the token endpoint with its secret, as Basic credentials
   or, where the document names only that way, in the form. The ID token
-  comes straight from that endpoint, over a connection that shelter made:
-  its issuer, audience, expiry and nonce are checked and its signature is
-  not, which OpenID Connect Core (§3.1.3.7) allows a client in that
-  position. An address that the token lacks is asked of the userinfo
-  endpoint.
+  comes straight from that endpoint, over a connection that shelter made,
+  which OpenID Connect Core (§3.1.3.7) lets a client trust in place of the
+  signature. shelter checks the signature all the same, so that a
+  connection it can't trust, to an `http` issuer or through a proxy that
+  ends TLS, can't name a user. Then it checks the issuer, audience,
+  expiry and nonce.
+- The keys come from the `jwks_uri` of the discovery document, never from
+  the token. They are kept for an hour, like the document, and read again
+  for a token signed with a key that they lack, as after a rotation, at
+  most once in 30 seconds. The type of the key decides the algorithms
+  that may have signed with it, and the `alg` and `kid` of the key, where
+  it names them, have to be those of the token: RSA with RS256, RS384,
+  RS512, PS256, PS384 or PS512 and 2048 bits at least, ECDSA with ES256,
+  ES384 or ES512 on its curve, Ed25519 with EdDSA. Each costs a line, and
+  providers differ in their defaults. `none` is refused, and so are the
+  HMAC algorithms that OpenID Connect allows with the client secret as
+  the key: the secret travels on the connection that the check is there
+  not to trust.
+- An address that the token lacks is asked of the userinfo endpoint. Its
+  answer is plain JSON, as signing it takes a setting of the client that
+  not every provider has, so such an address rests on the connection,
+  which an `https` issuer protects.
 - A sign-in opens a session, a row in `sessions`, and the cookie
   (`HttpOnly; Secure; SameSite=Lax`) carries a random id that is stored
   hashed. A session lasts 7 days and nothing extends it, so a request

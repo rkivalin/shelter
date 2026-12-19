@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response as Answer};
@@ -629,7 +631,9 @@ async fn knows_a_session_on_a_standby_and_opens_none_there(db: PgPool) {
 /// A stand-in for an OIDC provider. It issues an ID token for each code
 /// that a test has it [grant](Self::grant), to the client with
 /// [`CLIENT_ID`] and [`CLIENT_SECRET`] that brings the code back from
-/// [`CALLBACK`] with the verifier of its challenge.
+/// [`CALLBACK`] with the verifier of its challenge. It signs the token
+/// with a key that it publishes, `key-1`, unless a test has it
+/// [sign with](Self::sign_with) another.
 struct Idp {
     issuer: String,
     shared: Arc<Shared>,
@@ -646,6 +650,54 @@ struct Shared {
     grants: Mutex<HashMap<String, Grant>>,
     /// What the userinfo endpoint says, by access token.
     users: Mutex<HashMap<String, Value>>,
+    /// The key that ID tokens are signed with, if they are signed.
+    signer: Mutex<Option<SigningKey>>,
+    /// The keys that the provider publishes.
+    published: Mutex<Vec<SigningKey>>,
+    /// How many times the keys were read.
+    key_reads: AtomicU32,
+}
+
+/// A key that the provider signs ID tokens with, with ES256.
+#[derive(Clone)]
+struct SigningKey {
+    id: String,
+    pair: Arc<EcdsaKeyPair>,
+}
+
+impl SigningKey {
+    /// A new key named `id`.
+    fn new(id: &str) -> Self {
+        let pair = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_FIXED_SIGNING).unwrap();
+        Self {
+            id: id.to_owned(),
+            pair: Arc::new(pair),
+        }
+    }
+
+    /// The public part of the key, as a JWK.
+    fn jwk(&self) -> Value {
+        let point = self.pair.public_key().as_ref();
+        json!({
+            "kty": "EC",
+            "crv": "P-256",
+            "kid": self.id,
+            "use": "sig",
+            "alg": "ES256",
+            "x": URL_SAFE_NO_PAD.encode(&point[1..33]),
+            "y": URL_SAFE_NO_PAD.encode(&point[33..]),
+        })
+    }
+
+    /// `claims` as a JWT that the key signed.
+    fn sign(&self, claims: &Value) -> String {
+        let header = json!({"alg": "ES256", "typ": "JWT", "kid": self.id});
+        let part = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
+        let signed = format!("{}.{}", part(&header), part(claims));
+        let signature = self.pair.sign(&SystemRandom::new(), signed.as_bytes());
+        let signature = URL_SAFE_NO_PAD.encode(signature.unwrap());
+        format!("{signed}.{signature}")
+    }
 }
 
 struct Grant {
@@ -660,10 +712,14 @@ impl Idp {
         let issuer = format!("http://{}", listener.local_addr().unwrap());
         let shared = Arc::new(Shared::default());
         *shared.issuer.lock().unwrap() = issuer.clone();
+        let key = SigningKey::new("key-1");
+        *shared.published.lock().unwrap() = vec![key.clone()];
+        *shared.signer.lock().unwrap() = Some(key);
         let router = Router::new()
             .route("/.well-known/openid-configuration", get(discovery))
             .route("/token", post(tokens))
             .route("/userinfo", get(userinfo))
+            .route("/keys", get(keys))
             .with_state(Arc::clone(&shared));
         let serving = tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
@@ -724,6 +780,27 @@ impl Idp {
             .unwrap()
             .insert(code.clone(), grant);
         code
+    }
+
+    /// The key that the provider signs ID tokens with.
+    fn signer(&self) -> SigningKey {
+        self.shared.signer.lock().unwrap().clone().unwrap()
+    }
+
+    /// Has the provider sign ID tokens with `key`, or leave them unsigned.
+    fn sign_with(&self, key: Option<&SigningKey>) {
+        *self.shared.signer.lock().unwrap() = key.cloned();
+    }
+
+    /// Has the provider publish `keys`, and no others.
+    fn publish(&self, keys: &[&SigningKey]) {
+        let keys = keys.iter().map(|&key| key.clone()).collect();
+        *self.shared.published.lock().unwrap() = keys;
+    }
+
+    /// How many times the keys of the provider were read.
+    fn key_reads(&self) -> u32 {
+        self.shared.key_reads.load(Ordering::Relaxed)
     }
 }
 
@@ -788,13 +865,15 @@ async fn tokens(State(shared): State<Arc<Shared>>, headers: HeaderMap, body: Str
     if !granted {
         return invalid("invalid_grant");
     }
-    let part = |text: String| URL_SAFE_NO_PAD.encode(text);
-    let header = part(r#"{"alg":"RS256","kid":"1"}"#.to_owned());
-    let id_token = format!(
-        "{header}.{}.{}",
-        part(grant.claims.to_string()),
-        part("signature".to_owned())
-    );
+    let signer = shared.signer.lock().unwrap().clone();
+    let id_token = match signer {
+        Some(key) => key.sign(&grant.claims),
+        None => {
+            let part = |text: String| URL_SAFE_NO_PAD.encode(text);
+            let header = part(r#"{"alg":"none"}"#.to_owned());
+            format!("{header}.{}.", part(grant.claims.to_string()))
+        }
+    };
     let access_token = format!("access-{code}");
     if let Some(userinfo) = grant.userinfo {
         let mut users = shared.users.lock().unwrap();
@@ -807,6 +886,14 @@ async fn tokens(State(shared): State<Arc<Shared>>, headers: HeaderMap, body: Str
         "id_token": id_token,
     });
     Json(body).into_response()
+}
+
+async fn keys(State(shared): State<Arc<Shared>>) -> Json<Value> {
+    shared.key_reads.fetch_add(1, Ordering::Relaxed);
+    let published = shared.published.lock().unwrap();
+    let mut keys: Vec<Value> = published.iter().map(SigningKey::jwk).collect();
+    keys.push(json!({"kty": "oct", "kid": "key-1", "use": "enc", "k": "c2VjcmV0"}));
+    Json(json!({"keys": keys}))
 }
 
 async fn userinfo(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Answer {
@@ -1224,6 +1311,64 @@ async fn refuses_what_the_provider_should_not_answer(db: PgPool) {
 
     let response = sign_in(&mut browser, &idp, ada()).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrations = false)]
+async fn takes_an_id_token_that_a_key_of_the_provider_signed(db: PgPool) {
+    let idp = Idp::start().await;
+    let server = TestServer::start_with(idp.config(&db, None)).await;
+    let ada = || user("user-1", "ada@example.com", true);
+    let mut browser = Browser::at(&server);
+    let response = sign_in(&mut browser, &idp, ada()).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(idp.key_reads(), 1);
+
+    let published = idp.signer();
+    for (signer, key_reads) in [
+        (Some(SigningKey::new("key-1")), 1),
+        (None, 1),
+        (Some(SigningKey::new("key-2")), 2),
+    ] {
+        idp.sign_with(signer.as_ref());
+        let mut other = Browser::at(&server);
+        let response = sign_in(&mut other, &idp, user("user-2", "eve@example.com", true)).await;
+        assert_eq!(failure(&response), "provider");
+        assert!(other.cookies.is_empty());
+        assert_eq!(idp.key_reads(), key_reads);
+    }
+    assert_eq!(changes(&db).await.len(), 1);
+
+    idp.sign_with(Some(&published));
+    let response = sign_in(&mut browser, &idp, ada()).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(browser.name().await.as_deref(), Some("ada@example.com"));
+    assert_eq!(idp.key_reads(), 2);
+}
+
+#[sqlx::test(migrations = false)]
+async fn reads_the_keys_again_after_the_provider_rotated_them(db: PgPool) {
+    let idp = Idp::start().await;
+    let server = TestServer::start_with(idp.config(&db, None)).await;
+    let mut browser = Browser::at(&server);
+    let ada = || user("user-1", "ada@example.com", true);
+    sign_in(&mut browser, &idp, ada()).await;
+    assert_eq!(idp.key_reads(), 1);
+
+    let rotated = SigningKey::new("key-2");
+    let old = idp.signer();
+    idp.publish(&[&rotated]);
+    idp.sign_with(Some(&rotated));
+    for _ in 0..2 {
+        let response = sign_in(&mut browser, &idp, ada()).await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(idp.key_reads(), 2);
+    }
+
+    idp.publish(&[&old, &rotated]);
+    idp.sign_with(Some(&old));
+    let response = sign_in(&mut browser, &idp, ada()).await;
+    assert_eq!(failure(&response), "provider");
+    assert_eq!(idp.key_reads(), 2);
 }
 
 #[sqlx::test(migrations = false)]

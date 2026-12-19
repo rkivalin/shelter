@@ -204,7 +204,7 @@ as it should`, at `warn`, with the `cause`.
 | `expired` | The sign-in began in another browser, or more than 10 minutes ago. |
 | `mismatch` | The provider answered for another sign-in than this one. |
 | `refused` | The provider refused the sign-in, as its `error` and `description` in the log say: a user it denied, or a scope it doesn't allow. |
-| `provider` | The provider couldn't be reached, or its answer couldn't be used: a wrong `issuer`, a wrong client secret, an ID token for another client. |
+| `provider` | The provider couldn't be reached, or its answer couldn't be used: a wrong `issuer`, a wrong client secret, an ID token for another client, or one signed with the client secret or with a key that the provider doesn't publish. |
 | `no-email` | The provider names no email address for the account. |
 | `disabled` | The user is disabled in the registry. |
 | `name-taken` | Another principal has the email address of the account as its name. |

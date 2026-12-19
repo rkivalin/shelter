@@ -54,7 +54,11 @@ as a confidential client (one with a secret) that:
 - asks for the scopes `openid` and `email`;
 - authenticates with its secret, as Basic credentials
   (`client_secret_basic`), or in the form (`client_secret_post`) where the
-  provider takes only that.
+  provider takes only that;
+- gets ID tokens signed with a key that the provider publishes: with RSA
+  (`RS256`, the default of most providers, `RS384`, `RS512`, `PS256`,
+  `PS384`, `PS512`), with ECDSA (`ES256`, `ES384`, `ES512`) or with
+  Ed25519 (`EdDSA`), not with the client secret (`HS256` and the like).
 
 Then name the provider in the configuration, and put the client's
 credentials in a file of their own:
@@ -76,16 +80,19 @@ spelled as the provider spells it, down to a slash at its end.
 
 - shelter reads the discovery document of the provider when someone signs
   in, not when it starts, so the registry starts and serves pulls while the
-  provider is away. It keeps the document for an hour.
+  provider is away. It keeps the document, and the keys that the provider
+  publishes at the `jwks_uri` that the document names, for an hour. An ID
+  token signed with a key that shelter doesn't have yet, as after the
+  provider rotated its keys, has it read the keys again, though not twice
+  within 30 seconds.
 - A user needs an email address. The provider names it in the ID token or
   in its answer to the userinfo endpoint. An account without one can't
   sign in, and neither can one whose address another principal has as its
   name: an admin deletes one of the two.
-- shelter checks the issuer, the audience, the expiry and the nonce of the
-  ID token, and not its signature. It gets the token straight from the
-  token endpoint of the provider, on a connection that it made itself,
-  which OpenID Connect allows a client to trust; an `https` issuer keeps
-  that connection private.
+- shelter checks the signature of the ID token, and its issuer, audience,
+  expiry and nonce. The answer of the userinfo endpoint isn't signed: an
+  address that the provider names only there is as trustworthy as the
+  connection that brought it, which an `https` issuer keeps private.
 - A sign-in that fails sends the browser back to the sign-in page, which
   says what went wrong. The log has the reason
   ([Troubleshooting](monitoring.md#troubleshooting)).

@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 axum = "0.8"
 base64 = "0.23"
 bcrypt = { version = "0.19", default-features = false, features = ["std"] }
