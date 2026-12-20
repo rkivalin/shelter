@@ -45,6 +45,7 @@ COPY migrations migrations
 COPY src src
 COPY examples examples
 COPY dev dev
+COPY doc doc
 COPY --from=ui /src/ui/build ui/build
 ENV SQLX_OFFLINE=true
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=shelter-cargo-registry \

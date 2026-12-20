@@ -5,6 +5,7 @@
 !Cargo.lock
 !Cargo.toml
 !dev
+!doc
 !examples
 !LICENSE
 !migrations
