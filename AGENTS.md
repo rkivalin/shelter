@@ -196,71 +196,124 @@ curl http://127.0.0.1:5001/metrics      # its metrics, on their own listener
   change to what the suite is told to test goes with a change to the end
   of `doc/design.md` §4, which lists it.
 
+<!-- BEGIN shared -->
+## Shared files
+
+The tools that are built and released this way share some files as
+identical copies: `rustfmt.toml`, `src/reference.rs` in a tool that writes
+a reference, `release/publish.sh`, the jobs `check` and `package` of
+`.github/workflows/ci.yml` with all that comes before them, and the shared
+text of this file. shelter's repository,
+https://github.com/rkivalin/shelter, holds the canonical copy of each: a
+change to one is made there first and copied to the others unchanged, and
+the copies are compared before a release. What is a tool's own goes where
+each file leaves room for it: the code that gives `src/reference.rs` what
+the tool has, `release/publish.conf`, the steps between the lines
+`# BEGIN own steps` and `# END own steps` of `ci.yml` and its jobs after
+`package`, and this file outside its shared text.
+
+The shared text of this file is in parts, each from a line
+`<!-- BEGIN shared -->` to the next line `<!-- END shared -->`, and it is
+the same in every tool down to the byte. The rest is the tool's own: whole
+sections, such as its layout and its tests, and after a part, what the
+tool adds to the section that the part ends in.
+
 ## Releases
 
-A release is a signed tag, such as `v1.240`, a GitHub release with the
-archives and the `.deb` and Arch packages for x86_64 and aarch64 Linux,
-and the image `cr.shl.dev/shelter`, tagged `1.240`, `1` and `latest`.
+A release is a signed tag, such as `v1.240`, and a GitHub release of it
+with what the Dockerfile's `dist` target builds for the platforms of
+`release/publish.conf`, and `SHA256SUMS` with its signature. Where
+`release/publish.conf` names an image, a release pushes the image too,
+tagged with the version, the base number and `latest`: `1.240`, `1` and
+`latest`.
 
 - The version is the base number, the first part of the version in
   `Cargo.toml`, which stays `N.0.0`, and the build number, the count of
-  commits: `1.240`. The base number goes up when a registry can't upgrade
-  without changing its setup, `doc/design.md` §10. A build gets the version
-  as `SHELTER_VERSION`, and without it shelter reports the version in
+  commits: `1.240`. The base number goes up when an installation can't
+  upgrade without a change of its setup. A build gets the version as
+  `<NAME>_VERSION`, `<NAME>` being the name of the package in upper case
+  with `-` as `_`, and without it the tool reports the version in
   `Cargo.toml`. `main` stays linear, and a commit that a release tag
   reaches is never rewritten.
 - `release/publish.sh` releases `main` once CI has passed on it. It drafts
   the notes from the commits since the last release and opens them in
   `$EDITOR`, builds everything in Docker, signs the tag, whose message is
-  the notes, and `SHA256SUMS`, then pushes the tag and the image and
-  creates the GitHub release. A run that stops after the tag picks up from
-  it. There is no changelog file: the tags and the releases hold the notes.
+  the notes, and `SHA256SUMS`, then pushes the tag and the image, if there
+  is one, and creates the GitHub release. A run that stops after the tag
+  picks up from it. There is no changelog file: the tags and the releases
+  hold the notes.
 - CI builds the release too, with `release/publish.sh --out`, and
   publishes nothing: for amd64 alone on a pull request, and for every
   platform of `release/publish.conf` on `main`. A release build that broke,
   such as a base image, nFPM or the cross build for arm64, shows there
   before a release. CI emulates no other platform, so the Dockerfile has to
-  cross-compile for arm64, as it does. The script waits for the workflow by
-  its file name, `ci.yml`.
-- The script is the same in every tool that releases this way: it is
-  changed here first and copied to the others unchanged. It takes the name
-  from `Cargo.toml`, which makes the build arguments `SHELTER_VERSION` and
-  `SHELTER_REVISION`, and what is shelter's own from `release/publish.conf`:
-  the image to push, which a tool without one leaves out, and the platforms
-  to build for. A change for shelter alone goes into that file.
+  cross-compile for every platform but amd64. The script waits for the
+  workflow by its file name, `ci.yml`.
+- The script takes the name from `Cargo.toml`, which makes the build
+  arguments `<NAME>_VERSION` and `<NAME>_REVISION`, and what is the tool's
+  own from `release/publish.conf`: the image to push, which a tool without
+  one leaves out, and the platforms to build for. A change for one tool
+  alone goes into that file.
 - It needs `gh` signed in, `jq`, `gpg` with the key that signs the tag,
-  `docker login` to the image's registry, and a buildx builder that builds
-  for several platforms at once:
-  `docker buildx create --name shelter --driver docker-container`, then
-  `--builder shelter`. `--out DIR` builds a release into a directory and
-  publishes nothing, and `--image` or `SHELTER_IMAGE` pushes the image
+  `docker login` to the registry of the image if there is one, and a
+  buildx builder that builds for several platforms at once:
+  `docker buildx create --name <builder> --driver docker-container`, then
+  `--builder <builder>`. `--out DIR` builds a release into a directory and
+  publishes nothing, and `--image` or `<NAME>_IMAGE` pushes the image
   elsewhere.
+<!-- END shared -->
 
+A release of shelter has the archives and the `.deb` and Arch packages for
+x86_64 and aarch64 Linux, and the image `cr.shl.dev/shelter`. Its base
+number goes up when a registry can't upgrade without changing its setup,
+`doc/design.md` §10. The build arguments are `SHELTER_VERSION` and
+`SHELTER_REVISION`, `SHELTER_IMAGE` pushes the image elsewhere, and the
+builder is `shelter`:
+`docker buildx create --name shelter --driver docker-container`, then
+`--builder shelter`.
+
+<!-- BEGIN shared -->
 ## Deployment details
 
-shelter is a public tool that anyone runs on their own infrastructure.
+The tool is public, and anyone runs it on their own infrastructure.
 Nothing from a real deployment may appear in code, tests, examples, docs,
 comments or commit messages: no hostnames, domains, addresses, account or
-organization names, internal tools or private issue trackers. Use
-`registry.example.com`, `auth.example.com` and made-up repository names
-such as `library/app` instead.
+organization names, internal tools or private issue trackers. Use the
+domains reserved for examples, such as `example.com`, and made-up names
+instead.
 
+The names that the tool lists after this paragraph are the exception: they
+are the project's own and public on purpose, such as its repository, its
+maintainer and where its releases are published. Only the names listed are
+public: another host of the same domain, or another repository of the same
+account, is not.
+<!-- END shared -->
+
+In shelter, these names are public on purpose:
+
+- `Roman Kivalin <roman@shl.dev>`, the maintainer, in the metadata of the
+  packages and in `LICENSE`.
+- `rkivalin`, the maintainer's account on GitHub, and its repository
+  `github.com/rkivalin/shelter`, with the releases and the files of shelter.
+- `https://github.com/rkivalin.gpg`, the keys that sign the releases.
+- `cr.shl.dev/shelter`, the image.
+- `shelter-demo.shl.dev`, the public demo.
+- `kivalin.dev`, the site of the project, which shows its docs.
+
+Everything else uses `registry.example.com`, `auth.example.com` and made-up
+repository names such as `library/app`.
+
+<!-- BEGIN shared -->
 ## Code
 
 - Rust edition 2024 with the default `rustfmt` style. `cargo fmt --check`,
   `cargo clippy --all-targets -- -D warnings` and `cargo test` pass before
-  a commit.
-- The UI is TypeScript and Svelte 5 with runes, formatted by Prettier.
-  `npm run lint`, `npm run check` and `npm test` in `ui/` pass before a
-  commit that changes it, and `npm run format` formats it. It reaches
-  shelter through the JSON API only, and its pages render in the browser:
-  the content security policy allows no inline script or style.
+  a commit, and so do the checks that the tool's own text names.
 - Shell code, in scripts, the Dockerfile and CI steps alike, prints with
   `printf`, not `echo`, whose handling of backslashes and of a first
   argument such as `-n` differs between shells.
-- The OCI Distribution Spec and the Docker token authentication spec define
-  the registry's behavior. Where code exists only because a client depends
-  on it, name the client in a comment.
+- Where code exists only because of another program, such as a client that
+  depends on it, name that program in a comment.
 - Avoid other code comments unless absolutely necessary.
 - Prefer documentation comments on public functions, types and constants.
   They describe the current state only (no history) and what the item does
@@ -268,28 +321,43 @@ such as `library/app` instead.
 - Use American English in names, comments, docs and commit messages:
   `authorization`, `serialize`, `behavior`.
 - Show sizes in SI units: 1 kB = 1000 bytes, 1 MB = 1000000 bytes. Write a
-  power of 1024 with a binary prefix, as in `part_size = "16MiB"`, and never
-  label it kB, MB or GB.
+  power of 1024 with a binary prefix, as in `16MiB`, and never label it kB,
+  MB or GB.
+<!-- END shared -->
 
+- The OCI Distribution Spec and the Docker token authentication spec define
+  the registry's behavior.
+- The UI is TypeScript and Svelte 5 with runes, formatted by Prettier.
+  `npm run lint`, `npm run check` and `npm test` in `ui/` pass before a
+  commit that changes it, and `npm run format` formats it. It reaches
+  shelter through the JSON API only, and its pages render in the browser:
+  the content security policy allows no inline script or style.
+
+<!-- BEGIN shared -->
 ## Commits
 
 Conventional commits: `type(scope): summary`, e.g.
-`feat(api): serve blob ranges`,
-`fix(auth): refuse a token for a disabled principal`.
+`feat(cli): print the version with --version`,
+`build: cross-compile the release for arm64`.
 
 - `type` is one of `feat`, `fix`, `docs`, `refactor`, `perf`, `test`,
   `build`, `ci`, `chore`.
-- `scope` is the area touched, such as `api`, `auth`, `storage`, `gc` or
-  `ui`. Reuse the scopes already in `git log`, and leave the scope out when
-  a change spans several.
+- `scope` is the area touched, such as a module. Reuse the scopes already
+  in `git log`, and leave the scope out when a change spans several.
 - The summary is imperative, starts in lower case, has no final period and
   keeps the whole line within 72 characters. It says what the commit does,
   not how.
 - A change that an operator has to act on when upgrading, such as a
-  setting or a metric that is renamed, has a `!` after its type and scope:
-  `feat(db)!: require PostgreSQL 15 or later`. A `BREAKING CHANGE:` footer
-  may say what to do. The notes of the next release list it under
-  Upgrading.
+  setting, an argument or a metric that is renamed, has a `!` after its
+  type and scope: `build!: require glibc 2.34 or later`. A
+  `BREAKING CHANGE:` footer may say what to do. The notes of the next
+  release list it under Upgrading.
 - Add a brief body only for what would be hard to understand from the diff.
   It doesn't retell the diff or the history of the change.
 - No `Co-Authored-By` or other attribution footer.
+<!-- END shared -->
+
+shelter's scopes are such as `api`, `auth`, `storage`, `gc` or `ui`:
+`feat(api): serve blob ranges`,
+`fix(auth): refuse a token for a disabled principal`, and, for a change
+that an operator acts on, `feat(db)!: require PostgreSQL 15 or later`.
