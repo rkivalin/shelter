@@ -9,7 +9,7 @@ use regex::Regex;
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_TYPE, LOCATION, RANGE};
 use serde_json::Value;
-use shelter::metrics::Metrics;
+use shelter::metrics::{FAMILIES, Metrics};
 use shelter::retention;
 use shelter::scrub;
 use sqlx::PgPool;
@@ -117,6 +117,26 @@ async fn reports_every_metric_of_the_example_dashboard(db: PgPool) {
         }
     }
     assert!(selected > 40, "only {selected} metrics in the dashboard");
+}
+
+#[sqlx::test(migrations = false)]
+async fn reports_the_metrics_of_the_reference_in_its_order(db: PgPool) {
+    let server = TestServer::start_with(with_fallback(dev_config(&db), &db)).await;
+    let metrics = server.metrics().await;
+    let described: Vec<&str> = metrics
+        .lines()
+        .filter(|line| line.starts_with('#'))
+        .collect();
+    let families: Vec<String> = FAMILIES
+        .iter()
+        .flat_map(|family| {
+            [
+                format!("# HELP {} {}", family.name, family.help),
+                format!("# TYPE {} {}", family.name, family.kind.name()),
+            ]
+        })
+        .collect();
+    assert_eq!(described, families);
 }
 
 #[sqlx::test(migrations = false)]

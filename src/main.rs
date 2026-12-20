@@ -149,13 +149,32 @@ fn stop_signals() -> Result<(impl Future<Output = ()>, impl Future<Output = ()>)
 
 #[cfg(test)]
 mod tests {
+    use std::env;
+    use std::fs;
+    use std::path::Path;
     use std::sync::{Arc, Mutex};
 
     use anyhow::anyhow;
+    use clap::CommandFactory;
     use serde_json::Value;
     use tracing::info_span;
 
     use super::*;
+
+    #[test]
+    fn describes_the_code_in_the_reference() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("doc/reference.json");
+        let reference = shelter::reference::generate(&Args::command());
+        if env::var_os("SHELTER_UPDATE_REFERENCE").is_some() {
+            fs::write(&path, &reference).unwrap();
+        }
+        let committed = fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            committed == reference,
+            "doc/reference.json doesn't describe the code: \
+             `SHELTER_UPDATE_REFERENCE=1 cargo test --bin shelter reference` writes it again"
+        );
+    }
 
     #[derive(Clone, Default)]
     struct Buffer(Arc<Mutex<Vec<u8>>>);

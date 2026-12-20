@@ -1,5 +1,6 @@
 //! The configuration file and the secrets it points to.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::fs;
 use std::net::SocketAddr;
@@ -8,13 +9,17 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use serde::{Deserialize, Deserializer, de};
+use schemars::generate::SchemaSettings;
+use schemars::transform::RecursiveTransform;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use serde_json::{Value, json};
 use url::Url;
 
 use crate::source::Network;
 use crate::storage::MIN_PART_SIZE;
 
-const DEFAULT_PART_SIZE: u64 = 16 * 1024 * 1024;
+const DEFAULT_PART_SIZE: SpelledSize = SpelledSize(16 * 1024 * 1024);
 
 /// The fewest bytes a secret that tokens are signed with has.
 const MIN_SECRET_LEN: usize = 32;
@@ -23,9 +28,9 @@ const DEFAULT_MAX_CONCURRENT_UPLOADS: NonZeroU32 = NonZeroU32::new(16).unwrap();
 
 const DEFAULT_ANONYMOUS_REQUESTS_PER_MINUTE: NonZeroU32 = NonZeroU32::new(3000).unwrap();
 
-const DEFAULT_GC_GRACE: Duration = Duration::from_secs(6 * 60 * 60);
+const DEFAULT_GC_GRACE: SpelledDuration = SpelledDuration(Duration::from_secs(6 * 60 * 60));
 
-const DEFAULT_UPLOAD_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+const DEFAULT_UPLOAD_TTL: SpelledDuration = SpelledDuration(Duration::from_secs(24 * 60 * 60));
 
 /// The longest time a setting can name: 100 years.
 const MAX_DURATION: Duration = Duration::from_secs(36500 * 24 * 60 * 60);
@@ -250,24 +255,69 @@ impl Config {
             proxy_protocol: file.proxy_protocol,
             max_concurrent_uploads: file.max_concurrent_uploads.get() as usize,
             anonymous_requests_per_minute: file.anonymous_requests_per_minute.get(),
-            gc_grace: file.gc_grace,
-            upload_ttl: file.upload_ttl,
+            gc_grace: file.gc_grace.0,
+            upload_ttl: file.upload_ttl.0,
             scrub_sample: file.scrub_sample,
-            content_events_ttl: file.content_events_ttl,
-            change_events_ttl: file.change_events_ttl,
+            content_events_ttl: file.content_events_ttl.map(|ttl| ttl.0),
+            change_events_ttl: file.change_events_ttl.map(|ttl| ttl.0),
             database,
             storage: Storage {
                 endpoint: file.storage.endpoint,
                 region: file.storage.region,
                 bucket: file.storage.bucket,
                 credentials,
-                part_size: file.storage.part_size,
+                part_size: file.storage.part_size.0,
             },
             auth,
             ui: Ui {
                 banner: file.ui.banner,
             },
         })
+    }
+}
+
+/// The JSON Schema of the configuration file, with a description of each
+/// setting. A description is Markdown, with each paragraph on a line.
+pub fn schema() -> Schema {
+    SchemaSettings::draft2020_12()
+        .with_transform(RecursiveTransform(tidy))
+        .into_generator()
+        .into_root_schema_for::<ConfigFile>()
+}
+
+/// Leaves `null` out of a schema, as TOML has none and a setting that is
+/// optional is left out instead, and joins the lines of each paragraph of
+/// its description, which come from a doc comment.
+fn tidy(schema: &mut Schema) {
+    let Some(schema) = schema.as_object_mut() else {
+        return;
+    };
+    if schema.get("default").is_some_and(Value::is_null) {
+        schema.remove("default");
+    }
+    if let Some(Value::Array(types)) = schema.get_mut("type") {
+        types.retain(|kind| kind != "null");
+        if let [kind] = types.as_mut_slice() {
+            let kind = kind.take();
+            schema.insert("type".to_owned(), kind);
+        }
+    }
+    if let Some(Value::Array(choices)) = schema.get_mut("anyOf") {
+        choices.retain(|choice| choice != &json!({"type": "null"}));
+        if let [choice] = choices.as_mut_slice() {
+            let Value::Object(choice) = choice.take() else {
+                return;
+            };
+            schema.remove("anyOf");
+            schema.extend(choice);
+        }
+    }
+    if let Some(Value::String(description)) = schema.get_mut("description") {
+        let paragraphs: Vec<String> = description
+            .split("\n\n")
+            .map(|paragraph| paragraph.split('\n').collect::<Vec<_>>().join(" "))
+            .collect();
+        *description = paragraphs.join("\n\n");
     }
 }
 
@@ -335,82 +385,189 @@ impl Credentials {
     }
 }
 
-#[derive(Deserialize)]
+/// The configuration file of shelter, in TOML. A relative path in it is
+/// taken from the directory of the file, and a key that shelter doesn't
+/// know is an error.
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(title = "shelter's configuration")]
 struct ConfigFile {
+    /// The address and the port that the registry, its APIs and its web UI
+    /// are served on, as plain HTTP behind a reverse proxy, as in
+    /// `"127.0.0.1:5000"`.
     listen: SocketAddr,
+    /// The URL that clients and browsers reach the registry at: `https`,
+    /// the host, the port if it isn't the default one, and nothing after
+    /// them, as in `"https://registry.example.com"`. shelter takes from it
+    /// where clients get their tokens, the host in the commands of the web
+    /// UI that pull an image, and the address that the OIDC provider sends a
+    /// browser back to.
     #[serde(deserialize_with = "bare_url")]
     external_url: Url,
+    /// The address and the port that `/metrics` is served on, as in
+    /// `"127.0.0.1:9090"`: plain HTTP without credentials, on an address
+    /// that only the monitoring reaches. Without it, there are no metrics.
     metrics_listen: Option<SocketAddr>,
+    /// The proxies that may name the address that a request comes from, as
+    /// addresses and ranges without host bits, as in
+    /// `["127.0.0.1", "10.0.0.0/8", "fd00::/8"]`. Without them, a request
+    /// comes from the address of its connection.
     #[serde(default)]
+    #[schemars(with = "Vec<String>")]
     trusted_proxies: Vec<Network>,
+    /// Whether the trusted proxies name the address in a PROXY protocol
+    /// header, of version 1 or 2, at the start of every connection, rather
+    /// than in `X-Forwarded-For`. A connection from a trusted proxy that
+    /// doesn't begin with the header is closed. It needs `trusted_proxies`.
     #[serde(default)]
     proxy_protocol: bool,
+    /// The most requests that bring the bytes of a blob at a time. Each
+    /// holds up to a part of the blob and 5 MiB more in memory. A request
+    /// beyond the limit waits for a slot, and one that waits for more than
+    /// 30 seconds gets `429`.
     #[serde(default = "default_max_concurrent_uploads")]
     max_concurrent_uploads: NonZeroU32,
+    /// The most requests without credentials that one address may make to
+    /// an instance in a minute. Past the limit, the address gets `429`
+    /// until the minute is over. Each instance counts on its own.
     #[serde(default = "default_anonymous_requests_per_minute")]
     anonymous_requests_per_minute: NonZeroU32,
-    #[serde(default = "default_gc_grace", deserialize_with = "duration")]
-    gc_grace: Duration,
-    #[serde(default = "default_upload_ttl", deserialize_with = "duration")]
-    upload_ttl: Duration,
+    /// How long garbage collection keeps a blob in a repository after it
+    /// finds no manifest that uses it, and an empty repository after its
+    /// last push. A client that pushes the blobs of an image and its
+    /// manifest further apart than this has to push again.
+    #[serde(default = "default_gc_grace")]
+    gc_grace: SpelledDuration,
+    /// How long an upload may go without taking a byte before it is ended.
+    /// Keep the bucket's lifecycle rule for incomplete multipart uploads
+    /// longer than this.
+    #[serde(default = "default_upload_ttl")]
+    upload_ttl: SpelledDuration,
+    /// How many blobs each scrub reads back from the bucket, picked at
+    /// random, to check that their bytes still have their digest. `0` reads
+    /// none.
     #[serde(default)]
     scrub_sample: u32,
-    #[serde(default, deserialize_with = "some_duration")]
-    content_events_ttl: Option<Duration>,
-    #[serde(default, deserialize_with = "some_duration")]
-    change_events_ttl: Option<Duration>,
+    /// How long the history keeps an event about content: a push or a
+    /// delete of a tag, a manifest or a blob, retention's included. Without
+    /// it, the history keeps them for good.
+    #[serde(default)]
+    content_events_ttl: Option<SpelledDuration>,
+    /// How long the history keeps an administrative change: one to a
+    /// namespace, a grant, the retention rules of a namespace, a principal
+    /// or an access token. Without it, the history keeps them for good.
+    #[serde(default)]
+    change_events_ttl: Option<SpelledDuration>,
+    /// The PostgreSQL database.
     database: DatabaseSection,
+    /// The S3-compatible object store that holds the blobs.
     storage: StorageSection,
+    /// How clients and people authenticate.
     auth: AuthSection,
+    /// What the web UI shows.
     #[serde(default)]
     ui: UiSection,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(inline)]
 struct DatabaseSection {
+    /// A file that holds the URL of the PostgreSQL database, as in
+    /// `postgres://shelter:password@db.example.com/shelter`. shelter needs
+    /// PostgreSQL 15 or later and a role that owns the database.
     url_file: PathBuf,
+    /// A file that holds the URL of a database to fall back to while the
+    /// database of `url_file` doesn't answer, such as a hot standby of it.
+    /// shelter serves pulls from it then, and answers writes with `503`.
     fallback_url_file: Option<PathBuf>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(inline)]
 struct StorageSection {
+    /// The URL of the S3 API of the object store, as in
+    /// `"https://s3.example.com"`. shelter names the bucket in the path of
+    /// its requests.
     #[serde(deserialize_with = "http_url")]
     endpoint: Url,
+    /// The region that requests are signed for. A store that has no
+    /// regions of its own takes the name that it is configured with, often
+    /// `"us-east-1"`.
     #[serde(deserialize_with = "non_empty")]
+    #[schemars(length(min = 1))]
     region: String,
+    /// The bucket that holds the blobs, which belongs to this registry
+    /// alone.
     #[serde(deserialize_with = "non_empty")]
+    #[schemars(length(min = 1))]
     bucket: String,
+    /// A file in the format of the AWS shared credentials file, whose
+    /// `[default]` profile has the `aws_access_key_id` and the
+    /// `aws_secret_access_key` of a key that may read, write, list and
+    /// delete the objects of the bucket.
     credentials_file: PathBuf,
+    /// The size of the parts that shelter uploads a large blob in, from
+    /// `"5MiB"` to `"5115MiB"`. An upload takes at most 10 000 parts, so
+    /// the largest blob is about 10 000 times the size of a part.
     #[serde(default = "default_part_size", deserialize_with = "part_size")]
-    part_size: u64,
+    part_size: SpelledSize,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(inline)]
 struct AuthSection {
+    /// A file that holds at least 32 bytes that tokens are signed with,
+    /// such as the output of `openssl rand -base64 48`. Every instance of a
+    /// registry has the same secret.
     secret_file: PathBuf,
+    /// A file that holds the secret that tokens were signed with before.
+    /// Tokens signed with it stay valid, so that instances can move to a
+    /// new secret one by one.
     previous_secret_file: Option<PathBuf>,
+    /// A file of managed principals: robots with a name, a password hash
+    /// and optionally the admin flag. shelter reads it at the start and on
+    /// `SIGHUP`. Without it, every managed principal that the database has
+    /// is disabled.
     principals_file: Option<PathBuf>,
+    /// The OIDC provider that people sign in to the web UI with. Without
+    /// the section, there is no single sign-on.
     oidc: Option<OidcSection>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(inline)]
 struct OidcSection {
+    /// The issuer of the provider, spelled as the provider spells it in its
+    /// discovery document, down to a slash at its end, as in
+    /// `"https://auth.example.com"`.
     #[serde(deserialize_with = "issuer")]
+    #[schemars(url)]
     issuer: String,
+    /// A file that holds a JSON object with the `client_id` and the
+    /// `client_secret` that the provider knows the registry by.
     credentials_file: PathBuf,
+    /// The email address of a user who becomes a global admin by signing
+    /// in, if the provider says that the address is verified. It is
+    /// compared without regard to case, at every sign-in.
     #[serde(default, deserialize_with = "some_non_empty")]
+    #[schemars(length(min = 1))]
     bootstrap_admin: Option<String>,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(inline)]
 struct UiSection {
+    /// A short text that the web UI shows at the top of every page, to
+    /// everyone who opens it, such as a notice of maintenance. It is plain
+    /// text: an `http` or `https` URL in it becomes a link, and a line
+    /// break starts a new line.
     #[serde(default, deserialize_with = "some_text")]
+    #[schemars(regex(pattern = r"\S"))]
     banner: Option<String>,
 }
 
@@ -421,7 +578,7 @@ struct OidcCredentials {
     client_secret: String,
 }
 
-fn default_part_size() -> u64 {
+fn default_part_size() -> SpelledSize {
     DEFAULT_PART_SIZE
 }
 
@@ -433,11 +590,11 @@ fn default_anonymous_requests_per_minute() -> NonZeroU32 {
     DEFAULT_ANONYMOUS_REQUESTS_PER_MINUTE
 }
 
-fn default_gc_grace() -> Duration {
+fn default_gc_grace() -> SpelledDuration {
     DEFAULT_GC_GRACE
 }
 
-fn default_upload_ttl() -> Duration {
+fn default_upload_ttl() -> SpelledDuration {
     DEFAULT_UPLOAD_TTL
 }
 
@@ -507,15 +664,61 @@ fn non_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Er
     Ok(value)
 }
 
-fn part_size<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
-    let text = String::deserialize(deserializer)?;
-    let size = parse_size(&text)
-        .ok_or_else(|| de::Error::custom("expected a size such as \"16MiB\" or \"20MB\""))?;
-    if !(MIN_PART_SIZE..=MAX_PART_SIZE).contains(&size) {
+fn part_size<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SpelledSize, D::Error> {
+    let size = SpelledSize::deserialize(deserializer)?;
+    if !(MIN_PART_SIZE..=MAX_PART_SIZE).contains(&size.0) {
         return Err(de::Error::custom("expected a size from 5MiB to 5115MiB"));
     }
     Ok(size)
 }
+
+/// A size as a setting spells it, as in `"16MiB"`. It is written in the
+/// largest unit that it is a whole number of, a binary one first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SpelledSize(u64);
+
+impl<'de> Deserialize<'de> for SpelledSize {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        parse_size(&text)
+            .map(Self)
+            .ok_or_else(|| de::Error::custom("expected a size such as \"16MiB\" or \"20MB\""))
+    }
+}
+
+impl Serialize for SpelledSize {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (count, unit) = SIZE_UNITS
+            .iter()
+            .find(|(_, bytes)| self.0.is_multiple_of(*bytes))
+            .map_or((self.0, "B"), |(unit, bytes)| (self.0 / bytes, *unit));
+        serializer.collect_str(&format_args!("{count}{unit}"))
+    }
+}
+
+impl JsonSchema for SpelledSize {
+    fn schema_name() -> Cow<'static, str> {
+        "size".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "pattern": "^[0-9]+\\s*(B|kB|MB|GB|KiB|MiB|GiB)$",
+            "description": "A whole number of `B`, `kB`, `MB`, `GB`, `KiB`, `MiB` or `GiB`, as in `\"16MiB\"`: a kilobyte is 1000 bytes, and a kibibyte 1024."
+        })
+    }
+}
+
+/// The units of a size other than `B`, from the largest.
+const SIZE_UNITS: [(&str, u64); 6] = [
+    ("GiB", 1024 * 1024 * 1024),
+    ("MiB", 1024 * 1024),
+    ("KiB", 1024),
+    ("GB", 1000 * 1000 * 1000),
+    ("MB", 1000 * 1000),
+    ("kB", 1000),
+];
 
 /// Parses a whole number of `B`, `kB`, `MB`, `GB`, `KiB`, `MiB` or `GiB`
 /// into bytes.
@@ -535,13 +738,44 @@ fn parse_size(text: &str) -> Option<u64> {
     number.parse::<u64>().ok()?.checked_mul(unit)
 }
 
-fn duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
-    let text = String::deserialize(deserializer)?;
-    parse_duration(&text).map_err(de::Error::custom)
+/// A duration as a setting spells it, as in `"6h"`. It is written in the
+/// largest unit that it is a whole number of, but a day in hours.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SpelledDuration(Duration);
+
+impl<'de> Deserialize<'de> for SpelledDuration {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        parse_duration(&text).map(Self).map_err(de::Error::custom)
+    }
 }
 
-fn some_duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Duration>, D::Error> {
-    duration(deserializer).map(Some)
+impl Serialize for SpelledDuration {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        const DAY: u64 = 24 * 60 * 60;
+        let seconds = self.0.as_secs();
+        let (count, unit) = match seconds {
+            seconds if seconds > DAY && seconds.is_multiple_of(DAY) => (seconds / DAY, "d"),
+            seconds if seconds.is_multiple_of(3600) => (seconds / 3600, "h"),
+            seconds if seconds.is_multiple_of(60) => (seconds / 60, "m"),
+            seconds => (seconds, "s"),
+        };
+        serializer.collect_str(&format_args!("{count}{unit}"))
+    }
+}
+
+impl JsonSchema for SpelledDuration {
+    fn schema_name() -> Cow<'static, str> {
+        "duration".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "pattern": "^[0-9]+\\s*[smhd]$",
+            "description": "A whole number of seconds, minutes, hours or days, as in `\"90s\"`, `\"30m\"`, `\"6h\"` or `\"2d\"`, from `\"1s\"` to `\"36500d\"`."
+        })
+    }
 }
 
 /// Parses a duration as a setting spells it: a whole number of `s`, `m`,
@@ -953,6 +1187,33 @@ mod tests {
         assert_eq!(part_size("5115MiB").unwrap(), 5115 * 1024 * 1024);
         for value in ["5MB", "5GiB", "16", "16mib", "1.5GiB", "-16MiB", ""] {
             assert!(part_size(value).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn spells_a_duration_and_a_size_as_a_setting_does() {
+        let duration =
+            |seconds| serde_json::to_value(SpelledDuration(Duration::from_secs(seconds)));
+        for (seconds, spelled) in [
+            (90, "90s"),
+            (5400, "90m"),
+            (6 * 3600, "6h"),
+            (86400, "24h"),
+            (2 * 86400, "2d"),
+            (36 * 3600, "36h"),
+        ] {
+            assert_eq!(duration(seconds).unwrap(), spelled);
+            assert_eq!(parse_duration(spelled), Ok(Duration::from_secs(seconds)));
+        }
+        for (bytes, spelled) in [
+            (16 * 1024 * 1024, "16MiB"),
+            (4 * 1024 * 1024 * 1024, "4GiB"),
+            (20_000_000, "20MB"),
+            (3072, "3KiB"),
+            (1500, "1500B"),
+        ] {
+            assert_eq!(serde_json::to_value(SpelledSize(bytes)).unwrap(), spelled);
+            assert_eq!(parse_size(spelled), Some(bytes));
         }
     }
 

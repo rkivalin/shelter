@@ -1,0 +1,506 @@
+{
+  "command_line": {
+    "about": "A self-hosted OCI container registry",
+    "arguments": [
+      {
+        "default": "/etc/shelter/config.toml",
+        "help": "The configuration file",
+        "long": "config",
+        "short": "c",
+        "value_name": "FILE"
+      },
+      {
+        "default": "text",
+        "env": "SHELTER_LOG_FORMAT",
+        "help": "The format of the log on standard error",
+        "long": "log-format",
+        "value_name": "FORMAT",
+        "values": [
+          {
+            "help": "Lines for people to read",
+            "name": "text"
+          },
+          {
+            "help": "A JSON object on a line of its own for each event, with the fields of its request under `span`",
+            "name": "json"
+          }
+        ]
+      },
+      {
+        "help": "Print help (see more with '--help')",
+        "long": "help",
+        "short": "h"
+      },
+      {
+        "help": "Print version",
+        "long": "version",
+        "short": "V"
+      }
+    ],
+    "name": "shelter"
+  },
+  "configuration": {
+    "$defs": {
+      "duration": {
+        "description": "A whole number of seconds, minutes, hours or days, as in `\"90s\"`, `\"30m\"`, `\"6h\"` or `\"2d\"`, from `\"1s\"` to `\"36500d\"`.",
+        "pattern": "^[0-9]+\\s*[smhd]$",
+        "type": "string"
+      },
+      "size": {
+        "description": "A whole number of `B`, `kB`, `MB`, `GB`, `KiB`, `MiB` or `GiB`, as in `\"16MiB\"`: a kilobyte is 1000 bytes, and a kibibyte 1024.",
+        "pattern": "^[0-9]+\\s*(B|kB|MB|GB|KiB|MiB|GiB)$",
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "The configuration file of shelter, in TOML. A relative path in it is taken from the directory of the file, and a key that shelter doesn't know is an error.",
+    "properties": {
+      "anonymous_requests_per_minute": {
+        "default": 3000,
+        "description": "The most requests without credentials that one address may make to an instance in a minute. Past the limit, the address gets `429` until the minute is over. Each instance counts on its own.",
+        "format": "uint32",
+        "minimum": 1,
+        "type": "integer"
+      },
+      "auth": {
+        "additionalProperties": false,
+        "description": "How clients and people authenticate.",
+        "properties": {
+          "oidc": {
+            "additionalProperties": false,
+            "description": "The OIDC provider that people sign in to the web UI with. Without the section, there is no single sign-on.",
+            "properties": {
+              "bootstrap_admin": {
+                "description": "The email address of a user who becomes a global admin by signing in, if the provider says that the address is verified. It is compared without regard to case, at every sign-in.",
+                "minLength": 1,
+                "type": "string"
+              },
+              "credentials_file": {
+                "description": "A file that holds a JSON object with the `client_id` and the `client_secret` that the provider knows the registry by.",
+                "type": "string"
+              },
+              "issuer": {
+                "description": "The issuer of the provider, spelled as the provider spells it in its discovery document, down to a slash at its end, as in `\"https://auth.example.com\"`.",
+                "format": "uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "issuer",
+              "credentials_file"
+            ],
+            "type": "object"
+          },
+          "previous_secret_file": {
+            "description": "A file that holds the secret that tokens were signed with before. Tokens signed with it stay valid, so that instances can move to a new secret one by one.",
+            "type": "string"
+          },
+          "principals_file": {
+            "description": "A file of managed principals: robots with a name, a password hash and optionally the admin flag. shelter reads it at the start and on `SIGHUP`. Without it, every managed principal that the database has is disabled.",
+            "type": "string"
+          },
+          "secret_file": {
+            "description": "A file that holds at least 32 bytes that tokens are signed with, such as the output of `openssl rand -base64 48`. Every instance of a registry has the same secret.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "secret_file"
+        ],
+        "type": "object"
+      },
+      "change_events_ttl": {
+        "$ref": "#/$defs/duration",
+        "description": "How long the history keeps an administrative change: one to a namespace, a grant, the retention rules of a namespace, a principal or an access token. Without it, the history keeps them for good."
+      },
+      "content_events_ttl": {
+        "$ref": "#/$defs/duration",
+        "description": "How long the history keeps an event about content: a push or a delete of a tag, a manifest or a blob, retention's included. Without it, the history keeps them for good."
+      },
+      "database": {
+        "additionalProperties": false,
+        "description": "The PostgreSQL database.",
+        "properties": {
+          "fallback_url_file": {
+            "description": "A file that holds the URL of a database to fall back to while the database of `url_file` doesn't answer, such as a hot standby of it. shelter serves pulls from it then, and answers writes with `503`.",
+            "type": "string"
+          },
+          "url_file": {
+            "description": "A file that holds the URL of the PostgreSQL database, as in `postgres://shelter:password@db.example.com/shelter`. shelter needs PostgreSQL 15 or later and a role that owns the database.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url_file"
+        ],
+        "type": "object"
+      },
+      "external_url": {
+        "description": "The URL that clients and browsers reach the registry at: `https`, the host, the port if it isn't the default one, and nothing after them, as in `\"https://registry.example.com\"`. shelter takes from it where clients get their tokens, the host in the commands of the web UI that pull an image, and the address that the OIDC provider sends a browser back to.",
+        "format": "uri",
+        "type": "string"
+      },
+      "gc_grace": {
+        "$ref": "#/$defs/duration",
+        "default": "6h",
+        "description": "How long garbage collection keeps a blob in a repository after it finds no manifest that uses it, and an empty repository after its last push. A client that pushes the blobs of an image and its manifest further apart than this has to push again."
+      },
+      "listen": {
+        "description": "The address and the port that the registry, its APIs and its web UI are served on, as plain HTTP behind a reverse proxy, as in `\"127.0.0.1:5000\"`.",
+        "type": "string"
+      },
+      "max_concurrent_uploads": {
+        "default": 16,
+        "description": "The most requests that bring the bytes of a blob at a time. Each holds up to a part of the blob and 5 MiB more in memory. A request beyond the limit waits for a slot, and one that waits for more than 30 seconds gets `429`.",
+        "format": "uint32",
+        "minimum": 1,
+        "type": "integer"
+      },
+      "metrics_listen": {
+        "description": "The address and the port that `/metrics` is served on, as in `\"127.0.0.1:9090\"`: plain HTTP without credentials, on an address that only the monitoring reaches. Without it, there are no metrics.",
+        "type": "string"
+      },
+      "proxy_protocol": {
+        "default": false,
+        "description": "Whether the trusted proxies name the address in a PROXY protocol header, of version 1 or 2, at the start of every connection, rather than in `X-Forwarded-For`. A connection from a trusted proxy that doesn't begin with the header is closed. It needs `trusted_proxies`.",
+        "type": "boolean"
+      },
+      "scrub_sample": {
+        "default": 0,
+        "description": "How many blobs each scrub reads back from the bucket, picked at random, to check that their bytes still have their digest. `0` reads none.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "storage": {
+        "additionalProperties": false,
+        "description": "The S3-compatible object store that holds the blobs.",
+        "properties": {
+          "bucket": {
+            "description": "The bucket that holds the blobs, which belongs to this registry alone.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "credentials_file": {
+            "description": "A file in the format of the AWS shared credentials file, whose `[default]` profile has the `aws_access_key_id` and the `aws_secret_access_key` of a key that may read, write, list and delete the objects of the bucket.",
+            "type": "string"
+          },
+          "endpoint": {
+            "description": "The URL of the S3 API of the object store, as in `\"https://s3.example.com\"`. shelter names the bucket in the path of its requests.",
+            "format": "uri",
+            "type": "string"
+          },
+          "part_size": {
+            "$ref": "#/$defs/size",
+            "default": "16MiB",
+            "description": "The size of the parts that shelter uploads a large blob in, from `\"5MiB\"` to `\"5115MiB\"`. An upload takes at most 10 000 parts, so the largest blob is about 10 000 times the size of a part."
+          },
+          "region": {
+            "description": "The region that requests are signed for. A store that has no regions of its own takes the name that it is configured with, often `\"us-east-1\"`.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint",
+          "region",
+          "bucket",
+          "credentials_file"
+        ],
+        "type": "object"
+      },
+      "trusted_proxies": {
+        "description": "The proxies that may name the address that a request comes from, as addresses and ranges without host bits, as in `[\"127.0.0.1\", \"10.0.0.0/8\", \"fd00::/8\"]`. Without them, a request comes from the address of its connection.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "ui": {
+        "additionalProperties": false,
+        "description": "What the web UI shows.",
+        "properties": {
+          "banner": {
+            "description": "A short text that the web UI shows at the top of every page, to everyone who opens it, such as a notice of maintenance. It is plain text: an `http` or `https` URL in it becomes a link, and a line break starts a new line.",
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "upload_ttl": {
+        "$ref": "#/$defs/duration",
+        "default": "24h",
+        "description": "How long an upload may go without taking a byte before it is ended. Keep the bucket's lifecycle rule for incomplete multipart uploads longer than this."
+      }
+    },
+    "required": [
+      "listen",
+      "external_url",
+      "database",
+      "storage",
+      "auth"
+    ],
+    "title": "shelter's configuration",
+    "type": "object"
+  },
+  "format": 1,
+  "metrics": [
+    {
+      "help": "The version of shelter that runs.",
+      "labels": [
+        "version"
+      ],
+      "name": "shelter_build_info",
+      "type": "gauge"
+    },
+    {
+      "help": "When the server started, in seconds since the Unix epoch.",
+      "labels": [],
+      "name": "process_start_time_seconds",
+      "type": "gauge"
+    },
+    {
+      "help": "The requests that were answered, but for health checks.",
+      "labels": [
+        "endpoint",
+        "method",
+        "status"
+      ],
+      "name": "shelter_http_requests_total",
+      "type": "counter"
+    },
+    {
+      "buckets": [
+        0.005,
+        0.01,
+        0.025,
+        0.05,
+        0.1,
+        0.25,
+        0.5,
+        1.0,
+        2.5,
+        5.0,
+        10.0,
+        30.0,
+        60.0
+      ],
+      "help": "How long requests took until the head of their answer, but for health checks.",
+      "labels": [
+        "endpoint",
+        "method"
+      ],
+      "name": "shelter_http_request_duration_seconds",
+      "type": "histogram"
+    },
+    {
+      "help": "The bytes of blobs that clients have pushed.",
+      "labels": [],
+      "name": "shelter_blob_bytes_received_total",
+      "type": "counter"
+    },
+    {
+      "help": "The bytes of blobs that clients have pulled.",
+      "labels": [],
+      "name": "shelter_blob_bytes_sent_total",
+      "type": "counter"
+    },
+    {
+      "help": "The uploads that failed because the object store refused a write, which it may do when the bucket is full.",
+      "labels": [],
+      "name": "shelter_storage_writes_refused_total",
+      "type": "counter"
+    },
+    {
+      "help": "The passes of a background job that ended, by how they ended.",
+      "labels": [
+        "shelter_job",
+        "result"
+      ],
+      "name": "shelter_job_passes_total",
+      "type": "counter"
+    },
+    {
+      "help": "When a pass of a background job last ended without failing, in seconds since the Unix epoch.",
+      "labels": [
+        "shelter_job"
+      ],
+      "name": "shelter_job_last_success_timestamp_seconds",
+      "type": "gauge"
+    },
+    {
+      "help": "How long the last pass of a background job took.",
+      "labels": [
+        "shelter_job"
+      ],
+      "name": "shelter_job_last_duration_seconds",
+      "type": "gauge"
+    },
+    {
+      "help": "The tags that retention has deleted.",
+      "labels": [],
+      "name": "shelter_retention_tags_deleted_total",
+      "type": "counter"
+    },
+    {
+      "help": "The manifests that retention has deleted.",
+      "labels": [],
+      "name": "shelter_retention_manifests_deleted_total",
+      "type": "counter"
+    },
+    {
+      "help": "The namespaces whose rules retention couldn't read and the repositories it couldn't apply rules to.",
+      "labels": [],
+      "name": "shelter_retention_failures_total",
+      "type": "counter"
+    },
+    {
+      "help": "The blobs that garbage collection has taken out of a repository.",
+      "labels": [],
+      "name": "shelter_gc_blobs_unlinked_total",
+      "type": "counter"
+    },
+    {
+      "help": "The blobs that garbage collection has deleted.",
+      "labels": [],
+      "name": "shelter_gc_blobs_deleted_total",
+      "type": "counter"
+    },
+    {
+      "help": "The empty repositories that garbage collection has removed.",
+      "labels": [],
+      "name": "shelter_gc_repositories_removed_total",
+      "type": "counter"
+    },
+    {
+      "help": "The stale upload sessions that the janitor has ended.",
+      "labels": [],
+      "name": "shelter_janitor_uploads_ended_total",
+      "type": "counter"
+    },
+    {
+      "help": "The times the janitor couldn't end a stale upload session.",
+      "labels": [],
+      "name": "shelter_janitor_failures_total",
+      "type": "counter"
+    },
+    {
+      "help": "The objects that scrubs have queued for deletion because nothing named them.",
+      "labels": [],
+      "name": "shelter_scrub_orphans_total",
+      "type": "counter"
+    },
+    {
+      "help": "The blobs that scrubs have read back to hash them again.",
+      "labels": [],
+      "name": "shelter_scrub_blobs_rehashed_total",
+      "type": "counter"
+    },
+    {
+      "help": "The objects that the deletion worker has deleted from the store.",
+      "labels": [],
+      "name": "shelter_deletions_objects_deleted_total",
+      "type": "counter"
+    },
+    {
+      "help": "The times the deletion worker couldn't delete an object, which stayed queued.",
+      "labels": [],
+      "name": "shelter_deletions_failures_total",
+      "type": "counter"
+    },
+    {
+      "help": "The events that were deleted from the history because it keeps them no longer.",
+      "labels": [],
+      "name": "shelter_events_deleted_total",
+      "type": "counter"
+    },
+    {
+      "help": "The objects that the last scrub found in the bucket.",
+      "labels": [],
+      "name": "shelter_scrub_objects",
+      "type": "gauge"
+    },
+    {
+      "help": "The blobs that the last scrub found no object of.",
+      "labels": [],
+      "name": "shelter_scrub_missing_blobs",
+      "type": "gauge"
+    },
+    {
+      "help": "The blobs whose object didn't have their digest in the last scrub.",
+      "labels": [],
+      "name": "shelter_scrub_corrupt_blobs",
+      "type": "gauge"
+    },
+    {
+      "help": "The blobs that the last scrub couldn't read to hash them again.",
+      "labels": [],
+      "name": "shelter_scrub_unread_blobs",
+      "type": "gauge"
+    },
+    {
+      "help": "The requests that were refused because of a limit.",
+      "labels": [
+        "limit"
+      ],
+      "name": "shelter_rate_limited_requests_total",
+      "type": "counter"
+    },
+    {
+      "help": "The requests that may bring the bytes of a blob at once: max_concurrent_uploads.",
+      "labels": [],
+      "name": "shelter_upload_slots",
+      "type": "gauge"
+    },
+    {
+      "help": "The requests that bring the bytes of a blob right now, of max_concurrent_uploads.",
+      "labels": [],
+      "name": "shelter_upload_slots_in_use",
+      "type": "gauge"
+    },
+    {
+      "help": "Whether the database in use answered when the metrics were read.",
+      "labels": [],
+      "name": "shelter_database_up",
+      "type": "gauge"
+    },
+    {
+      "help": "Whether the database in use refused writes when the metrics were read.",
+      "labels": [],
+      "name": "shelter_database_read_only",
+      "type": "gauge"
+    },
+    {
+      "help": "The upload sessions that the registry has.",
+      "labels": [],
+      "name": "shelter_upload_sessions",
+      "type": "gauge"
+    },
+    {
+      "help": "The objects that are queued for deletion.",
+      "labels": [],
+      "name": "shelter_deletion_queue_length",
+      "type": "gauge"
+    },
+    {
+      "help": "Whether requests go to the fallback database, as the primary doesn't answer.",
+      "labels": [],
+      "name": "shelter_database_fallback_in_use",
+      "type": "gauge"
+    },
+    {
+      "help": "The times that requests went to the fallback database.",
+      "labels": [],
+      "name": "shelter_database_fallbacks_total",
+      "type": "counter"
+    },
+    {
+      "help": "Whether the fallback database answered when the metrics were read.",
+      "labels": [],
+      "name": "shelter_database_fallback_up",
+      "type": "gauge"
+    }
+  ]
+}

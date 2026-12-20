@@ -49,7 +49,11 @@ metric or what a command does, changes it in the same commit too.
   `events.rs` appends to the history of what was pushed and deleted, and
   prunes it.
   `metrics.rs` has what the server counts about itself, and serves it at
-  `/metrics` on a listener of its own.
+  `/metrics` on a listener of its own, from a table of the metrics.
+  `reference.rs` writes the reference of the configuration, the command
+  line and the metrics that `doc/reference.json` holds, from the JSON
+  Schema of the configuration file in `config.rs`, the arguments in
+  `main.rs` and the table in `metrics.rs`, and says what its format is.
 - `ui/` holds the UI, a SvelteKit app. Its build in `ui/build` is
   embedded in a release build of shelter.
 - `migrations/` holds the database schema as sqlx migrations. They are
@@ -95,7 +99,9 @@ metric or what a command does, changes it in the same commit too.
   only, as GitHub takes it for an HTML tag in prose and hides it. What only
   a reader on GitHub needs, such as where to find the version to put in its
   place, goes between the lines `<!-- github -->` and `<!-- /github -->`,
-  which the site leaves out.
+  which the site leaves out. `doc/reference.json` isn't written by hand:
+  the code generates it, as described below, and the site shows reference
+  pages from it.
 
 ## Build and test
 
@@ -141,6 +147,16 @@ curl http://127.0.0.1:5001/metrics      # its metrics, on their own listener
   `cargo sqlx migrate run` and `cargo sqlx prepare -- --all-targets` with
   the dev stack up, and commit `.sqlx` with the change. CI refuses stale
   metadata.
+- `doc/reference.json` describes the settings, the command line and the
+  metrics as the code has them, and a test fails when it doesn't. After
+  changing a setting or its doc comment, an argument or a metric,
+  `SHELTER_UPDATE_REFERENCE=1 cargo test --bin shelter reference` writes
+  it again, to commit with the change. A change to its format that a
+  reader of an older file would misread raises `FORMAT` in
+  `src/reference.rs`. Tests there also fail when `doc/configuration.md`
+  has no section on a setting, or the table of `doc/design.md` §10.2
+  leaves out a metric or its labels, and when either names one that the
+  code doesn't have.
 - A schema change is a new migration, made with
   `cargo sqlx migrate add <name>`. A migration that is on `main` never
   changes, because shelter refuses a database whose applied migrations
