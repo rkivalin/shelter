@@ -47,7 +47,13 @@ and Arch packages and archives of the binary for x86_64 and aarch64 Linux.
 The image is `cr.shl.dev/shelter`, tagged `1` for every release that an
 upgrade can take without a change of setup. shelter needs PostgreSQL 15 or
 later, an S3-compatible object store, and a reverse proxy that terminates
-TLS. [Installing shelter](doc/install.md) goes through it all.
+TLS. [Installing shelter](doc/install.md) goes through it all, and says
+how to [build it from source](doc/install.md#from-source).
+
+A version of shelter is `1.N`, N being the count of its commits: each
+release simply has a higher number than the one before, and the `1` goes
+up only for a release that needs a change of setup.
+[Upgrading](doc/upgrading.md) says what an upgrade needs.
 
 To try it on one machine, [examples/compose](examples/compose) runs the
 image with PostgreSQL and an object store:
@@ -75,6 +81,11 @@ docker compose up --detach --wait
 
 [AGENTS.md](AGENTS.md) describes the layout of the code and how to build
 and test it.
+
+## Security
+
+Report a vulnerability in private, as [SECURITY.md](SECURITY.md) says. Only
+the newest release gets fixes.
 
 ## License
 
