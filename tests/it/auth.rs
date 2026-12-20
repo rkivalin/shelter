@@ -33,7 +33,9 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use url::form_urlencoded;
 
-use crate::common::{ADMIN, TestServer, dev_config, robot, standby, standby_config, token};
+use crate::common::{
+    ADMIN, TestServer, dev_config, held_up, robot, standby, standby_config, token,
+};
 
 const PASSWORD: &str = "dev-admin-password";
 
@@ -585,6 +587,100 @@ async fn ends_the_sessions_of_a_robot_that_left_the_principals_file(db: PgPool) 
     assert_eq!(browser.whoami().await, Err(StatusCode::UNAUTHORIZED));
     browser.sign_in(credentials).await;
     assert_eq!(browser.name().await.as_deref(), Some(ADMIN));
+}
+
+#[sqlx::test(migrations = false)]
+async fn refuses_a_sign_in_with_a_token_whose_principal_is_deleted_meanwhile(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let ci = robot(&db, "ci", false).await;
+    let secret = token(&db, &ci, None).await;
+    let mut browser = Browser::at(&server);
+
+    let mut deleting = db.begin().await.unwrap();
+    sqlx::query!("DELETE FROM principals WHERE id = $1", ci.id)
+        .execute(&mut *deleting)
+        .await
+        .unwrap();
+    let delete = async {
+        held_up(&db).await;
+        deleting.commit().await.unwrap();
+    };
+    let credentials = json!({"token": secret.expose()});
+    let (response, ()) = tokio::join!(browser.sign_in(credentials), delete);
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(browser.cookies.is_empty());
+    assert_eq!(sessions_in(&db).await, []);
+}
+
+#[sqlx::test(migrations = false)]
+async fn refuses_a_sign_in_with_a_token_that_is_deleted_meanwhile(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let ci = robot(&db, "ci", false).await;
+    let secret = token(&db, &ci, None).await;
+    let mut browser = Browser::at(&server);
+
+    let mut deleting = db.begin().await.unwrap();
+    sqlx::query!("DELETE FROM tokens WHERE principal_id = $1", ci.id)
+        .execute(&mut *deleting)
+        .await
+        .unwrap();
+    let delete = async {
+        held_up(&db).await;
+        deleting.commit().await.unwrap();
+    };
+    let credentials = json!({"token": secret.expose()});
+    let (response, ()) = tokio::join!(browser.sign_in(credentials), delete);
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(browser.cookies.is_empty());
+    assert_eq!(sessions_in(&db).await, []);
+}
+
+#[sqlx::test(migrations = false)]
+async fn refuses_a_sign_in_with_a_password_whose_principal_is_deleted_meanwhile(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let mut browser = Browser::at(&server);
+
+    let mut deleting = db.begin().await.unwrap();
+    sqlx::query!("DELETE FROM principals WHERE name = $1", ADMIN)
+        .execute(&mut *deleting)
+        .await
+        .unwrap();
+    let delete = async {
+        held_up(&db).await;
+        deleting.commit().await.unwrap();
+    };
+    let credentials = json!({"name": ADMIN, "password": PASSWORD});
+    let (response, ()) = tokio::join!(browser.sign_in(credentials), delete);
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(browser.cookies.is_empty());
+    assert_eq!(sessions_in(&db).await, []);
+}
+
+#[sqlx::test(migrations = false)]
+async fn refuses_a_sign_in_whose_principal_is_locked_and_then_deleted(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let ci = robot(&db, "ci", false).await;
+    let secret = token(&db, &ci, None).await;
+    let mut browser = Browser::at(&server);
+
+    let mut deleting = db.begin().await.unwrap();
+    sqlx::query!("SELECT id FROM principals WHERE id = $1 FOR UPDATE", ci.id)
+        .fetch_one(&mut *deleting)
+        .await
+        .unwrap();
+    let delete = async {
+        held_up(&db).await;
+        sqlx::query!("DELETE FROM principals WHERE id = $1", ci.id)
+            .execute(&mut *deleting)
+            .await
+            .unwrap();
+        deleting.commit().await.unwrap();
+    };
+    let credentials = json!({"token": secret.expose()});
+    let (response, ()) = tokio::join!(browser.sign_in(credentials), delete);
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(browser.cookies.is_empty());
+    assert_eq!(sessions_in(&db).await, []);
 }
 
 #[sqlx::test(migrations = false)]

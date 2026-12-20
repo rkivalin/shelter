@@ -86,7 +86,12 @@ pub async fn open(
                  SELECT $1, principals.id, tokens.id,
                         least(now() + make_interval(secs => $4), tokens.expires_at)
                  FROM principals JOIN tokens ON tokens.principal_id = principals.id
-                 WHERE principals.id = $2 AND NOT principals.disabled AND tokens.hash = $3",
+                 WHERE principals.id = $2 AND NOT principals.disabled AND tokens.hash = $3
+                 -- The lock waits for a delete of the principal or of the
+                 -- token to be done, and then there is no session to open.
+                 -- It takes the principal first, as the delete of a
+                 -- principal does before it deletes the tokens.
+                 FOR KEY SHARE OF principals, tokens",
                 &id.hash(),
                 principal,
                 &token.hash(),
@@ -100,7 +105,8 @@ pub async fn open(
                 "INSERT INTO sessions (hash, principal_id, expires_at)
                  SELECT $1, id, now() + make_interval(secs => $3)
                  FROM principals
-                 WHERE id = $2 AND NOT disabled",
+                 WHERE id = $2 AND NOT disabled
+                 FOR KEY SHARE",
                 &id.hash(),
                 principal,
                 lifetime

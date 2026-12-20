@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO sessions (hash, principal_id, token_id, expires_at)\n                 SELECT $1, principals.id, tokens.id,\n                        least(now() + make_interval(secs => $4), tokens.expires_at)\n                 FROM principals JOIN tokens ON tokens.principal_id = principals.id\n                 WHERE principals.id = $2 AND NOT principals.disabled AND tokens.hash = $3\n                 -- The lock waits for a delete of the principal or of the\n                 -- token to be done, and then there is no session to open.\n                 -- It takes the principal first, as the delete of a\n                 -- principal does before it deletes the tokens.\n                 FOR KEY SHARE OF principals, tokens",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Int8",
+        "Bytea",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "764731d2ea55e839b1b583b125a2c9d2753e788ca825b3c537bcbb81fb6bb911"
+}

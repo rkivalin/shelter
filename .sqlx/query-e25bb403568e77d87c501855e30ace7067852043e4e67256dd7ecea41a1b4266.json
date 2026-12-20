@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO sessions (hash, principal_id, expires_at)\n                 SELECT $1, id, now() + make_interval(secs => $3)\n                 FROM principals\n                 WHERE id = $2 AND NOT disabled\n                 FOR KEY SHARE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Int8",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e25bb403568e77d87c501855e30ace7067852043e4e67256dd7ecea41a1b4266"
+}
