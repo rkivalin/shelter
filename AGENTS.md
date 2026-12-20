@@ -82,7 +82,8 @@ metric or what a command does, changes it in the same commit too.
 - `Dockerfile` builds a release for amd64 and arm64: the binary, its
   archives, the `.deb` and Arch packages that `release/nfpm.yaml` describes,
   and the image. `release/publish.sh` builds a release with it and
-  publishes it.
+  publishes it, with the image and the platforms that
+  `release/publish.conf` names.
 - `compose.yaml` is the dev stack: PostgreSQL with a hot standby and an
   S3-compatible object store. `dev/config.toml` runs shelter on it, with a
   global admin robot, `dev-admin`, in `dev/principals.toml`.
@@ -207,9 +208,15 @@ and the image `cr.shl.dev/shelter`, tagged `1.240`, `1` and `latest`.
   the notes, and `SHA256SUMS`, then pushes the tag and the image and
   creates the GitHub release. A run that stops after the tag picks up from
   it. There is no changelog file: the tags and the releases hold the notes.
-- It needs `gh` signed in, the GPG key that signs the tag, `docker login`
-  to the image's registry, and a buildx builder that builds for several
-  platforms at once:
+- The script is the same in every tool that releases this way: it is
+  changed here first and copied to the others unchanged. It takes the name
+  from `Cargo.toml`, which makes the build arguments `SHELTER_VERSION` and
+  `SHELTER_REVISION`, and what is shelter's own from `release/publish.conf`:
+  the image to push, which a tool without one leaves out, and the platforms
+  to build for. A change for shelter alone goes into that file.
+- It needs `gh` signed in, `jq`, `gpg` with the key that signs the tag,
+  `docker login` to the image's registry, and a buildx builder that builds
+  for several platforms at once:
   `docker buildx create --name shelter --driver docker-container`, then
   `--builder shelter`. `--out DIR` builds a release into a directory and
   publishes nothing, and `--image` or `SHELTER_IMAGE` pushes the image

@@ -1,7 +1,13 @@
 #!/bin/sh
-# Builds a release of shelter and publishes it: a signed tag, a GitHub
-# release with the archives and packages, and the container image. See
-# "Releases" in AGENTS.md.
+# This file is the same in every tool that releases this way: it is changed
+# in shelter's repository first, https://github.com/rkivalin/shelter, and
+# copied from there unchanged. A tool says what is its own in
+# release/publish.conf and never changes this file.
+#
+# Builds a release of the package that Cargo.toml names and publishes it: a
+# signed tag, a GitHub release with the archives and packages, and the
+# container image if release/publish.conf names one. See "Releases" in
+# AGENTS.md.
 #
 #   release/publish.sh [--out DIR] [--notes-file FILE] [--image NAME]
 #                      [--platform LIST] [--builder NAME] [--network MODE]
@@ -10,10 +16,12 @@
 #   --out DIR          build the release into DIR, with a draft of its notes,
 #                      and publish nothing
 #   --notes-file FILE  take the release notes from FILE instead of an editor
-#   --image NAME       the image repository (default $SHELTER_IMAGE, or
-#                      cr.shl.dev/shelter); `docker login` to it first
-#   --platform LIST    the platforms to build (default
-#                      linux/amd64,linux/arm64)
+#   --image NAME       the image repository (default $<NAME>_IMAGE, <NAME>
+#                      being the package's name in upper case with `-` as
+#                      `_`, or the image in publish.conf); `docker login` to
+#                      it first
+#   --platform LIST    the platforms to build (default the platforms in
+#                      publish.conf)
 #   --builder NAME     the buildx builder, which needs to build for several
 #                      platforms at once (default buildx's current one)
 #   --network MODE     the network of the build's RUN steps (host where the
@@ -22,7 +30,8 @@
 #
 # The version is the base number, the first part of the version in
 # Cargo.toml (N.0.0), and the build number, the count of commits: 1.240. A
-# release is made from main as GitHub has it, once CI has passed on it.
+# release is made from main as GitHub has it, once CI has passed on it. The
+# build gets the version as <NAME>_VERSION and the commit as <NAME>_REVISION.
 set -eu
 
 ROOT=$( cd "$( dirname "$0" )/.." && pwd )
@@ -30,8 +39,7 @@ cd "$ROOT"
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-out='' notes_file='' image=${SHELTER_IMAGE:-cr.shl.dev/shelter}
-platform=linux/amd64,linux/arm64 builder='' network=default force=0
+out='' notes_file='' image='' platform='' builder='' network=default force=0
 while [ $# -gt 0 ]; do
   case $1 in
     --out | --notes-file | --image | --platform | --builder | --network )
@@ -45,12 +53,53 @@ while [ $# -gt 0 ]; do
     --builder ) builder=$2; shift 2 ;;
     --network ) network=$2; shift 2 ;;
     --force ) force=1; shift ;;
-    -h | --help ) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help ) sed -n '1d; /^#/!q; s/^# \{0,1\}//p' "$0"; exit 0 ;;
     * ) die "unknown argument: $1" ;;
   esac
 done
 
-crate=$( sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1 )
+# Prints the value of a key of the [package] table of Cargo.toml.
+package() {
+  sed -n '/^\[package\]/,/^\[/s/^'"$1"' = "\(.*\)"$/\1/p' Cargo.toml | head -n 1
+}
+
+name=$( package name )
+printf '%s\n' "$name" | grep -Eq '^[A-Za-z][A-Za-z0-9_-]*$' ||
+  die "Cargo.toml must name the package in [package], not '$name'"
+upper=$( printf '%s\n' "$name" | tr a-z- A-Z_ )
+
+conf=release/publish.conf
+[ -f "$conf" ] || die "$conf is missing"
+conf_image='' conf_platforms='' seen=''
+while IFS= read -r line || [ -n "$line" ]; do
+  case $line in
+    '' | '#'* ) continue ;;
+    *=* ) ;;
+    * ) die "$conf: not a name=value line: $line" ;;
+  esac
+  key=${line%%=*} value=${line#*=}
+  case $value in
+    '' ) die "$conf: $key has no value" ;;
+    *[[:space:]]* ) die "$conf: the value of $key has spaces in it" ;;
+  esac
+  case " $seen " in
+    *" $key "* ) die "$conf sets $key twice" ;;
+  esac
+  seen="$seen $key"
+  case $key in
+    image ) conf_image=$value ;;
+    platforms ) conf_platforms=$value ;;
+    * ) die "$conf: unknown setting: $key" ;;
+  esac
+done <"$conf"
+[ -n "$conf_platforms" ] || die "$conf sets no platforms"
+
+[ -n "$image" ] || eval "image=\${${upper}_IMAGE:-}"
+[ -n "$image" ] || image=$conf_image
+[ -z "$image" ] || [ -n "$conf_image" ] || die "$conf names no image, so there is none to push to $image"
+[ -n "$platform" ] || platform=$conf_platforms
+
+crate=$( package version )
 base=${crate%.0.0}
 printf '%s\n' "$base" | grep -Eq '^[0-9]+$' ||
   die "the version in Cargo.toml must be N.0.0, N being the base number, not $crate"
@@ -159,11 +208,11 @@ mkdir -p "$dist"
 
 buildx() {
   docker buildx build "$ROOT" ${builder:+--builder "$builder"} --platform "$platform" --network "$network" \
-    --build-arg SHELTER_VERSION="$version" --build-arg SHELTER_REVISION="$head" \
+    --build-arg "${upper}_VERSION=$version" --build-arg "${upper}_REVISION=$head" \
     --build-arg SOURCE_DATE_EPOCH="$( git log -1 --format=%ct HEAD )" "$@"
 }
 
-printf 'building shelter %s (%s)\n' "$version" "$platform"
+printf 'building %s %s (%s)\n' "$name" "$version" "$platform"
 buildx --target dist --output "type=local,dest=$dist,platform-split=false"
 ( cd "$dist" && sha256sum -- * >SHA256SUMS )
 
@@ -177,13 +226,15 @@ key=$( git config user.signingkey ) || key=''
 gpg --armor --detach-sign ${key:+--local-user "$key"} --output "$dist/SHA256SUMS.asc" "$dist/SHA256SUMS"
 
 if [ $tagged = 0 ]; then
-  { printf 'shelter %s\n\n' "$version"; cat "$notes"; } >"$tmp/message"
+  { printf '%s %s\n\n' "$name" "$version"; cat "$notes"; } >"$tmp/message"
   git tag --sign --cleanup=verbatim --file "$tmp/message" "$tag" "$head"
 fi
 git push --quiet origin "refs/tags/$tag"
 
-printf 'pushing %s:%s\n' "$image" "$version"
-buildx --target image --tag "$image:$version" --tag "$image:$base" --tag "$image:latest" --push
+if [ -n "$image" ]; then
+  printf 'pushing %s:%s\n' "$image" "$version"
+  buildx --target image --tag "$image:$version" --tag "$image:$base" --tag "$image:latest" --push
+fi
 
-gh release create "$tag" --verify-tag --title "shelter $version" --notes-file "$notes" "$dist"/*
-printf 'done: shelter %s\n' "$version"
+gh release create "$tag" --verify-tag --title "$name $version" --notes-file "$notes" "$dist"/*
+printf 'done: %s %s\n' "$name" "$version"
