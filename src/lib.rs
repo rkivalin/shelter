@@ -19,6 +19,7 @@ pub mod hash;
 pub mod metrics;
 pub mod name;
 pub mod reference;
+pub mod reference_data;
 pub mod retention;
 pub mod scrub;
 pub mod server;

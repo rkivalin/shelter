@@ -50,10 +50,14 @@ metric or what a command does, changes it in the same commit too.
   prunes it.
   `metrics.rs` has what the server counts about itself, and serves it at
   `/metrics` on a listener of its own, from a table of the metrics.
-  `reference.rs` writes the reference of the configuration, the command
-  line and the metrics that `doc/reference.json` holds, from the JSON
-  Schema of the configuration file in `config.rs`, the arguments in
-  `main.rs` and the table in `metrics.rs`, and says what its format is.
+  `reference.rs` writes the reference that `doc/reference.json` holds and
+  says what its format is. It is the same file in the other tools that
+  write the format, so it is not changed for shelter alone: a change to it
+  is made here and copied to them. `reference_data.rs` gives it what
+  shelter has: the JSON Schema of the configuration file in `config.rs`,
+  the environment that shelter reads, the table in `metrics.rs` and the
+  pages of `doc/` that explain each of them, and `main.rs` adds the
+  arguments.
 - `ui/` holds the UI, a SvelteKit app. Its build in `ui/build` is
   embedded in a release build of shelter.
 - `migrations/` holds the database schema as sqlx migrations. They are
@@ -147,16 +151,23 @@ curl http://127.0.0.1:5001/metrics      # its metrics, on their own listener
   `cargo sqlx migrate run` and `cargo sqlx prepare -- --all-targets` with
   the dev stack up, and commit `.sqlx` with the change. CI refuses stale
   metadata.
-- `doc/reference.json` describes the settings, the command line and the
-  metrics as the code has them, and a test fails when it doesn't. After
-  changing a setting or its doc comment, an argument or a metric,
+- `doc/reference.json` describes the settings, the command line, the
+  environment and the metrics as the code has them, and a test fails when
+  it doesn't. After changing a setting or its doc comment, an argument, a
+  variable of the environment or a metric,
   `SHELTER_UPDATE_REFERENCE=1 cargo test --bin shelter reference` writes
-  it again, to commit with the change. A change to its format that a
-  reader of an older file would misread raises `FORMAT` in
-  `src/reference.rs`. Tests there also fail when `doc/configuration.md`
-  has no section on a setting, or the table of `doc/design.md` §10.2
-  leaves out a metric or its labels, and when either names one that the
-  code doesn't have.
+  it again, to commit with the change. `FORMAT` in `src/reference.rs` goes
+  up when a reader written for the format before would misread or refuse
+  the file: when a member changes what it means, goes away or stops being
+  required, and not when a member is added that an older reader can leave
+  alone. The site that shows the reference refuses a format that it
+  doesn't know, so a release that raises `FORMAT` is published only once
+  the site reads it. Tests in `src/reference_data.rs` also fail when
+  `doc/configuration.md` has no section on a setting or doesn't name a
+  variable of the environment, when a page or a heading that the reference
+  points to is missing, or when the table of `doc/design.md` §10.2 leaves
+  out a metric or its labels, and when either names one that the code
+  doesn't have.
 - A schema change is a new migration, made with
   `cargo sqlx migrate add <name>`. A migration that is on `main` never
   changes, because shelter refuses a database whose applied migrations

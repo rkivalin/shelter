@@ -1257,15 +1257,17 @@ relative path in the file is taken from the file's directory.
   (§10.1).
 - The bucket should have a lifecycle rule for incomplete multipart uploads
   (§5.5).
-- `doc/reference.json` describes the settings, the command line and the
-  metrics as the code has them, for the documentation to show: a JSON
-  Schema of the config file, made from the structures that the file is read
-  into and the doc comments of their fields, the arguments that the command
-  line is parsed with, and the table of metrics that `/metrics` writes the
-  help of each metric from. A test fails when the file differs from what
-  the code generates, so the tag of a release has the reference of its own
-  code, and two releases' files say what changed between them. The file
-  says which version of its format it is in.
+- `doc/reference.json` describes the settings, the command line, the
+  environment and the metrics as the code has them, for the documentation
+  to show: a JSON Schema of the config file, made from the structures that
+  the file is read into and the doc comments of their fields, the arguments
+  that the command line is parsed with, the variables of the environment
+  that shelter reads besides those of the arguments, the table of metrics
+  that `/metrics` writes the help of each metric from, and the pages of
+  `doc/` that explain each of them. A test fails when the file differs
+  from what the code generates, so the tag of a release has the reference
+  of its own code, and two releases' files say what changed between them.
+  The file says which version of its format it is in.
 - On `SIGTERM` or `SIGINT` shelter stops accepting connections and lets
   requests finish, for up to 30 seconds. A second `SIGTERM` or `SIGINT`
   ends that wait at once. An upload cut off by the deadline or by a second

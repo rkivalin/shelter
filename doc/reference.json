@@ -245,7 +245,20 @@
     "title": "shelter's configuration",
     "type": "object"
   },
-  "format": 1,
+  "environment": [
+    {
+      "default": "info",
+      "help": "Which events are logged: a level, such as `debug`, or a level for each module, as in `info,shelter::server=warn`",
+      "name": "RUST_LOG"
+    }
+  ],
+  "format": 2,
+  "guides": {
+    "command_line": "configuration.md#the-command-line-and-the-environment",
+    "configuration": "configuration.md",
+    "environment": "configuration.md#the-command-line-and-the-environment",
+    "metrics": "monitoring.md#metrics"
+  },
   "metrics": [
     {
       "help": "The version of shelter that runs.",
@@ -502,5 +515,6 @@
       "name": "shelter_database_fallback_up",
       "type": "gauge"
     }
-  ]
+  ],
+  "name": "shelter"
 }

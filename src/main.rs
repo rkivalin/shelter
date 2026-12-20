@@ -164,7 +164,9 @@ mod tests {
     #[test]
     fn describes_the_code_in_the_reference() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("doc/reference.json");
-        let reference = shelter::reference::generate(&Args::command());
+        let reference = shelter::reference_data::reference()
+            .command_line(Args::command())
+            .to_json();
         if env::var_os("SHELTER_UPDATE_REFERENCE").is_some() {
             fs::write(&path, &reference).unwrap();
         }
