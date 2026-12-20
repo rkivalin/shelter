@@ -12,8 +12,8 @@ release](https://github.com/rkivalin/shelter/releases) and in its signed
 tag, list under Upgrading what an upgrade to it asks of an operator. A
 release without that section asks nothing: installing it is the upgrade.
 
-The image is tagged with the version of each release, such as `1.37`, with
-its first number, `1`, and `latest`. `1` takes every release that needs no
+The image is tagged with the version of each release, with its first
+number, `1`, and with `latest`. `1` takes every release that needs no
 change of setup, and `latest` every release.
 
 ## Upgrading an instance
@@ -21,12 +21,12 @@ change of setup, and `latest` every release.
 1. Read the notes of the releases since the one that runs, for what they
    list under Upgrading.
 2. Install the new release:
-   - Debian and Ubuntu: `sudo apt install ./shelter_1.40-1_amd64.deb`,
+   - Debian and Ubuntu: `sudo apt install ./shelter_<version>-1_amd64.deb`,
      which restarts the unit if it runs. An example configuration that
      changed doesn't replace the one in `/etc/shelter` that was edited:
      the package manager asks.
-   - Arch Linux: `sudo pacman -U shelter-1.40-1-x86_64.pkg.tar.zst`, then
-     `sudo systemctl restart shelter`.
+   - Arch Linux: `sudo pacman -U shelter-<version>-1-x86_64.pkg.tar.zst`,
+     then `sudo systemctl restart shelter`.
    - The binary: replace `/usr/bin/shelter`, then restart the unit.
    - The image: pull the new one and create the container anew, as with
      `docker compose pull && docker compose up --detach`.

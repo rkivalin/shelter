@@ -34,17 +34,22 @@ uploads in flight, about 21 MiB for each at the default settings
 
 Each [release](https://github.com/rkivalin/shelter/releases) has packages
 for Debian, Ubuntu and Arch Linux, archives of the binary, and a
-`SHA256SUMS` file signed by the maintainer. The examples below install
-release 1.37; take the number of the latest one instead.
+`SHA256SUMS` file signed by the maintainer.
+
+<!-- github -->
+Below, put the number of the
+[latest release](https://github.com/rkivalin/shelter/releases/latest) in
+place of `<version>`.
+<!-- /github -->
 
 ### Debian and Ubuntu
 
 ```sh
-curl -fLO https://github.com/rkivalin/shelter/releases/download/v1.37/shelter_1.37-1_amd64.deb
-sudo apt install ./shelter_1.37-1_amd64.deb
+curl -fLO https://github.com/rkivalin/shelter/releases/download/v<version>/shelter_<version>-1_amd64.deb
+sudo apt install ./shelter_<version>-1_amd64.deb
 ```
 
-On aarch64, the package is `shelter_1.37-1_arm64.deb`. It installs the
+On aarch64, the package is `shelter_<version>-1_arm64.deb`. It installs the
 binary as `/usr/bin/shelter`, the systemd unit, and an example
 configuration as `/etc/shelter/config.toml`. The unit stays disabled until
 it is enabled, since the configuration has to be filled in first, and an
@@ -53,22 +58,23 @@ upgrade restarts it if it runs.
 ### Arch Linux
 
 ```sh
-curl -fLO https://github.com/rkivalin/shelter/releases/download/v1.37/shelter-1.37-1-x86_64.pkg.tar.zst
-sudo pacman -U shelter-1.37-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/rkivalin/shelter/releases/download/v<version>/shelter-<version>-1-x86_64.pkg.tar.zst
+sudo pacman -U shelter-<version>-1-x86_64.pkg.tar.zst
 ```
 
-On aarch64, the package is `shelter-1.37-1-aarch64.pkg.tar.zst`. It
+On aarch64, the package is `shelter-<version>-1-aarch64.pkg.tar.zst`. It
 installs the same files as the `.deb`, and leaves the unit disabled too.
 
 ### The binary
 
-`shelter-1.37-x86_64-linux.tar.gz` and `shelter-1.37-aarch64-linux.tar.gz`
-hold the binary, the unit and the example configuration. The unit runs
-`/usr/bin/shelter`:
+`shelter-<version>-x86_64-linux.tar.gz` and
+`shelter-<version>-aarch64-linux.tar.gz` hold the binary, the unit and the
+example configuration. The unit runs `/usr/bin/shelter`:
 
 ```sh
-tar -xzf shelter-1.37-x86_64-linux.tar.gz
-cd shelter-1.37-x86_64-linux
+curl -fLO https://github.com/rkivalin/shelter/releases/download/v<version>/shelter-<version>-x86_64-linux.tar.gz
+tar -xzf shelter-<version>-x86_64-linux.tar.gz
+cd shelter-<version>-x86_64-linux
 sudo install -m 0755 shelter /usr/bin/shelter
 sudo install -m 0644 shelter.service /etc/systemd/system/shelter.service
 sudo install -d /etc/shelter
@@ -78,10 +84,15 @@ sudo systemctl daemon-reload
 
 ### The container image
 
-The image is `cr.shl.dev/shelter`, for amd64 and arm64. Each release is
-tagged with its version, such as `1.37`, with the first number of it, `1`,
-and `latest`. `1` follows every release that an upgrade can take without a
-change of setup ([Upgrading](upgrading.md)).
+The image is `cr.shl.dev/shelter`, for amd64 and arm64:
+
+```sh
+docker pull cr.shl.dev/shelter:<version>
+```
+
+Each release is tagged with its version, with the first number of it, `1`,
+and with `latest`. `1` follows every release that an upgrade can take
+without a change of setup ([Upgrading](upgrading.md)).
 
 ### Checking a download
 
@@ -90,8 +101,8 @@ change of setup ([Upgrading](upgrading.md)).
 maintainer:
 
 ```sh
-curl -fLO https://github.com/rkivalin/shelter/releases/download/v1.37/SHA256SUMS
-curl -fLO https://github.com/rkivalin/shelter/releases/download/v1.37/SHA256SUMS.asc
+curl -fLO https://github.com/rkivalin/shelter/releases/download/v<version>/SHA256SUMS
+curl -fLO https://github.com/rkivalin/shelter/releases/download/v<version>/SHA256SUMS.asc
 curl -fsSL https://github.com/rkivalin.gpg | gpg --import
 gpg --verify SHA256SUMS.asc SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
