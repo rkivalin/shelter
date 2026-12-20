@@ -89,10 +89,17 @@ metric or what a command does, changes it in the same commit too.
   global admin robot, `dev-admin`, in `dev/principals.toml`.
 - `.sqlx/` holds the query metadata, and `.env` the settings of the
   development tools. Both are described below.
-- `.github/workflows/ci.yml` runs the checks, the tests again on the
-  oldest PostgreSQL that shelter supports, the distribution-spec
-  conformance suite and `tests/clients.sh`, and checks and builds the UI
-  into a release build.
+- `.github/workflows/ci.yml` runs the checks and the tests in the job
+  `check`, and builds the release in the job `package`, as "Releases"
+  says. These two jobs, and what comes before them, are the same in the
+  other tools that are built this way, so they are not changed for shelter
+  alone: a change to them is made here and copied to them. What is
+  shelter's own in `check`, the dev stack and the check of `.sqlx`, goes
+  between the lines `# BEGIN own steps` and `# END own steps`, as the top
+  of the file says. The jobs after `package` are shelter's own: the tests
+  again on the oldest PostgreSQL that shelter supports, the
+  distribution-spec conformance suite, `tests/clients.sh`, and the checks
+  of the UI and a release build with it.
 - `doc/` holds the design, `design.md`, and the documentation for
   operators, which `doc/README.md` lists: installing, configuring,
   managing access, retention, running in production, monitoring,
@@ -208,6 +215,13 @@ and the image `cr.shl.dev/shelter`, tagged `1.240`, `1` and `latest`.
   the notes, and `SHA256SUMS`, then pushes the tag and the image and
   creates the GitHub release. A run that stops after the tag picks up from
   it. There is no changelog file: the tags and the releases hold the notes.
+- CI builds the release too, with `release/publish.sh --out`, and
+  publishes nothing: for amd64 alone on a pull request, and for every
+  platform of `release/publish.conf` on `main`. A release build that broke,
+  such as a base image, nFPM or the cross build for arm64, shows there
+  before a release. CI emulates no other platform, so the Dockerfile has to
+  cross-compile for arm64, as it does. The script waits for the workflow by
+  its file name, `ci.yml`.
 - The script is the same in every tool that releases this way: it is
   changed here first and copied to the others unchanged. It takes the name
   from `Cargo.toml`, which makes the build arguments `SHELTER_VERSION` and
