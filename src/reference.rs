@@ -85,9 +85,9 @@
 //! a member for each column that it has a value for, by the `id` of the
 //! column. A cell is a string, or a list of strings shown one to a line.
 //!
-//! The `help` of an argument, of one of its values and of a variable, the
-//! `description` of a table and a cell that isn't code are text with code
-//! in backticks.
+//! The `about` of a command, the `help` of an argument, of one of its
+//! values, of a variable and of a metric, the `description` of a table and
+//! a cell that isn't code are text with code in backticks.
 //!
 //! # The page of the configuration
 //!
