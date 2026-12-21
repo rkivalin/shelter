@@ -244,7 +244,9 @@ ends its sessions and its use of the JSON API at once.
 
 A change to the principals file takes effect when a reload reads it. The
 sessions of a managed robot end when it leaves the file, and not when its
-password changes there.
+password changes there. `sudo shelter config-check` checks the file before a
+reload ([Checking the
+configuration](configuration.md#checking-the-configuration)).
 
 ## Clients
 

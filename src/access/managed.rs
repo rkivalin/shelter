@@ -253,6 +253,13 @@ struct Entry {
     admin: bool,
 }
 
+/// Checks that the file at `path` can be read and holds managed principals.
+/// Whether the registry has a principal of the same name outside the file
+/// shows only when [`Principals::load`] reads it.
+pub fn check(path: &Path) -> Result<()> {
+    read(path).map(drop)
+}
+
 fn read(path: &Path) -> Result<HashMap<String, Arc<Robot>>> {
     let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     parse(&text).with_context(|| format!("parsing {}", path.display()))

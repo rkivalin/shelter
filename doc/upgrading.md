@@ -20,7 +20,9 @@ change of setup, and `latest` every release.
 
 1. Read the notes of the releases since the one that runs, for what they
    list under Upgrading.
-2. Install the new release:
+2. Check the configuration with the new release, while the old one goes on
+   serving, as below.
+3. Install the new release:
    - Debian and Ubuntu: `sudo apt install ./shelter_<version>-1_amd64.deb`,
      which restarts the unit if it runs. An example configuration that
      changed doesn't replace the one in `/etc/shelter` that was edited:
@@ -30,8 +32,34 @@ change of setup, and `latest` every release.
    - The binary: replace `/usr/bin/shelter`, then restart the unit.
    - The image: pull the new one and create the container anew, as with
      `docker compose pull && docker compose up --detach`.
-3. The new version migrates the database when it starts, and logs `the
+4. The new version migrates the database when it starts, and logs `the
    database schema is up to date` once it has.
+
+### Checking the configuration first
+
+`shelter config-check` finds a setting that the new release doesn't take,
+or a file that it can't read, without starting ([Checking the
+configuration](configuration.md#checking-the-configuration)). A restart
+stops the old process before the new one reads the configuration, so run
+the check of the new release before the restart:
+
+- Debian and Ubuntu, where installing the package restarts the unit, with
+  the binary from the package:
+
+  ```sh
+  dpkg-deb --extract shelter_<version>-1_amd64.deb new
+  sudo ./new/usr/bin/shelter config-check
+  ```
+
+- Arch Linux: `sudo shelter config-check` between `pacman` and the restart.
+- The binary: `sudo ./shelter config-check` in the unpacked archive.
+- The image: `docker compose run --rm --no-deps shelter config-check`
+  between `docker compose pull` and `docker compose up`, or `docker run`
+  with the new image and the volume of the old container.
+
+If it logs an error, change the configuration and check again before going
+on. The check doesn't connect to the database, so it can't say whether the
+migrations will apply.
 
 ## Several instances
 

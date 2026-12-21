@@ -235,7 +235,10 @@ over instead, which works too.
 
 A reload, `systemctl reload shelter`, reads the principals file again. Any
 other change of the configuration takes a restart. Restart several
-instances one at a time, each once the one before it serves again.
+instances one at a time, each once the one before it serves again. Before
+either, `sudo shelter config-check` finds a mistake in the configuration
+while shelter goes on serving ([Checking the
+configuration](configuration.md#checking-the-configuration)).
 
 ## Resources
 

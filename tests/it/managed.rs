@@ -260,6 +260,16 @@ async fn does_not_start_with_a_name_it_does_not_manage(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "shelter::db::MIGRATOR")]
+async fn does_not_start_with_a_file_that_a_check_refuses(db: PgPool) {
+    let file = File::new("[[robot]]\nname = \"ci\"\npassword_hash = \"secret\"\n");
+    let config = config(&db, Some(&file));
+    let refused = format!("{:#}", Server::check(&config).unwrap_err());
+    assert!(refused.contains("robot \"ci\""), "{refused}");
+    let error = Server::start(&config).await.err().unwrap();
+    assert_eq!(format!("{error:#}"), refused);
+}
+
+#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
 async fn disables_every_managed_principal_without_a_file(db: PgPool) {
     let file = File::new(&entry("ci", bcrypt, true));
     TestServer::start_with(config(&db, Some(&file)))

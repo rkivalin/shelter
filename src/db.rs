@@ -207,12 +207,11 @@ async fn ask(
 /// the fallback is taken in its place as long as it doesn't answer. Any
 /// other error of the primary is one all the same.
 pub async fn connect(database: &Database) -> Result<Db> {
-    let primary = options(&database.url).context("reading the database URL")?;
-    let Some(fallback_url) = &database.fallback_url else {
+    let (primary, fallback) = both_options(database)?;
+    let Some(fallback) = fallback else {
         prepare(&primary).await?;
         return Ok(Db::from(pool(primary)));
     };
-    let fallback = options(fallback_url).context("reading the URL of the fallback database")?;
     let in_use = match prepare(&primary).await {
         Ok(()) => false,
         Err(err) if unanswered(&err) => {
@@ -236,6 +235,20 @@ pub async fn connect(database: &Database) -> Result<Db> {
             turns: AtomicU64::new(in_use.into()),
         }),
     })))
+}
+
+/// Checks the URLs of `database` as [`connect`] does, without connecting.
+pub fn check(database: &Database) -> Result<()> {
+    both_options(database).map(drop)
+}
+
+/// The options that the URL of the primary and the one of the fallback, if
+/// there is one, stand for.
+fn both_options(database: &Database) -> Result<(PgConnectOptions, Option<PgConnectOptions>)> {
+    let primary = options(&database.url).context("reading the database URL")?;
+    let fallback = database.fallback_url.as_ref().map(options).transpose();
+    let fallback = fallback.context("reading the URL of the fallback database")?;
+    Ok((primary, fallback))
 }
 
 fn options(url: &Secret) -> Result<PgConnectOptions> {

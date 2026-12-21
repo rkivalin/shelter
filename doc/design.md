@@ -1205,6 +1205,7 @@ banner = "Read-only on Saturday from 10:00 UTC"    # optional, §9
 shelter reads `/etc/shelter/config.toml`, or the file that `--config` names.
 A key it doesn't know is an error, so a typo can't pass for a setting. A
 relative path in the file is taken from the file's directory.
+`shelter config-check` checks the configuration and exits.
 
 - Secrets are read from files, so systemd credentials and container secret
   mounts both work. The `credentials_file` of `[storage]` is in the format
@@ -1224,6 +1225,14 @@ relative path in the file is taken from the file's directory.
   variable sets the level, which is `info` by default, and can filter by
   module. A request is logged when its response starts, with its `status`
   and the `latency_ms` until then.
+- `shelter config-check` runs the checks of a start that depend on nothing
+  but the configuration and the files it names, the principals file
+  included, and gives the same errors through the same log, with exit code
+  1. It connects to nothing, listens on nothing and writes nothing, so it
+  can run beside the process that serves, before a restart. It reads the
+  files rather than skipping one that is missing, since a start would fail
+  without it: to check with the credentials of a systemd unit, it runs in
+  one.
 - shelter ships as `.deb` and Arch packages with a hardened systemd unit
   (`DynamicUser`, `ProtectSystem=strict`, no writable paths), and as a
   container image. The unit hands the configuration and the files it names

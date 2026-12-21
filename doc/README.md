@@ -8,8 +8,8 @@ Permissions, visibility and retention are set per namespace in the web UI.
 
 - [Installing shelter](install.md): what it needs, getting it, preparing
   the database and the bucket, the first admin and the first push.
-- [Configuration](configuration.md): every setting, the command line and
-  the systemd unit.
+- [Configuration](configuration.md): every setting, the command line,
+  checking a configuration and the systemd unit.
 - [Users, robots and permissions](access.md): signing in, single sign-on,
   access tokens, managed robots, namespaces and grants.
 - [Retention and cleanup](retention.md): retention rules, garbage

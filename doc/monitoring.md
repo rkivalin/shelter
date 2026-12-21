@@ -142,7 +142,9 @@ that it belongs to under `span`:
 
 ### shelter doesn't start
 
-It logs why as an error, and exits:
+It logs why as an error, and exits. `sudo shelter config-check` gives the
+errors of the configuration and its files without a start ([Checking the
+configuration](configuration.md#checking-the-configuration)).
 
 | The log says | What to do |
 | ------------ | ---------- |

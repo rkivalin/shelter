@@ -17,7 +17,9 @@ metric or what a command does, changes it in the same commit too.
 
 ## Layout
 
-- `src/main.rs` is the command line: arguments, logging and signals. The
+- `src/main.rs` is the command line: arguments, logging, signals and the
+  subcommand `config-check`, which calls `Server::check` in `server.rs`: a
+  check that a start makes without the database or network goes there. The
   rest is the library crate, which the tests use to run a server in
   process: `config.rs` reads the configuration file and its secrets,
   `db.rs` connects to the database, migrates it, tells when it is
@@ -122,7 +124,8 @@ curl http://127.0.0.1:5001/metrics      # its metrics, on their own listener
   Where the Docker daemon isn't local, set `SHELTER_DEV_HOST` in the
   environment to the address its ports are reached at: Compose, sqlx and
   the tests follow it. `dev/config.toml` doesn't, so run shelter from an
-  edited copy there.
+  edited copy there. The tests of `config-check` need no stack:
+  `cargo test --test it config_check` runs them alone.
 - shelter runs on PostgreSQL 15 or later (`OLDEST_POSTGRES` in `db.rs`).
   The dev stack runs the latest release, or the major version that
   `SHELTER_DEV_POSTGRES` in the environment names:

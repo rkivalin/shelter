@@ -27,7 +27,7 @@ use self::linger::{Lingering, Peer};
 use self::proxy::Listener;
 use crate::access::bearer::Signer;
 use crate::access::limits::{self, Limits};
-use crate::access::managed::Principals;
+use crate::access::managed::{self, Principals};
 use crate::access::oidc::Provider;
 use crate::access::sessions;
 use crate::access::tokens::{self, Uses};
@@ -101,6 +101,23 @@ pub struct Server {
 }
 
 impl Server {
+    /// Checks what [`start`](Self::start) would refuse in `config` whatever
+    /// the database and the network are like: the URLs of the databases, the
+    /// managed principals in their file, and the setup of the clients of the
+    /// object store and of the OIDC provider. It connects to nothing, and
+    /// its errors are those of `start`.
+    pub fn check(config: &Config) -> Result<()> {
+        Store::new(&config.storage)?;
+        db::check(&config.database)?;
+        if let Some(path) = &config.auth.principals_file {
+            managed::check(path)?;
+        }
+        if let Some(oidc) = &config.auth.oidc {
+            Provider::new(oidc, &config.external_url)?;
+        }
+        Ok(())
+    }
+
     /// Connects to the database, brings its schema up to date, reads the
     /// managed principals and binds the listen address, and the one of
     /// the metrics if the configuration has it. With a database to fall

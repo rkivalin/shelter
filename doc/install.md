@@ -237,6 +237,17 @@ The example configuration explains every setting in a comment, and
 [Configuration](configuration.md) explains them in full. A relative path is
 taken from the directory of the configuration.
 
+Check it before the first start:
+
+```sh
+sudo shelter config-check
+```
+
+It prints nothing if the configuration and the files that it names are in
+order, and the error if not. It doesn't connect to the database or the
+bucket ([Checking the
+configuration](configuration.md#checking-the-configuration)).
+
 ## Starting shelter
 
 ### With systemd
@@ -326,7 +337,8 @@ A new registry has no admin, and there are two ways to make the first one
   the email address of the first admin, who becomes a global admin by
   signing in ([Single sign-on](access.md#single-sign-on)).
 
-Restart shelter for a change of the configuration to take effect.
+Restart shelter for a change of the configuration to take effect, once
+`sudo shelter config-check` finds nothing wrong with it.
 
 ## The first namespace
 

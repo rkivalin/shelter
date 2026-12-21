@@ -16,6 +16,9 @@ those that are optional in comments and set to their defaults.
   `systemctl reload shelter`) reads the [principals
   file](#authprincipals_file) again and nothing else, and any other change
   takes a restart.
+- `shelter config-check` checks the file and the files that it names
+  without starting ([Checking the
+  configuration](#checking-the-configuration)).
 - Where several instances serve a registry, they should have the same
   settings ([Several instances](production.md#several-instances)).
 
@@ -288,7 +291,13 @@ it is written. A new banner takes a restart.
 
 ```
 shelter [--config FILE] [--log-format text|json]
+shelter config-check [--config FILE] [--log-format text|json]
 ```
+
+`shelter` alone starts the server. `shelter config-check` checks the
+configuration and exits ([Checking the
+configuration](#checking-the-configuration)). The options go before or
+after `config-check`:
 
 - `--config FILE`, `-c FILE`: the configuration file. Default:
   `/etc/shelter/config.toml`.
@@ -303,6 +312,76 @@ shelter [--config FILE] [--log-format text|json]
 above by default. `RUST_LOG=debug` logs more, and
 `RUST_LOG=info,shelter::server=warn` leaves out the line that each request
 logs ([Logs](monitoring.md#logs)).
+
+shelter exits with 0 after a stop that it was told to make and after a
+check that found nothing wrong, with 1 after an error, which it logs, and
+with 2 when it can't take the command line.
+
+## Checking the configuration
+
+```sh
+sudo shelter config-check
+```
+
+reads the configuration as a start does and exits, without listening,
+connecting to anything or writing anything. It exits with 0 if a start
+would take the configuration, and prints nothing then but the warnings
+that a start would log, such as one of a parameter in the URL of the
+database that it ignores. Else it logs the error that a start would, and
+exits with 1:
+
+```
+ERROR shelter: reading /etc/shelter/secret: No such file or directory (os error 2)
+```
+
+It checks:
+
+- the configuration file: that it is TOML, that shelter knows every key,
+  that the required ones are there and that each has a value that it
+  takes;
+- the files that the configuration names, which it reads as a start does:
+  the URLs of the databases, the access key of the bucket, the secrets that
+  tokens are signed with, the principals file with its password hashes, and
+  the credentials for the OIDC provider. It takes them from where the
+  configuration says, so it needs to be allowed to read them: `sudo`, as
+  in `/etc/shelter` only root may.
+
+An exit with 0 doesn't say that shelter will start. These show at a start
+only:
+
+- a database that can't be reached, refuses the role or is too old, a
+  certificate that its URL names in `sslrootcert`, and migrations that
+  fail;
+- a robot of the principals file whose name another principal of the
+  registry has;
+- an address that shelter can't listen on, such as one in use.
+
+And these don't keep shelter from starting, but show once they are used: an
+object store that doesn't answer, a bucket that isn't there, an access key
+that is refused, and an OIDC provider that can't be reached.
+
+Run from a shell, it doesn't see what the systemd unit sees. A file that
+is in `/etc/shelter` but has no `LoadCredential=` line passes the check,
+and the unit doesn't start without the line. And a file that the unit
+loads from elsewhere, or encrypted, is missing for the check. To check with
+the credentials of a unit, run it in one, with the `LoadCredential=` and
+`LoadCredentialEncrypted=` lines of `systemctl cat shelter` as properties:
+
+```sh
+sudo systemd-run --pipe --wait --quiet \
+  --property=LoadCredential=config.toml:/etc/shelter/config.toml \
+  --property=LoadCredential=database-url:/etc/shelter/database-url \
+  --property=LoadCredential=s3-credentials:/etc/shelter/s3-credentials \
+  --property=LoadCredentialEncrypted=secret:/etc/shelter/secret.cred \
+  /usr/bin/shelter --config '${CREDENTIALS_DIRECTORY}/config.toml' config-check
+```
+
+With the image, the check takes the mount of the container that serves:
+
+```sh
+docker run --rm --volume /srv/shelter:/etc/shelter:ro \
+  cr.shl.dev/shelter:1 config-check
+```
 
 ## Under systemd
 

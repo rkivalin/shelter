@@ -4,6 +4,7 @@
     "arguments": [
       {
         "default": "/etc/shelter/config.toml",
+        "global": true,
         "help": "The configuration file",
         "long": "config",
         "short": "c",
@@ -12,6 +13,7 @@
       {
         "default": "text",
         "env": "SHELTER_LOG_FORMAT",
+        "global": true,
         "help": "The format of the log on standard error",
         "long": "log-format",
         "value_name": "FORMAT",
@@ -37,7 +39,14 @@
         "short": "V"
       }
     ],
-    "name": "shelter"
+    "name": "shelter",
+    "subcommands": [
+      {
+        "about": "Check the configuration as a start does, and exit",
+        "arguments": [],
+        "name": "config-check"
+      }
+    ]
   },
   "configuration": {
     "$defs": {

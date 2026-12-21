@@ -1,4 +1,5 @@
-//! Integration tests. They need the dev stack: `docker compose up -d --wait`.
+//! Integration tests. They need the dev stack, `docker compose up -d --wait`,
+//! except those of `config_check`.
 
 mod access;
 mod api;
@@ -7,6 +8,7 @@ mod authorization;
 mod blobs;
 mod claims;
 mod common;
+mod config_check;
 mod db;
 mod deletions;
 mod events;

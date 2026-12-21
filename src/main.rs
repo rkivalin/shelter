@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
-use clap::{Parser, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum};
 use shelter::config::Config;
 use shelter::server::Server;
 use tokio::signal::unix::{SignalKind, signal};
@@ -22,6 +22,7 @@ struct Args {
     #[arg(
         short,
         long,
+        global = true,
         value_name = "FILE",
         default_value = "/etc/shelter/config.toml"
     )]
@@ -30,12 +31,28 @@ struct Args {
     /// The format of the log on standard error
     #[arg(
         long,
+        global = true,
         value_name = "FORMAT",
         env = "SHELTER_LOG_FORMAT",
         value_enum,
         default_value_t
     )]
     log_format: LogFormat,
+
+    /// Without one, shelter starts the server.
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Check the configuration as a start does, and exit
+    ///
+    /// Reads the configuration file and the files that it names, and connects
+    /// to nothing: whether the database and the object store answer shows at a
+    /// start only. Exits with 0 if a start would take the configuration, and
+    /// else logs the error that a start would and exits with 1.
+    ConfigCheck,
 }
 
 #[derive(Clone, Copy, Default, ValueEnum)]
@@ -101,6 +118,9 @@ fn describe(err: &anyhow::Error) -> String {
 
 async fn run(args: &Args) -> Result<()> {
     let config = Config::load(&args.config)?;
+    if let Some(Command::ConfigCheck) = args.command {
+        return Server::check(&config);
+    }
     let server = Server::start(&config).await?;
 
     let managed = server.managed();
