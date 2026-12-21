@@ -48,7 +48,9 @@ COPY dev dev
 COPY doc doc
 COPY --from=ui /src/ui/build ui/build
 ENV SQLX_OFFLINE=true
-RUN --mount=type=cache,target=/usr/local/cargo/registry,id=shelter-cargo-registry \
+# The platforms build at the same time, and cargo's lock on its registry is
+# outside of what BuildKit mounts, so each has a registry cache of its own.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,id=shelter-cargo-registry-$TARGETARCH \
     --mount=type=cache,target=/src/target,id=shelter-target-$TARGETARCH <<EOF
 set -eu
 target=$( cat /target )
