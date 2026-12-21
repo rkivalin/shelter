@@ -1,11 +1,11 @@
-//! The reference of a tool, which `doc/reference.json` holds for the
-//! documentation to show: its configuration file, its command line, the
-//! environment that it reads, its metrics and tables of its own.
+//! The reference of a tool, which `doc/reference.json` holds for the docs
+//! on <https://kivalin.dev> to show: its configuration file, its command
+//! line, the environment that it reads, its metrics and tables of its own.
 //!
-//! This file is the same in every tool that writes this format. It is
-//! changed in shelter's repository first and copied from there as it is.
-//! It needs `clap`, with its `env` feature, and `serde_json`, and a tool
-//! gives it the JSON Schema of its configuration file as JSON.
+//! This file writes the format that the site reads, and knows nothing of
+//! the tool that it is in, which gives it what it has. It needs `clap`,
+//! with its `env` feature, and `serde_json`, and takes the JSON Schema of
+//! the configuration file as JSON.
 //!
 //! A tool builds its [`Reference`] from what it has, and a test of the tool
 //! compares the text of [`Reference::to_json`] with `doc/reference.json`.
