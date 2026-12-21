@@ -11,9 +11,11 @@
 //! compares the text of [`Reference::to_json`] with `doc/reference.json`.
 //! In tests, `assert_guides_exist`, `assert_configuration_documented` and
 //! `assert_environment_documented` check a reference against the pages of
-//! the docs. A tool that is only a binary needs this file in its tests
-//! alone, and uses a part of it, so it declares the module as
-//! `#[cfg(test)] #[allow(dead_code)] mod reference;`.
+//! the docs. They read the pages from the folder of the docs that a test
+//! gives them, such as `doc/`, which a build that runs the tests has to
+//! have, and the tests of this file read no folder. A tool that is only a
+//! binary needs this file in its tests alone, and uses a part of it, so it
+//! declares the module as `#[cfg(test)] #[allow(dead_code)] mod reference;`.
 //!
 //! # The format
 //!
@@ -29,7 +31,8 @@
 //! `null`, an empty list or an empty object.
 //!
 //! - `configuration`: the JSON Schema of the configuration file, of draft
-//!   2020-12. A section is an object. A setting has a `description` in
+//!   2020-12, which the site reads as "The page of the configuration"
+//!   says. A section is an object. A setting has a `description` in
 //!   Markdown, with each paragraph on a line, its `default` if it has one,
 //!   and is in its section's `required` if the file has to set it.
 //! - `command_line`: the command, with its `name`, its `about` if it has
@@ -54,9 +57,8 @@
 //!   `command_line`, the `environment` and the `metrics`, each a path from
 //!   the folder of the docs, which holds the reference, with a fragment if
 //!   it is a section of the page: `usage.md`, `operating.md#metrics`. The
-//!   page of the configuration has a heading for each setting, as its name
-//!   in code (``### `server.listen` ``), and one for each section
-//!   (``## `[server]` ``), which the reference of each links to.
+//!   page of the configuration has a heading for each section and each
+//!   setting, which the reference of each links to.
 //!
 //! An argument has its `long` and its `short` name without their dashes,
 //! and the `value_name` of the value that it takes: one without either name
@@ -86,6 +88,61 @@
 //! The `help` of an argument, of one of its values and of a variable, the
 //! `description` of a table and a cell that isn't code are text with code
 //! in backticks.
+//!
+//! # The page of the configuration
+//!
+//! The page that `guides` names for the `configuration` has a heading for
+//! each section and each setting, with its name in code, and the site links
+//! each to its heading. `assert_configuration_documented` fails on a page
+//! that leaves one out, has two for one, or has one for a name that the
+//! configuration doesn't have, and on a schema that the site refuses,
+//! saying where.
+//!
+//! - A setting is a key that holds no table, a table of values such as a
+//!   map of strings included. Its name is its path, with dots, and its
+//!   heading is of level 3: ``### `server.listen` ``.
+//! - A section is a table with a setting of its own. Its heading is of
+//!   level 2, its name in brackets: ``## `[server]` ``. The top and a table
+//!   without a setting of its own have none.
+//! - An entry of a table whose keys the file names, a map of structs in
+//!   `additionalProperties`, has `<name>` for its key:
+//!   ``## `[peer.<name>]` ``, ``### `peer.<name>.address` ``.
+//! - The table of an array of tables, a `Vec` of structs in `items`, is a
+//!   section in double brackets even without a setting of its own, and the
+//!   array adds nothing to the names: ``## `[[job]]` ``,
+//!   ``### `job.name` ``.
+//! - These nest key by key, as in ``## `[[peer.<name>.route]]` ``.
+//! - Variants are a `oneOf` of tables that each require the same key, the
+//!   tag, set to a string `const` of their own, as serde's internally
+//!   tagged enums have them. The tag is a setting of their table, which
+//!   makes it a section, and each key of a variant is named as one of the
+//!   table, with one heading however many variants have it. The keys
+//!   beside the `oneOf`, as a flattened enum has them, are the table's own.
+//! - A `$ref` to a type of `$defs` that holds a table is read in its place,
+//!   with the keys beside it winning, and one to a value is a setting.
+//!   `null` is left out of a list of types, of `anyOf` and `oneOf`, and as
+//!   a default, so that an `Option` is a key that may be left out.
+//!
+//! The site refuses, and so does the check:
+//!
+//! - a key, or a value of a tag, that isn't a bare key of TOML, made of
+//!   letters, digits, `_` and `-`;
+//! - a `$ref` that isn't to a type of `$defs`, and a type that is in
+//!   itself;
+//! - `allOf`, `not`, `if`, `patternProperties`, `dependentSchemas`,
+//!   `prefixItems` and `propertyNames`, and `items` that is a list;
+//! - a key that is either a table or a value, such as `anyOf` of a table
+//!   and a string, or `oneOf` that mixes tables and values;
+//! - variants without a tag, or with more than one;
+//! - a variant that has a table, variants or keys that the file names;
+//! - a key that both a table and one of its variants have, or that is its
+//!   tag;
+//! - a table with keys of its own and keys that the file names, as a
+//!   flattened map beside fields has them;
+//! - an array of arrays of tables, and an array of tables whose keys the
+//!   file names, which no heading can show;
+//! - two names whose headings would have the same anchor, as GitHub makes
+//!   it: a setting `ab` beside a setting `b` of a section `[a]`.
 
 use std::collections::BTreeSet;
 
@@ -612,11 +669,12 @@ fn argument(arg: &Arg) -> Value {
 
 #[cfg(test)]
 mod checks {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fmt::Display;
     use std::fs;
     use std::path::Path;
 
-    use serde_json::Value;
+    use serde_json::{Map, Value};
 
     use super::{Part, Reference};
 
@@ -648,15 +706,18 @@ mod checks {
 
         /// Asserts that the page of the guide of the configuration in
         /// `docs` has a heading for each setting and for each section of
-        /// the configuration, and none for one that it doesn't have.
+        /// the configuration, once, and none for one that it doesn't have,
+        /// as "The page of the configuration" says.
+        ///
+        /// # Panics
+        ///
+        /// Also if the configuration has what the site refuses, saying
+        /// where it is.
         pub fn assert_configuration_documented(&self, docs: &Path) {
             let schema = self.configuration.as_ref();
             let schema = schema.expect("the reference has a configuration");
             let (file, page) = self.page(Part::Configuration, docs);
-            let (mut settings, mut sections) = (BTreeSet::new(), BTreeSet::new());
-            names(schema, "", &mut settings, &mut sections);
-            same_names(file, &named_headings(&page, 3), &settings);
-            same_names(file, &named_headings(&page, 2), &sections);
+            assert_documented(schema, file, &page);
         }
 
         /// Asserts that the page of the guide of the environment in `docs`
@@ -685,25 +746,538 @@ mod checks {
         }
     }
 
-    /// Adds to `settings` the names of the settings of `schema`, as in
-    /// `server.listen`, and to `sections` those of its sections, as in
-    /// `[server]`.
-    fn names(
-        schema: &Value,
-        prefix: &str,
-        settings: &mut BTreeSet<String>,
-        sections: &mut BTreeSet<String>,
-    ) {
-        let properties = schema["properties"].as_object().unwrap();
-        for (key, setting) in properties {
-            let name = format!("{prefix}{key}");
-            if setting["type"] == "object" {
-                sections.insert(format!("[{name}]"));
-                names(setting, &format!("{name}."), settings, sections);
-            } else {
-                settings.insert(name);
+    /// What stands in a name for the key of an entry of a table whose keys
+    /// the file names.
+    const NAMED: &str = "<name>";
+
+    /// What JSON Schema has that the site can't show, wherever it is.
+    const UNREADABLE: [&str; 7] = [
+        "allOf",
+        "not",
+        "if",
+        "patternProperties",
+        "dependentSchemas",
+        "prefixItems",
+        "propertyNames",
+    ];
+
+    /// A section of the configuration file, or its top.
+    struct Section {
+        /// Its name, as in `server.tls`, `peer.<name>` or `job`: empty for
+        /// the top.
+        name: String,
+        /// Whether it is the table of an array of tables.
+        array: bool,
+        /// The names of its own settings, then that of its tag if it has
+        /// variants.
+        settings: Vec<String>,
+        /// The names of the settings of its variants, each once.
+        variants: Vec<String>,
+    }
+
+    /// What a key of a table holds, when it holds a table.
+    enum Shape {
+        /// A table, with keys of its own or variants.
+        Table(Map<String, Value>),
+        /// The entries of a table whose keys the file names, each of this
+        /// schema.
+        Named(Value),
+        /// The tables of an array of tables, each of this schema.
+        Array(Value),
+    }
+
+    /// Asserts that `page`, the text of `file`, has a heading of level 3
+    /// for each setting of the configuration that `schema` describes and
+    /// one of level 2 for each of its sections, each once, and none for a
+    /// name that the configuration doesn't have.
+    fn assert_documented(schema: &Value, file: &str, page: &str) {
+        let (mut settings, mut tables) = (BTreeSet::new(), BTreeSet::new());
+        for section in sections(schema) {
+            if !section.name.is_empty() {
+                tables.insert(section_name(&section.name, section.array));
+            }
+            settings.extend(section.settings);
+            settings.extend(section.variants);
+        }
+        let (mut missing, mut stale, mut repeated) = (Vec::new(), Vec::new(), Vec::new());
+        for (level, names) in [(3, &settings), (2, &tables)] {
+            let documented = named_headings(page, level);
+            let left_out = names.iter().filter(|name| !documented.contains_key(*name));
+            missing.extend(left_out.cloned());
+            for (name, count) in documented {
+                if !names.contains(&name) {
+                    stale.push(name.clone());
+                }
+                if count > 1 {
+                    repeated.push(name);
+                }
             }
         }
+        assert!(
+            missing.is_empty() && stale.is_empty() && repeated.is_empty(),
+            "{file} leaves out {missing:?}, names {stale:?}, which the code doesn't have, \
+             and has more than one heading for {repeated:?}"
+        );
+    }
+
+    /// The sections of the configuration that `schema` describes, each with
+    /// its settings: the top first, then each section followed by those in
+    /// it, in the order of the keys. A table without a setting of its own
+    /// isn't one, but the top and the table of an array of tables are.
+    ///
+    /// # Panics
+    ///
+    /// If the schema has what the site refuses, saying where it is.
+    fn sections(schema: &Value) -> Vec<Section> {
+        let mut schema = schema.clone();
+        schema.sort_all_objects();
+        let top = schema.as_object().filter(|top| is_table(top));
+        let Some(top) = top else {
+            refuse("isn't a schema of an object");
+        };
+        let none = Map::new();
+        let defs = top.get("$defs").and_then(Value::as_object);
+        let mut found = Vec::new();
+        walk(top, "", false, defs.unwrap_or(&none), &[], &mut found);
+        found.retain(|section| {
+            section.name.is_empty() || section.array || !section.settings.is_empty()
+        });
+        let mut anchors = BTreeMap::new();
+        for section in &found {
+            let named = !section.name.is_empty();
+            let heading = named.then(|| section_name(&section.name, section.array));
+            let names = heading
+                .iter()
+                .chain(&section.settings)
+                .chain(&section.variants);
+            for name in names {
+                let anchor = anchor(name);
+                let other = anchors.insert(anchor.clone(), name.clone());
+                if let Some(other) = other.filter(|other| other != name) {
+                    refuse(format!(
+                        "has {other} and {name}, whose headings would have the same anchor, \
+                         {anchor}"
+                    ));
+                }
+            }
+        }
+        found
+    }
+
+    /// Adds to `found` the section of `table` at `path`, the table of an
+    /// array of tables if `array`, then the sections in it. `seen` has the
+    /// types of `$defs` that it is in.
+    fn walk(
+        table: &Map<String, Value>,
+        path: &str,
+        array: bool,
+        defs: &Map<String, Value>,
+        seen: &[String],
+        found: &mut Vec<Section>,
+    ) {
+        let at = table_name(path, array);
+        let name = |key: &str| {
+            if !is_bare(key) {
+                refuse(format!(
+                    "has the key {key:?} in {at}, which isn't a bare key of TOML"
+                ));
+            }
+            join(path, key)
+        };
+        let mut section = Section {
+            name: path.to_owned(),
+            array,
+            settings: Vec::new(),
+            variants: Vec::new(),
+        };
+        let mut inside = Vec::new();
+        let own: Vec<(&String, &Value)> = properties(table).collect();
+        for &(key, property) in &own {
+            let full = name(key);
+            let schema = resolve(property, defs, &full, seen);
+            let deeper = [seen, chain(property, defs).as_slice()].concat();
+            match shape_of(&schema, defs, &full, &deeper) {
+                None => section.settings.push(full),
+                Some(shape) => inside.push((shape, full, deeper)),
+            }
+        }
+        let is_own = |key: &str| own.iter().any(|&(other, _)| other == key);
+        if let Some(variants) = branches(table, defs, &at, seen) {
+            let tag = tag_of(&variants, &at);
+            if is_own(&tag) {
+                let full = join(path, &tag);
+                refuse(format!("has {full} in {at} and as the tag of its variants"));
+            }
+            section.settings.push(name(&tag));
+            for variant in &variants {
+                let value = tag_value(variant, &tag).unwrap_or_default();
+                let variant_at = format!("the variant {tag} = {value:?} of {at}");
+                if !is_bare(&value) {
+                    refuse(format!(
+                        "has {variant_at}, whose value isn't a bare key of TOML"
+                    ));
+                }
+                let entry = variant.get("additionalProperties");
+                if variant.contains_key("oneOf") || entry.is_some_and(Value::is_object) {
+                    refuse(format!(
+                        "has {variant_at}, which has variants or keys that the file names, \
+                         which a variant can't"
+                    ));
+                }
+                for (key, property) in properties(variant).filter(|&(key, _)| *key != tag) {
+                    let full = name(key);
+                    if is_own(key) {
+                        refuse(format!("has {full} in {at} and in {variant_at}"));
+                    }
+                    let schema = resolve(property, defs, &full, seen);
+                    if shape_of(&schema, defs, &full, seen).is_some() {
+                        refuse(format!(
+                            "has the table {full} in {variant_at}, \
+                             where a variant has settings alone"
+                        ));
+                    }
+                    if !section.variants.contains(&full) {
+                        section.variants.push(full);
+                    }
+                }
+            }
+        }
+        found.push(section);
+        for (shape, full, deeper) in inside {
+            place(shape, &full, false, defs, &deeper, found);
+        }
+    }
+
+    /// Adds to `found` the sections that the key at `path` holds, as
+    /// `shape` says: a table, the table of an array of tables if `array`,
+    /// the entries of a table whose keys the file names, or the tables of
+    /// an array.
+    fn place(
+        shape: Shape,
+        path: &str,
+        array: bool,
+        defs: &Map<String, Value>,
+        seen: &[String],
+        found: &mut Vec<Section>,
+    ) {
+        let (each, name, in_array) = match shape {
+            Shape::Table(table) => return walk(&table, path, array, defs, seen, found),
+            Shape::Named(entry) => (entry, join(path, NAMED), false),
+            Shape::Array(items) => (items, path.to_owned(), true),
+        };
+        let inner = resolve(&each, defs, &name, seen);
+        let deeper = [seen, chain(&each, defs).as_slice()].concat();
+        let Some(shape) = shape_of(&inner, defs, &name, &deeper) else {
+            refuse(format!("has {name}, which is either a table or a value"));
+        };
+        match shape {
+            Shape::Array(_) if in_array => refuse(format!(
+                "has {path}, an array of arrays of tables, which TOML has no heading for"
+            )),
+            Shape::Named(_) if in_array => refuse(format!(
+                "has {path}, an array of tables whose keys the file names, \
+                 which the site can't show"
+            )),
+            _ => place(shape, &name, in_array, defs, &deeper, found),
+        }
+    }
+
+    /// What the schema of a key, `resolve`d, holds, at the name `at`, in
+    /// the types of `$defs` that `seen` has: nothing for a value.
+    fn shape_of(
+        schema: &Map<String, Value>,
+        defs: &Map<String, Value>,
+        at: &str,
+        seen: &[String],
+    ) -> Option<Shape> {
+        if schema.get("items").is_some_and(Value::is_array) {
+            refuse(format!(
+                "has {at}, an array whose items are a list, which the site can't show"
+            ));
+        }
+        if !holds_table(schema, defs, at, seen) {
+            return None;
+        }
+        let entry = schema
+            .get("additionalProperties")
+            .filter(|entry| entry.is_object());
+        if is_table(schema) || branches(schema, defs, at, seen).is_some() {
+            if entry.is_some() {
+                refuse(format!(
+                    "has {at}, a table with keys of its own and keys that the file names"
+                ));
+            }
+            return Some(Shape::Table(schema.clone()));
+        }
+        if let Some(entry) = entry {
+            return Some(Shape::Named(entry.clone()));
+        }
+        if let Some(items) = schema.get("items").filter(|_| is_array(schema)) {
+            return Some(Shape::Array(items.clone()));
+        }
+        refuse(format!("has {at}, which is either a table or a value"));
+    }
+
+    /// Whether `schema` is a table or holds one, which a setting can't.
+    fn holds_table(
+        schema: &Map<String, Value>,
+        defs: &Map<String, Value>,
+        at: &str,
+        seen: &[String],
+    ) -> bool {
+        let holds = |inner: &Value| holds_table(&resolve(inner, defs, at, seen), defs, at, seen);
+        if is_table(schema) {
+            return true;
+        }
+        let entry = schema
+            .get("additionalProperties")
+            .filter(|entry| entry.is_object());
+        if entry.is_some_and(holds) {
+            return true;
+        }
+        if let Some(items) = schema.get("items").filter(|_| is_array(schema)) {
+            return holds(items);
+        }
+        let choices = ["oneOf", "anyOf"].map(|key| schema.get(key).and_then(Value::as_array));
+        choices.into_iter().flatten().flatten().any(holds)
+    }
+
+    /// The variants of a table, `resolve`d, if its `oneOf` has tables:
+    /// nothing if it has values alone.
+    fn branches(
+        schema: &Map<String, Value>,
+        defs: &Map<String, Value>,
+        at: &str,
+        seen: &[String],
+    ) -> Option<Vec<Map<String, Value>>> {
+        let choices = schema.get("oneOf")?.as_array()?;
+        let all: Vec<Map<String, Value>> = choices
+            .iter()
+            .map(|choice| resolve(choice, defs, at, seen))
+            .collect();
+        let tables = all
+            .iter()
+            .filter(|choice| holds_table(choice, defs, at, seen))
+            .count();
+        if tables == 0 {
+            return None;
+        }
+        if tables < all.len() || !all.iter().all(is_table) {
+            refuse(format!(
+                "has {at}, whose choices aren't all tables with keys of their own"
+            ));
+        }
+        Some(all)
+    }
+
+    /// The tag of `variants`, at `at`: the one key that each requires and
+    /// sets to a string of its own.
+    fn tag_of(variants: &[Map<String, Value>], at: &str) -> String {
+        let tags: Vec<&str> = properties(&variants[0])
+            .map(|(key, _)| key.as_str())
+            .filter(|key| {
+                let values: Option<BTreeSet<String>> = variants
+                    .iter()
+                    .map(|variant| tag_value(variant, key))
+                    .collect();
+                values.is_some_and(|values| values.len() == variants.len())
+            })
+            .collect();
+        match tags.as_slice() {
+            [tag] => (*tag).to_owned(),
+            [] => refuse(format!(
+                "has variants in {at} without a tag, \
+                 a key that each requires and sets to a value of its own"
+            )),
+            _ => refuse(format!(
+                "has variants in {at} with more than one tag: {}",
+                tags.join(", ")
+            )),
+        }
+    }
+
+    /// The value that `variant` requires its key `key` to be, if it is a
+    /// string.
+    fn tag_value(variant: &Map<String, Value>, key: &str) -> Option<String> {
+        let property = variant.get("properties")?.get(key)?;
+        let value = match property.get("const").filter(|value| !value.is_null()) {
+            Some(value) => value,
+            None => match property.get("enum").and_then(Value::as_array)?.as_slice() {
+                [value] => value,
+                _ => return None,
+            },
+        };
+        let required = variant.get("required").and_then(Value::as_array);
+        let required = required.is_some_and(|keys| keys.iter().any(|each| each == key));
+        value.as_str().filter(|_| required).map(str::to_owned)
+    }
+
+    /// `schema` as the site reads it: without `null`, and with the type of
+    /// `$defs` that it refers to in its place if that type holds a table,
+    /// the keys beside the `$ref` winning. `at` is its name, and `seen` has
+    /// the types that it is in already, which it can't be in again.
+    fn resolve(
+        schema: &Value,
+        defs: &Map<String, Value>,
+        at: &str,
+        seen: &[String],
+    ) -> Map<String, Value> {
+        let Some(schema) = schema.as_object() else {
+            refuse(format!("has {at}, which isn't a schema"));
+        };
+        if let Some(key) = UNREADABLE.iter().find(|key| schema.contains_key(**key)) {
+            refuse(format!("has {at} with {key}, which the site can't show"));
+        }
+        let mut schema = without_null(schema);
+        let Some(reference) = schema.remove("$ref") else {
+            return schema;
+        };
+        let Some(name) = definition(&reference).filter(|name| defs.contains_key(*name)) else {
+            let reference = reference
+                .as_str()
+                .map_or_else(|| reference.to_string(), str::to_owned);
+            refuse(format!(
+                "has {at}, which refers to {reference}, which isn't a type of its $defs"
+            ));
+        };
+        if seen.iter().any(|each| each == name) {
+            refuse(format!("has {at}, which refers to {name} in {name}"));
+        }
+        let mut seen = seen.to_vec();
+        seen.push(name.to_owned());
+        let mut target = resolve(&defs[name], defs, at, &seen);
+        if !holds_table(&target, defs, at, &seen) {
+            schema.insert("$ref".to_owned(), reference);
+            return schema;
+        }
+        target.extend(schema);
+        target
+    }
+
+    /// The types of `$defs` that `schema` refers to, one through the next,
+    /// which the sections in it are in.
+    fn chain(schema: &Value, defs: &Map<String, Value>) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        let mut at = schema.as_object().map(without_null);
+        while let Some(name) = at
+            .as_ref()
+            .and_then(|at| definition(at.get("$ref")?))
+            .map(str::to_owned)
+        {
+            if names.contains(&name) || !defs.contains_key(&name) {
+                break;
+            }
+            at = defs[&name].as_object().map(without_null);
+            names.push(name);
+        }
+        names
+    }
+
+    /// The type of `$defs` that a `$ref` names, if it names one.
+    fn definition(reference: &Value) -> Option<&str> {
+        let name = reference.as_str()?.strip_prefix("#/$defs/")?;
+        (!name.is_empty()).then_some(name)
+    }
+
+    /// `schema` without `null`, which TOML has none of: out of a list of
+    /// types, out of the choices of `anyOf` and `oneOf`, where a choice
+    /// that is left alone takes their place, with what the schema says
+    /// beside them winning, and as a default.
+    fn without_null(schema: &Map<String, Value>) -> Map<String, Value> {
+        let mut schema = schema.clone();
+        let nullable = |kind: &&mut Value| {
+            let kinds = kind.as_array();
+            kinds.is_some_and(|kinds| kinds.iter().any(|each| each == "null"))
+        };
+        if let Some(Value::Array(types)) = schema.get_mut("type").filter(nullable) {
+            types.retain(|kind| kind != "null");
+            if let [kind] = types.as_mut_slice() {
+                let kind = kind.take();
+                schema.insert("type".to_owned(), kind);
+            }
+        }
+        if schema.get("default").is_some_and(Value::is_null) {
+            schema.remove("default");
+        }
+        for key in ["anyOf", "oneOf"] {
+            let Some(Value::Array(choices)) = schema.get_mut(key) else {
+                continue;
+            };
+            if !choices.iter().any(is_null) {
+                continue;
+            }
+            choices.retain(|choice| !is_null(choice));
+            if let [choice] = choices.as_slice() {
+                let choice = choice.as_object().map(without_null).unwrap_or_default();
+                schema.remove(key);
+                schema = choice.into_iter().chain(schema).collect();
+            }
+        }
+        schema
+    }
+
+    /// Whether `schema` says `null`, and nothing else.
+    fn is_null(schema: &Value) -> bool {
+        let kind = &schema["type"];
+        schema.is_object()
+            && (kind == "null" || kind.as_array().is_some_and(|kinds| kinds == &["null"]))
+    }
+
+    /// Whether `schema` is a table with keys of its own.
+    fn is_table(schema: &Map<String, Value>) -> bool {
+        schema.get("properties").is_some_and(Value::is_object)
+    }
+
+    /// Whether `schema` is an array.
+    fn is_array(schema: &Map<String, Value>) -> bool {
+        schema.get("type").is_some_and(|kind| kind == "array")
+    }
+
+    /// The keys of a table, each with its schema.
+    fn properties(table: &Map<String, Value>) -> impl Iterator<Item = (&String, &Value)> {
+        let properties = table.get("properties").and_then(Value::as_object);
+        properties.into_iter().flatten()
+    }
+
+    /// Whether `key` is a bare key of TOML, of letters, digits, `_` and
+    /// `-`, as a name is made of.
+    fn is_bare(key: &str) -> bool {
+        let bare = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-');
+        !key.is_empty() && key.bytes().all(bare)
+    }
+
+    /// The name of `key` in the section at `path`: `server.listen`.
+    fn join(path: &str, key: &str) -> String {
+        if path.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{path}.{key}")
+        }
+    }
+
+    /// The name of a section in its heading: `[server]`, or `[[job]]` for
+    /// the table of an array of tables.
+    fn section_name(name: &str, array: bool) -> String {
+        if array {
+            format!("[[{name}]]")
+        } else {
+            format!("[{name}]")
+        }
+    }
+
+    /// Where a table is, for a message: its section's name, or the top.
+    fn table_name(path: &str, array: bool) -> String {
+        if path.is_empty() {
+            "the top".to_owned()
+        } else {
+            section_name(path, array)
+        }
+    }
+
+    /// Fails on a configuration that the site refuses, saying `what` it
+    /// has.
+    fn refuse(what: impl Display) -> ! {
+        panic!("the configuration {what}");
     }
 
     /// The headings of the Markdown of `page`, outside its blocks of code,
@@ -728,29 +1302,38 @@ mod checks {
         headings
     }
 
-    /// The names in backticks of the headings of `page` of `level`.
-    fn named_headings(page: &str, level: usize) -> BTreeSet<String> {
-        headings(page)
+    /// The names in backticks of the headings of `page` of `level`, each
+    /// with the number of headings that it has.
+    fn named_headings(page: &str, level: usize) -> BTreeMap<String, usize> {
+        let mut named = BTreeMap::new();
+        let texts = headings(page)
             .into_iter()
             .filter(|&(heading_level, _)| heading_level == level)
-            .filter_map(|(_, text)| text.strip_prefix('`')?.strip_suffix('`'))
-            .map(str::to_owned)
+            .filter_map(|(_, text)| text.strip_prefix('`')?.strip_suffix('`'));
+        for text in texts {
+            *named.entry(text.to_owned()).or_insert(0) += 1;
+        }
+        named
+    }
+
+    /// The anchor that GitHub gives a heading with the text `text`: in
+    /// lower case, with a hyphen for each space and without the characters
+    /// other than letters, digits, hyphens and underscores.
+    fn anchor(text: &str) -> String {
+        text.to_lowercase()
+            .chars()
+            .filter(|&c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+            .map(|c| if c == ' ' { '-' } else { c })
             .collect()
     }
 
-    /// The anchors that GitHub gives the headings of `page`: the text of a
-    /// heading in lower case, with a hyphen for each space and without the
-    /// characters other than letters, digits, hyphens and underscores, and
-    /// `-1`, `-2` and so on after an anchor that a heading before it has.
+    /// The anchors that GitHub gives the headings of `page`: the anchor of
+    /// the text of each, with `-1`, `-2` and so on after one that a heading
+    /// before it has.
     fn anchors(page: &str) -> BTreeSet<String> {
         let mut anchors = BTreeSet::new();
         for (_, text) in headings(page) {
-            let anchor: String = text
-                .to_lowercase()
-                .chars()
-                .filter(|&c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
-                .map(|c| if c == ' ' { '-' } else { c })
-                .collect();
+            let anchor = anchor(text);
             let (mut unique, mut repeats) = (anchor.clone(), 0);
             while anchors.contains(&unique) {
                 repeats += 1;
@@ -759,17 +1342,6 @@ mod checks {
             anchors.insert(unique);
         }
         anchors
-    }
-
-    /// Asserts that `document` names what the code has, and says what
-    /// differs.
-    fn same_names(document: &str, documented: &BTreeSet<String>, code: &BTreeSet<String>) {
-        let missing: Vec<_> = code.difference(documented).collect();
-        let stale: Vec<_> = documented.difference(code).collect();
-        assert!(
-            missing.is_empty() && stale.is_empty(),
-            "{document} leaves out {missing:?}, and names {stale:?}, which the code doesn't have"
-        );
     }
 
     mod tests {
@@ -795,6 +1367,153 @@ mod checks {
             \n\
             #Not a heading either\n";
 
+        /// The page of [`configuration`], with a heading for each of its
+        /// sections and settings.
+        const GUIDE: &str = "# Configuration\n\
+            \n\
+            ## The top level\n\
+            \n\
+            ### `ovens`\n\
+            ### `greeting`\n\
+            ### `preheat`\n\
+            \n\
+            ## `[pantry]`\n\
+            \n\
+            ### `pantry.shelf`\n\
+            ### `pantry.chilled`\n\
+            \n\
+            ## `[supplier.<name>]`\n\
+            \n\
+            ### `supplier.<name>.phone`\n\
+            ### `supplier.<name>.tags`\n\
+            \n\
+            ## `[supplier.<name>.delivery]`\n\
+            \n\
+            ### `supplier.<name>.delivery.weekday`\n\
+            \n\
+            ## `[[recipe]]`\n\
+            \n\
+            ### `recipe.title`\n\
+            \n\
+            ## `[[recipe.stage]]`\n\
+            \n\
+            ### `recipe.stage.note`\n\
+            ### `recipe.stage.kind`\n\
+            \n\
+            With `kind = \"mix\"` or `kind = \"bake\"`:\n\
+            \n\
+            ### `recipe.stage.minutes`\n\
+            \n\
+            With `kind = \"mix\"`:\n\
+            \n\
+            ### `recipe.stage.speed`\n\
+            \n\
+            With `kind = \"bake\"`:\n\
+            \n\
+            ### `recipe.stage.heat`\n\
+            \n\
+            ## `[cellar.climate]`\n\
+            \n\
+            ### `cellar.climate.humidity`\n\
+            \n\
+            ## `[[tray]]`\n\
+            \n\
+            ## `[tray.dimensions]`\n\
+            \n\
+            ### `tray.dimensions.width`\n\
+            \n\
+            ## Examples\n\
+            \n\
+            ```toml\n\
+            ## `[cellar]`\n\
+            ```\n";
+
+        /// A table whose keys are strings.
+        fn table(keys: &[&str]) -> Value {
+            let string = json!({"type": "string"});
+            let keys = keys.iter().map(|&key| (key.to_owned(), string.clone()));
+            let properties: Map<String, Value> = keys.collect();
+            json!({"type": "object", "properties": properties})
+        }
+
+        /// A variant of a table, as serde's internally tagged enum has it:
+        /// its tag `kind` is `value`.
+        fn variant(value: &str, keys: &[&str]) -> Value {
+            let mut variant = table(keys);
+            variant["properties"]["kind"] = json!({"type": "string", "const": value});
+            variant["required"] = json!(["kind"]);
+            variant
+        }
+
+        /// A table with the variants `choices`.
+        fn variants(choices: Value) -> Value {
+            json!({"type": "object", "oneOf": choices})
+        }
+
+        /// The configuration whose top has the keys `properties`.
+        fn top(properties: Value) -> Value {
+            json!({"type": "object", "properties": properties})
+        }
+
+        /// A configuration with a named table, with a table in its entries,
+        /// arrays of tables, one in another, variants, a `$ref` to a table
+        /// and to a value, keys that may be null, and tables without a
+        /// setting of their own.
+        fn configuration() -> Value {
+            let stage = json!({
+                "type": "object",
+                "properties": {"note": {"type": "string"}},
+                "oneOf": [
+                    variant("mix", &["minutes", "speed"]),
+                    variant("bake", &["minutes", "heat"]),
+                    variant("rest", &[]),
+                ],
+            });
+            let tags = json!({"type": "object", "additionalProperties": {"type": "string"}});
+            let tray = top(json!({"dimensions": table(&["width"])}));
+            json!({
+                "type": "object",
+                "properties": {
+                    "ovens": {"type": "integer", "minimum": 1, "default": 2},
+                    "greeting": {"type": ["string", "null"], "default": null},
+                    "preheat": {"$ref": "#/$defs/span", "default": "10m"},
+                    "pantry": {
+                        "anyOf": [{"$ref": "#/$defs/Pantry"}, {"type": "null"}],
+                        "description": "Where the flour is kept.",
+                    },
+                    "supplier": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                                "phone": {"type": "string"},
+                                "tags": tags,
+                                "delivery": table(&["weekday"]),
+                            },
+                            "required": ["phone"],
+                        },
+                    },
+                    "recipe": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": {"type": "string"},
+                                "stage": {"type": "array", "items": {"$ref": "#/$defs/Stage"}},
+                            },
+                        },
+                    },
+                    "cellar": top(json!({"climate": table(&["humidity"])})),
+                    "tray": {"type": "array", "items": tray},
+                },
+                "$defs": {
+                    "span": {"type": "string", "description": "A span of time, as in `\"10m\"`."},
+                    "Pantry": table(&["shelf", "chilled"]),
+                    "Stage": stage,
+                },
+            })
+        }
+
         #[test]
         fn makes_the_anchors_of_the_headings_as_github_does() {
             let anchors: Vec<String> = anchors(PAGE).into_iter().collect();
@@ -815,37 +1534,250 @@ mod checks {
         fn finds_the_headings_of_the_settings_and_the_sections() {
             assert_eq!(
                 named_headings(PAGE, 3),
-                BTreeSet::from(["server.listen_address".to_owned()])
+                BTreeMap::from([("server.listen_address".to_owned(), 1)])
             );
             assert_eq!(
                 named_headings(PAGE, 2),
-                BTreeSet::from(["[server]".to_owned()])
+                BTreeMap::from([("[server]".to_owned(), 1)])
             );
         }
 
         #[test]
-        fn names_the_settings_and_the_sections_of_a_schema() {
-            let schema = json!({
-                "properties": {
-                    "name": {"type": "string"},
-                    "server": {
-                        "type": "object",
-                        "properties": {
-                            "listen_address": {"type": "string"},
-                            "tls": {"type": "object", "properties": {"key_file": {"type": "string"}}},
-                        },
-                    },
-                },
-            });
-            let (mut settings, mut sections) = (BTreeSet::new(), BTreeSet::new());
-            names(&schema, "", &mut settings, &mut sections);
-            let settings: Vec<&str> = settings.iter().map(String::as_str).collect();
-            let sections: Vec<&str> = sections.iter().map(String::as_str).collect();
+        fn names_the_settings_and_the_sections_of_each_construct() {
+            let mut names = Vec::new();
+            for section in sections(&configuration()) {
+                if !section.name.is_empty() {
+                    names.push(section_name(&section.name, section.array));
+                }
+                names.extend(section.settings);
+                names.extend(section.variants);
+            }
             assert_eq!(
-                settings,
-                ["name", "server.listen_address", "server.tls.key_file"]
+                names,
+                [
+                    "greeting",
+                    "ovens",
+                    "preheat",
+                    "[cellar.climate]",
+                    "cellar.climate.humidity",
+                    "[pantry]",
+                    "pantry.chilled",
+                    "pantry.shelf",
+                    "[[recipe]]",
+                    "recipe.title",
+                    "[[recipe.stage]]",
+                    "recipe.stage.note",
+                    "recipe.stage.kind",
+                    "recipe.stage.minutes",
+                    "recipe.stage.speed",
+                    "recipe.stage.heat",
+                    "[supplier.<name>]",
+                    "supplier.<name>.phone",
+                    "supplier.<name>.tags",
+                    "[supplier.<name>.delivery]",
+                    "supplier.<name>.delivery.weekday",
+                    "[[tray]]",
+                    "[tray.dimensions]",
+                    "tray.dimensions.width",
+                ]
             );
-            assert_eq!(sections, ["[server.tls]", "[server]"]);
+        }
+
+        #[test]
+        fn passes_a_page_with_a_heading_for_each_section_and_setting() {
+            assert_documented(&configuration(), "configuration.md", GUIDE);
+        }
+
+        #[test]
+        #[should_panic(expected = "configuration.md leaves out [\"recipe.stage.heat\"], names []")]
+        fn fails_a_page_that_leaves_out_a_setting() {
+            let page = GUIDE.replace("### `recipe.stage.heat`\n", "");
+            assert_documented(&configuration(), "configuration.md", &page);
+        }
+
+        #[test]
+        #[should_panic(expected = "names [\"[cellar]\"], which the code doesn't have")]
+        fn fails_a_page_with_a_heading_for_a_table_without_a_setting_of_its_own() {
+            let page = GUIDE.replace(
+                "## `[cellar.climate]`",
+                "## `[cellar]`\n## `[cellar.climate]`",
+            );
+            assert_documented(&configuration(), "configuration.md", &page);
+        }
+
+        #[test]
+        #[should_panic(expected = "has more than one heading for [\"recipe.stage.minutes\"]")]
+        fn fails_a_page_with_two_headings_for_a_setting_of_two_variants() {
+            let page = format!("{GUIDE}\n### `recipe.stage.minutes`\n");
+            assert_documented(&configuration(), "configuration.md", &page);
+        }
+
+        #[test]
+        #[should_panic(expected = "the configuration isn't a schema of an object")]
+        fn refuses_a_schema_that_isnt_of_a_table() {
+            sections(&json!({"type": "string"}));
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "has the key \"spare shelf\" in [pantry], which isn't a bare key of TOML"
+        )]
+        fn refuses_a_key_that_isnt_a_bare_key_of_toml() {
+            sections(&top(json!({"pantry": table(&["spare shelf"])})));
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "the variant kind = \"slow bake\" of [step], whose value isn't a bare key"
+        )]
+        fn refuses_a_value_of_a_tag_that_isnt_a_bare_key_of_toml() {
+            let step = variants(json!([variant("slow bake", &[]), variant("rest", &[])]));
+            sections(&top(json!({"step": step})));
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "has jar, which refers to #/definitions/Jar, which isn't a type of its $defs"
+        )]
+        fn refuses_a_ref_to_what_isnt_a_type_of_its_defs() {
+            sections(&top(json!({"jar": {"$ref": "#/definitions/Jar"}})));
+        }
+
+        #[test]
+        #[should_panic(expected = "has box.inner, which refers to Box in Box")]
+        fn refuses_a_type_that_is_in_itself() {
+            let mut schema = top(json!({"box": {"$ref": "#/$defs/Box"}}));
+            let inner = json!({"anyOf": [{"$ref": "#/$defs/Box"}, {"type": "null"}]});
+            let label = json!({"type": "string"});
+            let boxed = json!({"type": "object", "properties": {"label": label, "inner": inner}});
+            schema["$defs"] = json!({"Box": boxed});
+            sections(&schema);
+        }
+
+        #[test]
+        #[should_panic(expected = "has pantry with allOf, which the site can't show")]
+        fn refuses_what_the_site_cant_show() {
+            sections(&top(json!({"pantry": {"allOf": [table(&["shelf"])]}})));
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "has window, an array whose items are a list, which the site can't show"
+        )]
+        fn refuses_an_array_whose_items_are_a_list() {
+            let hours = json!([{"type": "integer"}, {"type": "integer"}]);
+            sections(&top(json!({"window": {"type": "array", "items": hours}})));
+        }
+
+        #[test]
+        #[should_panic(expected = "has pantry, which is either a table or a value")]
+        fn refuses_a_key_that_is_either_a_table_or_a_value() {
+            let pantry = json!({"anyOf": [{"type": "string"}, table(&["shelf"])]});
+            sections(&top(json!({"pantry": pantry})));
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "has pantry, whose choices aren't all tables with keys of their own"
+        )]
+        fn refuses_variants_beside_a_value() {
+            let pantry = json!({"oneOf": [table(&["shelf"]), {"type": "string"}]});
+            sections(&top(json!({"pantry": pantry})));
+        }
+
+        #[test]
+        #[should_panic(expected = "has variants in [pantry] without a tag")]
+        fn refuses_variants_without_a_tag() {
+            let pantry = variants(json!([table(&["shelf"]), table(&["jar"])]));
+            sections(&top(json!({"pantry": pantry})));
+        }
+
+        #[test]
+        #[should_panic(expected = "has variants in [step] with more than one tag: kind, oven")]
+        fn refuses_variants_with_more_than_one_tag() {
+            let with_oven = |value: &str, oven: &str| {
+                let mut each = variant(value, &[]);
+                each["properties"]["oven"] = json!({"type": "string", "const": oven});
+                each["required"] = json!(["kind", "oven"]);
+                each
+            };
+            let step = variants(json!([with_oven("bake", "top"), with_oven("roast", "low")]));
+            sections(&top(json!({"step": step})));
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "has the table step.timer in the variant kind = \"bake\" of [step]"
+        )]
+        fn refuses_a_variant_with_a_table() {
+            let mut bake = variant("bake", &[]);
+            bake["properties"]["timer"] = table(&["minutes"]);
+            let step = variants(json!([bake, variant("rest", &[])]));
+            sections(&top(json!({"step": step})));
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "kind = \"bake\" of [step], which has variants or keys that the file names"
+        )]
+        fn refuses_a_variant_with_keys_that_the_file_names() {
+            let mut bake = variant("bake", &[]);
+            bake["additionalProperties"] = table(&["minutes"]);
+            let step = variants(json!([bake, variant("rest", &[])]));
+            sections(&top(json!({"step": step})));
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "has step.note in [step] and in the variant kind = \"bake\" of [step]"
+        )]
+        fn refuses_a_key_of_a_table_and_of_its_variant() {
+            let mut step = variants(json!([variant("bake", &["note"]), variant("rest", &[])]));
+            step["properties"] = json!({"note": {"type": "string"}});
+            sections(&top(json!({"step": step})));
+        }
+
+        #[test]
+        #[should_panic(expected = "has step.kind in [step] and as the tag of its variants")]
+        fn refuses_a_key_of_a_table_that_is_its_tag() {
+            let mut step = variants(json!([variant("bake", &[]), variant("rest", &[])]));
+            step["properties"] = json!({"kind": {"type": "string"}});
+            sections(&top(json!({"step": step})));
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "has pantry, a table with keys of its own and keys that the file names"
+        )]
+        fn refuses_a_table_with_keys_of_its_own_and_keys_that_the_file_names() {
+            let mut pantry = table(&["shelf"]);
+            pantry["additionalProperties"] = json!({"type": "string"});
+            sections(&top(json!({"pantry": pantry})));
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "has rack, an array of arrays of tables, which TOML has no heading for"
+        )]
+        fn refuses_an_array_of_arrays_of_tables() {
+            let row = json!({"type": "array", "items": table(&["width"])});
+            sections(&top(json!({"rack": {"type": "array", "items": row}})));
+        }
+
+        #[test]
+        #[should_panic(expected = "has rack, an array of tables whose keys the file names")]
+        fn refuses_an_array_of_tables_whose_keys_the_file_names() {
+            let named = json!({"type": "object", "additionalProperties": table(&["width"])});
+            sections(&top(json!({"rack": {"type": "array", "items": named}})));
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "has jarlid and jar.lid, whose headings would have the same anchor, jarlid"
+        )]
+        fn refuses_two_names_whose_headings_would_have_the_same_anchor() {
+            let jar = table(&["lid"]);
+            sections(&top(json!({"jarlid": {"type": "string"}, "jar": jar})));
         }
     }
 }
