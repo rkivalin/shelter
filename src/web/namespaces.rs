@@ -15,9 +15,9 @@ use serde_json::json;
 use sqlx::{PgExecutor, Postgres, Transaction};
 
 use super::input::Input;
-use super::{Caller, Error, id};
+use super::{Caller, Error, Viewer, id};
 use crate::access::namespaces::{self, DeleteError, Prefix, Visibility};
-use crate::access::{Permission, Permissions};
+use crate::access::{Permission, Permissions, Principal};
 use crate::events::{self, Kind};
 use crate::server::AppState;
 
@@ -64,7 +64,7 @@ impl Found {
 
     /// Whether `caller` may know of the namespace: it is a global admin or
     /// has a grant there.
-    fn visible(&self, caller: &Caller) -> bool {
+    fn visible(&self, caller: &Principal) -> bool {
         caller.admin || self.perms.is_some()
     }
 
@@ -84,7 +84,7 @@ fn unknown() -> Error {
 }
 
 /// Namespace `id`, if `caller` may know of it.
-async fn find(db: impl PgExecutor<'_>, caller: &Caller, id: i64) -> Result<Found, Error> {
+async fn find(db: impl PgExecutor<'_>, caller: &Principal, id: i64) -> Result<Found, Error> {
     let found = sqlx::query_as!(
         Found,
         r#"SELECT namespaces.id, prefix, visibility, created_at, grants.perms AS "perms?"
@@ -99,6 +99,15 @@ async fn find(db: impl PgExecutor<'_>, caller: &Caller, id: i64) -> Result<Found
     found
         .filter(|found| found.visible(caller))
         .ok_or_else(unknown)
+}
+
+/// Refuses a request about namespace `id` unless `viewer` may know of the
+/// namespace. The answer is that of a namespace that doesn't exist, for a
+/// client without credentials too.
+pub async fn require_known(db: impl PgExecutor<'_>, viewer: &Viewer, id: i64) -> Result<(), Error> {
+    let caller = viewer.principal().ok_or_else(unknown)?;
+    find(db, caller, id).await?;
+    Ok(())
 }
 
 /// Namespace `id`, for `caller` to read what only an admin of the

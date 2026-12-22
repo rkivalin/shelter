@@ -20,6 +20,8 @@ pub struct Params {
     pub after: Option<String>,
     /// The most entries the page has.
     pub limit: usize,
+    /// The id of the namespace that the list is about.
+    pub namespace: Option<String>,
     /// The name of the repository that the list is about.
     pub repository: Option<String>,
     /// A part of the name of what the list has.
@@ -40,6 +42,7 @@ impl Params {
             let slot = match &*key {
                 "after" => &mut params.after,
                 "limit" => &mut limit,
+                "namespace" => &mut params.namespace,
                 "repository" => &mut params.repository,
                 "search" => &mut params.search,
                 "sort" => &mut params.sort,
@@ -92,11 +95,12 @@ mod tests {
         );
         assert_eq!(
             params(Some(
-                "after=a%2Fb&limit=5&search=App&sort=name&repository=a%2Fb&type=pushes&other=1"
+                "after=a%2Fb&limit=5&search=App&sort=name&namespace=7&repository=a%2Fb&type=pushes&other=1"
             )),
             Ok(Params {
                 after: Some("a/b".to_owned()),
                 limit: 5,
+                namespace: Some("7".to_owned()),
                 repository: Some("a/b".to_owned()),
                 search: Some("App".to_owned()),
                 sort: Some("name".to_owned()),

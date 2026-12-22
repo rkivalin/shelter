@@ -34,8 +34,9 @@ use serde_json::value::RawValue;
 use sqlx::PgPool;
 use tokio::task::spawn_blocking;
 
+use super::namespaces::require_known;
 use super::page::{Params, cut};
-use super::{Error, Viewer};
+use super::{Error, Viewer, id};
 use crate::access::{self, Permission, Permissions};
 use crate::api;
 use crate::name::{Digest, Reference, RepoName, Tag};
@@ -80,7 +81,9 @@ pub struct Repositories {
 
 /// `GET /api/v1/repositories` lists the repositories that the viewer may
 /// pull from in the order of their names. With `search`, it lists those
-/// whose names have that text in them.
+/// whose names have that text in them, and with `namespace`, the id of a
+/// namespace that the viewer may know of, those that belong to that
+/// namespace.
 pub async fn list(
     State(state): State<AppState>,
     viewer: Viewer,
@@ -94,6 +97,16 @@ pub async fn list(
             .to_owned(),
         None => String::new(),
     };
+    let namespace = match params.namespace.as_deref() {
+        Some(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => {
+            Some(id(text, "namespace")?)
+        }
+        Some(_) => return Err(Error::invalid("`namespace` is the id of a namespace")),
+        None => None,
+    };
+    if let Some(namespace) = namespace {
+        require_known(state.db.pool(), &viewer, namespace).await?;
+    }
     let search = params.search.unwrap_or_default().to_ascii_lowercase();
     let searchable = search
         .bytes()
@@ -114,14 +127,16 @@ pub async fn list(
            JOIN namespaces ON namespaces.id = repos.namespace_id
            LEFT JOIN grants ON grants.namespace_id = namespaces.id AND grants.principal_id = $4
            WHERE repos.name > $1 AND strpos(repos.name, $2) > 0
+             AND ($5::bigint IS NULL OR repos.namespace_id = $5)
              AND (namespaces.visibility = 'public' OR $3
                   OR grants.perms && ARRAY['pull', 'push', 'admin'])
            ORDER BY repos.name
-           LIMIT $5"#,
+           LIMIT $6"#,
         after,
         search,
         viewer.admin(),
         viewer.id(),
+        namespace,
         params.limit as i64 + 1
     )
     .fetch_all(state.db.pool())

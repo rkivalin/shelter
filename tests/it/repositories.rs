@@ -164,6 +164,117 @@ async fn searches_the_repositories_and_lists_them_in_pages(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn lists_the_repositories_of_one_namespace(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let root = root_namespace(&mut db.acquire().await.unwrap()).await;
+    let team = namespace(&db, "team/", "private").await;
+    let sub = namespace(&db, "team/sub/", "private").await;
+    let empty = namespace(&db, "empty/", "private").await;
+    for (n, repo) in ["app", "team/app", "team/sub/app", "team/tool", "team/web"]
+        .into_iter()
+        .enumerate()
+    {
+        tagged(&server, repo, "latest", n as u32).await;
+    }
+
+    for (id, expected) in [
+        (root, &["app"][..]),
+        (team, &["team/app", "team/tool", "team/web"]),
+        (sub, &["team/sub/app"]),
+        (empty, &[]),
+    ] {
+        let list = ok(as_admin(&server, &format!("?namespace={id}"))).await;
+        assert_eq!(names(&list["repositories"]), expected, "{id}");
+        assert_eq!(list["next"], Value::Null);
+    }
+
+    let page = |query: &str| ok(as_admin(&server, &format!("?namespace={team}{query}")));
+    let list = page("&limit=2").await;
+    assert_eq!(names(&list["repositories"]), ["team/app", "team/tool"]);
+    assert_eq!(list["next"], "team/tool");
+    let list = page("&limit=2&after=team/tool").await;
+    assert_eq!(names(&list["repositories"]), ["team/web"]);
+    assert_eq!(list["next"], Value::Null);
+    let list = page("&search=app").await;
+    assert_eq!(names(&list["repositories"]), ["team/app"]);
+    assert_eq!(page("&search=sub").await["repositories"], json!([]));
+    assert_eq!(page("&search=app*").await["repositories"], json!([]));
+
+    for query in ["team/", "x", "-1", "1.5", "self"] {
+        let (status, _) = send(as_admin(&server, &format!("?namespace={query}"))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+    }
+    for query in ["0", "99999999999999999999", "0&search=app*"] {
+        let (status, body) = send(as_admin(&server, &format!("?namespace={query}"))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{query}");
+        assert_eq!(body["error"], "no such namespace", "{query}");
+    }
+    sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn keeps_from_a_viewer_which_namespace_an_id_names(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let team = namespace(&db, "team/", "private").await;
+    let public = namespace(&db, "public/", "public").await;
+    let other = namespace(&db, "other/", "private").await;
+    let ci = robot(&db, "ci", false).await;
+    grant(&db, team, &ci, &["pull"]).await;
+    let ci = token(&db, &ci, None).await;
+    let lead = robot(&db, "lead", false).await;
+    grant(&db, other, &lead, &["admin"]).await;
+    let lead = token(&db, &lead, None).await;
+    let ops = robot(&db, "ops", false).await;
+    grant(&db, public, &ops, &["delete"]).await;
+    grant(&db, team, &ops, &["delete"]).await;
+    let ops = token(&db, &ops, None).await;
+    for (n, repo) in ["team/app", "public/app", "other/app"]
+        .into_iter()
+        .enumerate()
+    {
+        tagged(&server, repo, "latest", n as u32).await;
+    }
+    let of = |id: i64| format!("?namespace={id}");
+
+    for (holder, id, expected) in [
+        (&ci, team, &["team/app"][..]),
+        (&lead, other, &["other/app"]),
+        (&ops, public, &["public/app"]),
+        (&ops, team, &[]),
+    ] {
+        let list = ok(as_holder(&server, holder, &of(id))).await;
+        assert_eq!(names(&list["repositories"]), expected);
+    }
+
+    let (_, missing) = send(as_admin(&server, "?namespace=0")).await;
+    for (case, request) in [
+        ("anonymous, private", anonymous(&server, &of(team))),
+        ("anonymous, public", anonymous(&server, &of(public))),
+        ("anonymous, none", anonymous(&server, &of(0))),
+        (
+            "anonymous, search",
+            anonymous(&server, &format!("{}&search=app*", of(public))),
+        ),
+        ("grant elsewhere", as_holder(&server, &ci, &of(other))),
+        (
+            "grant elsewhere, public",
+            as_holder(&server, &ci, &of(public)),
+        ),
+        ("admin elsewhere", as_holder(&server, &lead, &of(team))),
+        (
+            "admin elsewhere, public",
+            as_holder(&server, &lead, &of(public)),
+        ),
+        ("admin elsewhere, none", as_holder(&server, &lead, &of(0))),
+    ] {
+        let (status, body) = send(request).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{case}");
+        assert_eq!(body, missing, "{case}");
+    }
+    sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
 async fn answers_for_a_repository_that_the_viewer_may_not_pull_from_as_for_none(db: PgPool) {
     let server = TestServer::start(&db).await;
     let team = namespace(&db, "team/", "private").await;

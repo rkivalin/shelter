@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT repos.name, namespaces.prefix AS namespace,\n                  CASE WHEN $3 OR grants.principal_id IS NOT NULL\n                       THEN namespaces.id END AS \"namespace_id?\",\n                  namespaces.visibility, repos.last_push_at\n           FROM repos\n           JOIN namespaces ON namespaces.id = repos.namespace_id\n           LEFT JOIN grants ON grants.namespace_id = namespaces.id AND grants.principal_id = $4\n           WHERE repos.name > $1 AND strpos(repos.name, $2) > 0\n             AND (namespaces.visibility = 'public' OR $3\n                  OR grants.perms && ARRAY['pull', 'push', 'admin'])\n           ORDER BY repos.name\n           LIMIT $5",
+  "query": "SELECT repos.name, namespaces.prefix AS namespace,\n                  CASE WHEN $3 OR grants.principal_id IS NOT NULL\n                       THEN namespaces.id END AS \"namespace_id?\",\n                  namespaces.visibility, repos.last_push_at\n           FROM repos\n           JOIN namespaces ON namespaces.id = repos.namespace_id\n           LEFT JOIN grants ON grants.namespace_id = namespaces.id AND grants.principal_id = $4\n           WHERE repos.name > $1 AND strpos(repos.name, $2) > 0\n             AND ($5::bigint IS NULL OR repos.namespace_id = $5)\n             AND (namespaces.visibility = 'public' OR $3\n                  OR grants.perms && ARRAY['pull', 'push', 'admin'])\n           ORDER BY repos.name\n           LIMIT $6",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,7 @@
         "Text",
         "Bool",
         "Int8",
+        "Int8",
         "Int8"
       ]
     },
@@ -71,5 +72,5 @@
       false
     ]
   },
-  "hash": "a1cc2b1ce8cf1a0414e7f056092c20c657d0d0d1ec1ffc7726f6b24056678079"
+  "hash": "f21e61a41836268d44a3b13ef8a4693a3b8bc6799e5397c79485536eee20914b"
 }

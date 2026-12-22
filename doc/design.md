@@ -1121,7 +1121,7 @@ The API speaks JSON and names what it manages by id:
 | `principals`, `principals/{id}`        | create robots, list, disable, make admin, delete |
 | `principals/{id}/grants`               | list the grants of a principal, by the prefixes of their namespaces |
 | `principals/{id}/tokens`, `…/tokens/{token}` | list, create and delete tokens |
-| `repositories`                         | list the repositories that the caller may pull, by name, with `search` for a part of the name |
+| `repositories`                         | list the repositories that the caller may pull, by name, with `search` for a part of the name and `namespace` for the id of the namespace that they belong to |
 | `repositories/{name}`, `…/-/tags`      | read a repository, and list its tags newest first or by name (`sort=name`) |
 | `…/-/manifests/{reference}`, `…/-/manifests/{reference}/config` | read a manifest by tag or digest, and the config of an image |
 | `events`                               | list the history that the caller may see, the most recent first, of one `repository` or of one `type`: `pushes`, `deletions`, `retention` or `changes` |
@@ -1148,7 +1148,10 @@ The API speaks JSON and names what it manages by id:
   answers for one that the caller may not pull from as for one that
   doesn't exist. A repository names its namespace by its prefix, and by
   its id to a caller that may know of the namespace: a public namespace
-  doesn't make its id known.
+  doesn't make its id known. So the list of the repositories of one
+  namespace is for such a caller only. It has those that belong to the
+  namespace itself (§7.2), not those of the namespaces inside it, and any
+  other caller gets the `404` of a namespace that doesn't exist.
 - The repositories, the tags and the events come in pages of at most 100,
   which `limit` makes smaller. A page that isn't the last has `next`,
   which `after` takes to read the page after it. A page of events looks
