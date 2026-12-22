@@ -2,7 +2,8 @@
 //! `/api/v1/namespaces/{id}/retention`.
 //!
 //! An admin of the namespace, or a global admin, reads and sets them,
-//! and asks what a set of rules would delete before it sets them.
+//! and asks what a set of rules would delete before it sets them. Rules
+//! that aren't valid are refused with each field that is wrong.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -42,7 +43,7 @@ pub async fn set(
     Input(rules): Input<Rules>,
 ) -> Result<Json<Rules>, Error> {
     let namespace = id(&namespace, "namespace")?;
-    rules.policy().map_err(Error::invalid)?;
+    rules.policy()?;
 
     let mut tx = state.db.pool().begin().await?;
     let namespace = administer(&mut tx, &caller, namespace).await?;
@@ -83,7 +84,7 @@ pub async fn dry_run(
     Input(rules): Input<Rules>,
 ) -> Result<Json<DryRun>, Error> {
     let namespace = id(&namespace, "namespace")?;
-    let policy = rules.policy().map_err(Error::invalid)?;
+    let policy = rules.policy()?;
     let namespace = administered(state.db.pool(), &caller, namespace).await?;
 
     let mut tags = Vec::new();

@@ -9,9 +9,12 @@ use tracing::error;
 
 use crate::access::limits::Exceeded;
 use crate::db;
+use crate::retention::{Invalid, Problem};
 
 /// A request that failed. As a response it has a JSON body with a message
-/// for whoever sent the request: `{"error": "no such namespace"}`.
+/// for whoever sent the request: `{"error": "no such namespace"}`. That of
+/// [`Invalid`] retention rules has a list of what is wrong with them too,
+/// in `errors`.
 ///
 /// Any other error turns into one with `?`: a failure of the registry
 /// itself, answered with `500`. Its cause is logged and kept from the
@@ -21,6 +24,7 @@ use crate::db;
 pub struct Error {
     status: StatusCode,
     message: String,
+    problems: Vec<Problem>,
     headers: HeaderMap,
     cause: Option<anyhow::Error>,
 }
@@ -31,6 +35,7 @@ impl Error {
         Self {
             status,
             message: message.into(),
+            problems: Vec::new(),
             headers: HeaderMap::new(),
             cause: None,
         }
@@ -100,9 +105,23 @@ impl From<Exceeded> for Error {
     }
 }
 
+/// Retention rules that aren't valid are answered with `400` and each
+/// field that is wrong.
+impl From<Invalid> for Error {
+    fn from(invalid: Invalid) -> Self {
+        let error = Self::invalid(invalid.to_string());
+        Self {
+            problems: invalid.into_problems(),
+            ..error
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct Body<'a> {
     error: &'a str,
+    #[serde(skip_serializing_if = "<[Problem]>::is_empty")]
+    errors: &'a [Problem],
 }
 
 impl IntoResponse for Error {
@@ -110,6 +129,7 @@ impl IntoResponse for Error {
         self.log();
         let body = Body {
             error: &self.message,
+            errors: &self.problems,
         };
         (self.status, self.headers, Json(body)).into_response()
     }

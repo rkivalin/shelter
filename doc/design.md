@@ -1180,6 +1180,17 @@ The API speaks JSON and names what it manages by id:
   read from the bucket, and served if it is JSON of at most 1 MiB.
 - An error is `{"error": "…"}` with a message for a person. A request
   body with a member the API doesn't know is refused, as a config key is.
+- Retention rules that aren't valid (§8.1), in a request that sets them or
+  in a dry run, are refused with `errors` next to `error`: every field
+  that is wrong, in the order of the rules and of the fields in a rule,
+  while `error` is about the first of them alone. An entry is
+  `{"rule": 3, "field": "younger_than", "message": "…"}`. `rule` counts
+  the rules from 1 and is left out for what isn't in a rule, `field` is
+  `keep`, `pattern`, `most_recent`, `younger_than` or
+  `delete_untagged_after`, and `message` is what `error` would say of the
+  field, without the number of the rule. Of more than 100 rules, only the
+  first 100 are looked at one by one. A body that isn't a set of rules at
+  all, such as one with a text for a number, gets `error` alone.
 - A token is in the response that creates it and nowhere afterwards. No
   response may be stored by a cache.
 

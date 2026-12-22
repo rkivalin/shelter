@@ -1650,37 +1650,92 @@ async fn refuses_retention_rules_that_it_cannot_apply(db: PgPool) {
     let rules = format!("/namespaces/{team}/retention");
     let dry_run = format!("{rules}/dry-run");
 
-    for (invalid, problem) in [
+    for (invalid, problem, errors) in [
         (
             json!({"keep": []}),
             "keep has no rule, which keeps no tag at all: leave it out to keep every tag",
+            json!([{
+                "field": "keep",
+                "message": "keep has no rule, which keeps no tag at all: \
+                            leave it out to keep every tag",
+            }]),
         ),
         (
             json!({"keep": [{"pattern": "^v"}, {"pattern": "^v", "most_recent": 0}]}),
             "rule 2: most_recent is 1 or more",
+            json!([
+                {"rule": 2, "field": "most_recent", "message": "most_recent is 1 or more"},
+            ]),
         ),
         (
             json!({"keep": [{"pattern": "^v", "younger_than": "6 months"}]}),
             "rule 1: younger_than: expected a duration such as \"90m\", \"6h\" or \"2d\"",
+            json!([{
+                "rule": 1,
+                "field": "younger_than",
+                "message": "younger_than: expected a duration such as \"90m\", \"6h\" or \"2d\"",
+            }]),
         ),
         (
             json!({"delete_untagged_after": "0h"}),
             "delete_untagged_after: expected a duration from 1s to 36500d",
+            json!([{
+                "field": "delete_untagged_after",
+                "message": "delete_untagged_after: expected a duration from 1s to 36500d",
+            }]),
         ),
         (
-            json!({"keep": [{"pattern": "((a{100}){100}){100}"}]}),
-            "rule 1: the pattern is too large once it is compiled",
+            json!({
+                "keep": [
+                    {"pattern": "^v"},
+                    {"pattern": "((a{100}){100}){100}", "younger_than": "0d"},
+                    {"pattern": "^pr-", "most_recent": 0},
+                ],
+                "delete_untagged_after": "1.5d",
+            }),
+            "rule 2: the pattern is too large once it is compiled",
+            json!([
+                {
+                    "rule": 2,
+                    "field": "pattern",
+                    "message": "the pattern is too large once it is compiled",
+                },
+                {
+                    "rule": 2,
+                    "field": "younger_than",
+                    "message": "younger_than: expected a duration from 1s to 36500d",
+                },
+                {"rule": 3, "field": "most_recent", "message": "most_recent is 1 or more"},
+                {
+                    "field": "delete_untagged_after",
+                    "message": "delete_untagged_after: \
+                                expected a duration such as \"90m\", \"6h\" or \"2d\"",
+                },
+            ]),
         ),
     ] {
         for (method, path) in [(Method::PUT, &rules), (Method::POST, &dry_run)] {
             let request = as_admin(&server, method, path);
             let (status, body) = send(request, Some(invalid.clone())).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
-            assert_eq!(body, json!({"error": problem}));
+            assert_eq!(body, json!({"error": problem, "errors": errors}));
         }
     }
+    for (method, path) in [(Method::PUT, &rules), (Method::POST, &dry_run)] {
+        let unclosed = json!({"keep": [{"pattern": "(v"}]});
+        let (status, body) = send(as_admin(&server, method, path), Some(unclosed)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["errors"].as_array().unwrap().len(), 1, "{body}");
+        assert_eq!(body["errors"][0]["rule"], 1);
+        assert_eq!(body["errors"][0]["field"], "pattern");
+        let message = body["errors"][0]["message"].as_str().unwrap();
+        assert!(
+            message.starts_with("the pattern is not a regular expression: "),
+            "{message}"
+        );
+        assert_eq!(body["error"], format!("rule 1: {message}"));
+    }
     for malformed in [
-        json!({"keep": [{"pattern": "(v"}]}),
         json!({"keep": [{"most_recent": 5}]}),
         json!({"keep": [{"pattern": "^v", "most_recent": -1}]}),
         json!({"keep": [{"pattern": "^v", "pulled_within": "90d"}]}),
@@ -1689,8 +1744,10 @@ async fn refuses_retention_rules_that_it_cannot_apply(db: PgPool) {
     ] {
         for (method, path) in [(Method::PUT, &rules), (Method::POST, &dry_run)] {
             let request = as_admin(&server, method, path);
-            let status = status(request, Some(malformed.clone())).await;
+            let (status, body) = send(request, Some(malformed.clone())).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{malformed}");
+            assert!(body["error"].is_string(), "{malformed}");
+            assert_eq!(body.get("errors"), None, "{malformed}");
         }
     }
     for (method, path) in [(Method::PUT, &rules), (Method::POST, &dry_run)] {

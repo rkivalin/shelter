@@ -14,6 +14,7 @@
 //! then looked at again. And nothing is deleted by rules that are no
 //! longer the rules of the repository's namespace.
 
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -90,38 +91,121 @@ impl Rules {
     }
 
     /// What the rules say, if they are valid. The error says what is
-    /// wrong with them, for whoever wrote them.
-    pub fn policy(&self) -> Result<Policy, String> {
-        let keep = match &self.keep {
-            Some(rules) if rules.is_empty() => {
-                return Err("keep has no rule, which keeps no tag at all: \
-                            leave it out to keep every tag"
-                    .to_owned());
-            }
-            Some(rules) if rules.len() > MAX_RULES => {
-                return Err(format!("keep has more than {MAX_RULES} rules"));
-            }
-            Some(rules) => {
-                let numbered = rules.iter().zip(1..);
-                let rules = numbered.map(|(rule, number)| {
-                    Rule::compile(rule).map_err(|problem| format!("rule {number}: {problem}"))
-                });
-                Some(rules.collect::<Result<Vec<Rule>, String>>()?)
-            }
-            None => None,
-        };
-        let untagged_after = match &self.delete_untagged_after {
-            Some(age) => {
-                let age = parse_duration(age);
-                Some(age.map_err(|expected| format!("delete_untagged_after: {expected}"))?)
-            }
-            None => None,
-        };
-        Ok(Policy {
-            keep,
-            untagged_after,
-        })
+    /// wrong with them, for whoever wrote them. Of more than [`MAX_RULES`]
+    /// rules, it looks at the first [`MAX_RULES`].
+    pub fn policy(&self) -> Result<Policy, Invalid> {
+        let mut problems = Vec::new();
+        let keep = self.keep.as_deref().map(|rules| {
+            let count = match rules.len() {
+                0 => Err("keep has no rule, which keeps no tag at all: \
+                          leave it out to keep every tag"
+                    .to_owned()),
+                1..=MAX_RULES => Ok(()),
+                _ => Err(format!("keep has more than {MAX_RULES} rules")),
+            };
+            valid(count, None, Field::Keep, &mut problems);
+            let numbered = rules.iter().zip(1..).take(MAX_RULES);
+            numbered
+                .filter_map(|(rule, number)| Rule::compile(rule, number, &mut problems))
+                .collect()
+        });
+        let field = Field::DeleteUntaggedAfter;
+        let untagged_after = age(
+            "delete_untagged_after",
+            self.delete_untagged_after.as_deref(),
+        );
+        let untagged_after = valid(untagged_after, None, field, &mut problems).flatten();
+        match problems.is_empty() {
+            true => Ok(Policy {
+                keep,
+                untagged_after,
+            }),
+            false => Err(Invalid(problems)),
+        }
     }
+}
+
+/// A member of a set of [`Rules`] or of a [`Keep`] in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Field {
+    /// [`Rules::keep`], for what is wrong with the list and not with a rule
+    /// in it.
+    Keep,
+    /// [`Keep::pattern`].
+    Pattern,
+    /// [`Keep::most_recent`].
+    MostRecent,
+    /// [`Keep::younger_than`].
+    YoungerThan,
+    /// [`Rules::delete_untagged_after`].
+    DeleteUntaggedAfter,
+}
+
+/// What is wrong with a field of a set of [`Rules`]. As text, it has the
+/// number of the rule before the message: `rule 3: younger_than: …`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Problem {
+    /// The number of the rule in [`Rules::keep`] that has the field, from 1
+    /// on. Nothing for a field that isn't in a rule.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<usize>,
+    /// The field.
+    pub field: Field,
+    /// What is wrong with it, for whoever wrote the rules.
+    pub message: String,
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(rule) = self.rule {
+            write!(f, "rule {rule}: ")?;
+        }
+        f.write_str(&self.message)
+    }
+}
+
+/// Why a set of [`Rules`] isn't valid: a [`Problem`] for each field that is
+/// wrong, one or more, in the order of the rules and of the fields in a
+/// rule. As text, it is the first of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invalid(Vec<Problem>);
+
+impl Invalid {
+    /// The problems.
+    pub fn into_problems(self) -> Vec<Problem> {
+        self.0
+    }
+}
+
+impl fmt::Display for Invalid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.first().map_or(Ok(()), |problem| problem.fmt(f))
+    }
+}
+
+/// The value that `checked` has for `field`. Without one, the field is
+/// added to `problems`.
+fn valid<T>(
+    checked: Result<T, String>,
+    rule: Option<usize>,
+    field: Field,
+    problems: &mut Vec<Problem>,
+) -> Option<T> {
+    let problem = |message| Problem {
+        rule,
+        field,
+        message,
+    };
+    checked
+        .map_err(|message| problems.push(problem(message)))
+        .ok()
+}
+
+/// The duration that the member `name` spells, if the rules have it.
+fn age(name: &str, spelled: Option<&str>) -> Result<Option<Duration>, String> {
+    let age = spelled.map(parse_duration).transpose();
+    age.map_err(|expected| format!("{name}: {expected}"))
 }
 
 /// What a set of [`Rules`] says, ready to be applied.
@@ -139,40 +223,46 @@ struct Rule {
 }
 
 impl Rule {
-    fn compile(rule: &Keep) -> Result<Self, String> {
-        if rule.pattern.len() > MAX_PATTERN_LEN {
-            return Err(format!(
-                "the pattern is longer than {MAX_PATTERN_LEN} bytes"
-            ));
-        }
-        // A tag is ASCII, so the classes of a pattern can be: they make
-        // for a much smaller program than those of Unicode.
-        let pattern = RegexBuilder::new(&rule.pattern)
-            .unicode(false)
-            .size_limit(MAX_PATTERN_SIZE)
-            .build()
-            .map_err(|err| match err {
-                regex::Error::CompiledTooBig(_) => {
-                    "the pattern is too large once it is compiled".to_owned()
-                }
-                err => format!("the pattern is not a regular expression: {err}"),
-            })?;
-        if rule.most_recent == Some(0) {
-            return Err("most_recent is 1 or more".to_owned());
-        }
-        let younger_than = match &rule.younger_than {
-            Some(age) => {
-                let age = parse_duration(age);
-                Some(age.map_err(|expected| format!("younger_than: {expected}"))?)
-            }
-            None => None,
+    /// Reads `rule`, which is rule `number` of its set, and adds what is
+    /// wrong with it to `problems`.
+    fn compile(rule: &Keep, number: usize, problems: &mut Vec<Problem>) -> Option<Self> {
+        let most_recent = match rule.most_recent {
+            Some(0) => Err("most_recent is 1 or more".to_owned()),
+            most_recent => Ok(most_recent),
         };
-        Ok(Self {
-            pattern,
-            most_recent: rule.most_recent,
-            younger_than,
+        let younger_than = age("younger_than", rule.younger_than.as_deref());
+
+        let number = Some(number);
+        let pattern = valid(pattern(&rule.pattern), number, Field::Pattern, problems);
+        let most_recent = valid(most_recent, number, Field::MostRecent, problems);
+        let younger_than = valid(younger_than, number, Field::YoungerThan, problems);
+        Some(Self {
+            pattern: pattern?,
+            most_recent: most_recent?,
+            younger_than: younger_than?,
         })
     }
+}
+
+/// Compiles the pattern of a rule.
+fn pattern(pattern: &str) -> Result<Regex, String> {
+    if pattern.len() > MAX_PATTERN_LEN {
+        return Err(format!(
+            "the pattern is longer than {MAX_PATTERN_LEN} bytes"
+        ));
+    }
+    // A tag is ASCII, so the classes of a pattern can be: they make
+    // for a much smaller program than those of Unicode.
+    RegexBuilder::new(pattern)
+        .unicode(false)
+        .size_limit(MAX_PATTERN_SIZE)
+        .build()
+        .map_err(|err| match err {
+            regex::Error::CompiledTooBig(_) => {
+                "the pattern is too large once it is compiled".to_owned()
+            }
+            err => format!("the pattern is not a regular expression: {err}"),
+        })
 }
 
 /// A tag of a repository.
@@ -665,7 +755,16 @@ mod tests {
     }
 
     fn problem(rules_as_json: Value) -> String {
-        rules(rules_as_json).policy().unwrap_err()
+        rules(rules_as_json).policy().unwrap_err().to_string()
+    }
+
+    /// The rule, the field and the message of each problem of `rules`.
+    fn problems(rules_as_json: Value) -> Vec<(Option<usize>, Field, String)> {
+        let invalid = rules(rules_as_json).policy().unwrap_err();
+        let problems = invalid.into_problems().into_iter();
+        problems
+            .map(|problem| (problem.rule, problem.field, problem.message))
+            .collect()
     }
 
     fn now() -> DateTime<Utc> {
@@ -806,6 +905,63 @@ mod tests {
                 "{age}: {problem}"
             );
         }
+    }
+
+    #[test]
+    fn names_every_field_that_is_wrong_in_order() {
+        const AGE: &str = "expected a duration such as \"90m\", \"6h\" or \"2d\"";
+        let long = "a".repeat(MAX_PATTERN_LEN + 1);
+        let found = problems(json!({
+            "keep": [
+                {"pattern": long, "most_recent": 0, "younger_than": "soon"},
+                {"pattern": "^v", "most_recent": 1, "younger_than": "1d"},
+                {"pattern": "^v", "younger_than": "6 months"},
+                {"pattern": "((a{100}){100}){100}"},
+            ],
+            "delete_untagged_after": "0h",
+        }));
+        assert_eq!(
+            found,
+            [
+                (
+                    Some(1),
+                    Field::Pattern,
+                    "the pattern is longer than 1000 bytes".to_owned()
+                ),
+                (
+                    Some(1),
+                    Field::MostRecent,
+                    "most_recent is 1 or more".to_owned()
+                ),
+                (Some(1), Field::YoungerThan, format!("younger_than: {AGE}")),
+                (Some(3), Field::YoungerThan, format!("younger_than: {AGE}")),
+                (
+                    Some(4),
+                    Field::Pattern,
+                    "the pattern is too large once it is compiled".to_owned()
+                ),
+                (
+                    None,
+                    Field::DeleteUntaggedAfter,
+                    "delete_untagged_after: expected a duration from 1s to 36500d".to_owned()
+                ),
+            ]
+        );
+
+        let none = problems(json!({"keep": [], "delete_untagged_after": "1"}));
+        let fields: Vec<_> = none
+            .iter()
+            .map(|(rule, field, _)| (*rule, *field))
+            .collect();
+        assert_eq!(
+            fields,
+            [(None, Field::Keep), (None, Field::DeleteUntaggedAfter)]
+        );
+        let many = vec![json!({"pattern": "^v", "most_recent": 0}); MAX_RULES + 5];
+        let many = problems(json!({"keep": many}));
+        assert_eq!(many.len(), MAX_RULES + 1);
+        assert_eq!((many[0].0, many[0].1), (None, Field::Keep));
+        assert_eq!(many[MAX_RULES].0, Some(MAX_RULES));
     }
 
     #[test]
