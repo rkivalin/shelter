@@ -350,6 +350,22 @@ async fn lists_the_events_of_a_repository_or_of_a_type(db: PgPool) {
             "?type=changes&repository=library/app",
             &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
         ),
+        ("?search=", &[]),
+        ("?search=library", &[8, 9]),
+        ("?search=APP-", &[0, 2, 3, 5, 7, 8, 9]),
+        ("?search=y/app", &[8, 9]),
+        ("?search=team", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        ("?search=app*", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        ("?search=app%25", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        ("?search=a%00", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        ("?search=app&type=pushes", &[2, 3, 4, 5, 6, 8, 9]),
+        ("?search=-2&type=retention", &[0, 1, 2, 3, 4, 5, 7, 8, 9]),
+        ("?search=app&type=changes", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        ("?search=app&repository=library/app", &[1, 4, 6, 8, 9]),
+        (
+            "?search=-2&repository=library/app",
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        ),
     ] {
         let page = ok(as_admin(&server, query)).await;
         assert_eq!(ids(&page), without(&all, left_out), "{query}");
@@ -367,6 +383,8 @@ async fn lists_the_events_of_a_repository_or_of_a_type(db: PgPool) {
         "?after=99999999999999999999",
         "?limit=0",
         "?limit=101",
+        "?search=app*&type=push",
+        "?search=app*&after=x",
     ] {
         let (status, body) = send(as_admin(&server, query)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
@@ -398,6 +416,59 @@ async fn lists_the_events_in_pages(db: PgPool) {
     assert_eq!(page["next"], Value::Null);
     let page = ok(as_admin(&server, "?limit=5")).await;
     assert_eq!(ids(&page), all);
+    assert_eq!(page["next"], Value::Null);
+}
+
+#[sqlx::test(migrations = false)]
+async fn finds_only_the_events_that_the_caller_may_see(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    namespace(&db, "public/", "public").await;
+    let team = namespace(&db, "team/", "private").await;
+    let other = namespace(&db, "other/", "private").await;
+    let (_, ci) = holder(&db, "ci", &[(team, &["pull"])]).await;
+    let (_, lead) = holder(&db, "lead", &[(other, &["admin"])]).await;
+    let (_, nobody) = holder(&db, "nobody", &[]).await;
+    let all = record_all(
+        &db,
+        vec![
+            content(Some("ci"), "tag.push", "public/app", Some("v1")),
+            content(Some("ci"), "tag.push", "team/app", Some("v1")),
+            content(Some("ci"), "tag.push", "other/app", Some("v1")),
+            content(Some("ci"), "tag.push", "secret/app", Some("v1")),
+            content(Some("ci"), "tag.push", "team/tool", Some("v1")),
+            change(
+                ADMIN,
+                "namespace.create",
+                json!({"namespace": "other/", "visibility": "private"}),
+            ),
+        ],
+    )
+    .await;
+
+    let page = ok(as_admin(&server, "?search=app")).await;
+    assert_eq!(ids(&page), without(&all, &[4, 5]));
+    for (case, token, left_out) in [
+        ("a grant", &ci, &[2, 3, 4, 5][..]),
+        ("the admin of a namespace", &lead, &[1, 3, 4, 5]),
+        ("no grant", &nobody, &[1, 2, 3, 4, 5]),
+    ] {
+        let page = ok(as_holder(&server, token, "?search=app")).await;
+        assert_eq!(ids(&page), without(&all, left_out), "{case}");
+    }
+    for token in [&lead, &nobody] {
+        let page = ok(as_holder(&server, token, "?search=team")).await;
+        assert_eq!(page, json!({"events": [], "next": null}));
+    }
+    for query in ["?search=app", "?search=app*"] {
+        let (status, _) = send(anonymous(&server, query)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{query}");
+    }
+
+    let page = ok(as_admin(&server, "?search=app&limit=3")).await;
+    assert_eq!(ids(&page), without(&all, &[0, 4, 5]));
+    let next = page["next"].as_str().unwrap();
+    let page = ok(as_admin(&server, &format!("?search=app&after={next}"))).await;
+    assert_eq!(ids(&page), without(&all, &[1, 2, 3, 4, 5]));
     assert_eq!(page["next"], Value::Null);
 }
 
@@ -439,6 +510,16 @@ async fn looks_through_a_bounded_part_of_the_history_for_a_page(db: PgPool) {
     let page = ok(as_holder(&server, &token, "?repository=public/app")).await;
     assert_eq!(ids(&page), [last, seen]);
     assert_eq!(page["next"], Value::Null);
+
+    let page = ok(as_admin(&server, "?search=public")).await;
+    assert_eq!(ids(&page), [last]);
+    assert_eq!(page["next"], next);
+    let page = ok(as_admin(&server, &format!("?search=public&after={next}"))).await;
+    assert_eq!(ids(&page), [seen]);
+    assert_eq!(page["next"], Value::Null);
+    let page = ok(as_admin(&server, "?search=nothing")).await;
+    assert_eq!(page["events"], json!([]));
+    assert_eq!(page["next"], next);
 
     let page = ok(as_admin(&server, "?limit=100")).await;
     assert_eq!(page["events"].as_array().unwrap().len(), 100);

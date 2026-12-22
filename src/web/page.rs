@@ -24,7 +24,8 @@ pub struct Params {
     pub namespace: Option<String>,
     /// The name of the repository that the list is about.
     pub repository: Option<String>,
-    /// A part of the name of what the list has.
+    /// A part of the name of what the list has, or of the repository that
+    /// it is about: see [`name_part`].
     pub search: Option<String>,
     /// The order of the list.
     pub sort: Option<String>,
@@ -63,6 +64,16 @@ impl Params {
         };
         Ok(params)
     }
+}
+
+/// The text to look for in the names of repositories for `search`: in lower
+/// case, as every name is. Nothing when no name can have it in it.
+pub fn name_part(search: &str) -> Option<String> {
+    let part = search.to_ascii_lowercase();
+    let possible = part
+        .bytes()
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._/-".contains(&byte));
+    possible.then_some(part)
 }
 
 /// Cuts `entries`, read up to one more than `limit`, down to a page.
@@ -118,6 +129,23 @@ mod tests {
         assert_eq!(params(Some("limit=100")).unwrap().limit, 100);
         for limit in ["0", "101", "-1", "ten", "1.5", "99999999999999999999999"] {
             assert_eq!(params(Some(&format!("limit={limit}"))), Err(400), "{limit}");
+        }
+    }
+
+    #[test]
+    fn searches_for_what_a_name_can_have() {
+        for (search, part) in [
+            ("", Some("")),
+            ("App", Some("app")),
+            ("a_b-c.d/0", Some("a_b-c.d/0")),
+            ("/", Some("/")),
+            ("app*", None),
+            ("a b", None),
+            ("a\0", None),
+            ("é", None),
+            ("É", None),
+        ] {
+            assert_eq!(name_part(search).as_deref(), part, "{search:?}");
         }
     }
 

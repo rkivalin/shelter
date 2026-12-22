@@ -35,7 +35,7 @@ use sqlx::PgPool;
 use tokio::task::spawn_blocking;
 
 use super::namespaces::require_known;
-use super::page::{Params, cut};
+use super::page::{Params, cut, name_part};
 use super::{Error, Viewer, id};
 use crate::access::{self, Permission, Permissions};
 use crate::api;
@@ -107,16 +107,12 @@ pub async fn list(
     if let Some(namespace) = namespace {
         require_known(state.db.pool(), &viewer, namespace).await?;
     }
-    let search = params.search.unwrap_or_default().to_ascii_lowercase();
-    let searchable = search
-        .bytes()
-        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._/-".contains(&byte));
-    if !searchable {
+    let Some(search) = name_part(params.search.as_deref().unwrap_or_default()) else {
         return Ok(Json(Repositories {
             repositories: Vec::new(),
             next: None,
         }));
-    }
+    };
     let mut repositories = sqlx::query_as!(
         Listed,
         r#"SELECT repos.name, namespaces.prefix AS namespace,

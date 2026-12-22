@@ -1124,7 +1124,7 @@ The API speaks JSON and names what it manages by id:
 | `repositories`                         | list the repositories that the caller may pull, by name, with `search` for a part of the name and `namespace` for the id of the namespace that they belong to |
 | `repositories/{name}`, `…/-/tags`      | read a repository, and list its tags newest first or by name (`sort=name`) |
 | `…/-/manifests/{reference}`, `…/-/manifests/{reference}/config` | read a manifest by tag or digest, and the config of an image |
-| `events`                               | list the history that the caller may see, the most recent first, of one `repository` or of one `type`: `pushes`, `deletions`, `retention` or `changes` |
+| `events`                               | list the history that the caller may see, the most recent first, of one `repository`, of those with `search` for a part of their names, or of one `type`: `pushes`, `deletions`, `retention` or `changes` |
 | `ui`                                   | read the banner of the configuration, `{"banner": "…"}` or `{"banner": null}`, which takes no credentials |
 
 - A global admin may do all of it. The admin of a namespace sets its
@@ -1164,7 +1164,11 @@ The API speaks JSON and names what it manages by id:
   which `after` takes to read the page after it. A page of events looks
   through at most 10 000 of them, so that a caller who may see few costs
   no more than one who may see all: it can have fewer events than asked
-  for and still have `next`.
+  for and still have `next`. `type` and `search` choose from what the page
+  looked through.
+- `search` is a text that a name of a repository has in it, in upper or
+  lower case, and one that no name can have finds nothing. The events
+  that have no repository, the administrative ones, are in no search.
 - The names in an event decide who sees it, as the registry has them now:
   an event of the past goes to whoever may see what has its names today.
   An administrative event has, next to the prefix and the name in its

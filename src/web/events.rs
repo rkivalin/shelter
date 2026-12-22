@@ -20,7 +20,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::page::Params;
+use super::page::{Params, name_part};
 use super::{Caller, Error};
 use crate::events::Kind;
 use crate::name::RepoName;
@@ -129,9 +129,10 @@ fn names(kinds: &[Kind]) -> Vec<&'static str> {
 
 /// `GET /api/v1/events` lists the events that the caller may see, the
 /// most recent first. With `repository` it lists those of that
-/// repository, and with `type` those of one type: `pushes`, `deletions`,
-/// `retention` for what retention deleted, or `changes` for the
-/// administrative ones.
+/// repository, with `search` those of the repositories whose names have
+/// that text in them, and with `type` those of one type: `pushes`,
+/// `deletions`, `retention` for what retention deleted, or `changes` for
+/// the administrative ones.
 ///
 /// An event has the prefix of the namespace or the name of the principal
 /// that it concerns in `detail`, and with them the id of the namespace
@@ -165,6 +166,16 @@ pub async fn list(
         }
         None => (None, None),
     };
+    let search = match params.search.as_deref().map(name_part) {
+        Some(None) => {
+            return Ok(Json(Events {
+                events: Vec::new(),
+                next: None,
+            }));
+        }
+        Some(part) => part,
+        None => None,
+    };
 
     let rows = sqlx::query!(
         r#"WITH spaces AS MATERIALIZED (
@@ -193,6 +204,7 @@ pub async fn list(
                WHERE ($6::text[] IS NULL OR kind = ANY($6))
                  AND ($7::bool IS NULL
                       OR COALESCE(detail->>'by' = 'retention', false) = $7)
+                 AND ($12::text IS NULL OR strpos(repo, $12) > 0)
                  AND ($3 OR CASE
                      WHEN repo IS NOT NULL THEN COALESCE((
                          SELECT spaces.pull FROM spaces
@@ -238,7 +250,8 @@ pub async fn list(
         SCAN,
         params.limit as i64 + 1,
         &names(&NAMESPACE_KINDS) as &[&str],
-        &names(&PRINCIPAL_KINDS) as &[&str]
+        &names(&PRINCIPAL_KINDS) as &[&str],
+        search
     )
     .fetch_all(state.db.pool())
     .await?;

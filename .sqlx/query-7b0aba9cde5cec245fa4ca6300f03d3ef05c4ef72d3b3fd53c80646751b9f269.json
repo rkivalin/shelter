@@ -1,0 +1,161 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH spaces AS MATERIALIZED (\n               SELECT namespaces.prefix,\n                      namespaces.visibility = 'public'\n                          OR COALESCE(grants.perms && ARRAY['pull', 'push', 'admin'], false)\n                          AS pull,\n                      COALESCE('admin' = ANY(grants.perms), false) AS admin\n               FROM namespaces\n               LEFT JOIN grants\n                 ON grants.namespace_id = namespaces.id AND grants.principal_id = $1\n           ),\n           scanned AS MATERIALIZED (\n               (SELECT id, kind, repo, detail FROM events\n                WHERE $5::text IS NULL AND id < $4\n                ORDER BY id DESC\n                LIMIT $8)\n               UNION ALL\n               (SELECT id, kind, repo, detail FROM events\n                WHERE repo = $5 AND id < $4\n                ORDER BY id DESC\n                LIMIT $8)\n           ),\n           shown AS (\n               SELECT id FROM scanned\n               WHERE ($6::text[] IS NULL OR kind = ANY($6))\n                 AND ($7::bool IS NULL\n                      OR COALESCE(detail->>'by' = 'retention', false) = $7)\n                 AND ($12::text IS NULL OR strpos(repo, $12) > 0)\n                 AND ($3 OR CASE\n                     WHEN repo IS NOT NULL THEN COALESCE((\n                         SELECT spaces.pull FROM spaces\n                         WHERE spaces.prefix = repo\n                            OR (spaces.prefix = '' OR right(spaces.prefix, 1) = '/')\n                               AND starts_with(repo, spaces.prefix)\n                         ORDER BY length(spaces.prefix) DESC\n                         LIMIT 1\n                     ), false)\n                     WHEN kind = ANY($10) THEN EXISTS (\n                         SELECT FROM spaces\n                         WHERE spaces.admin AND spaces.prefix = detail->>'namespace'\n                     )\n                     WHEN kind = ANY($11) THEN\n                         $2 IN (detail->>'principal', COALESCE(detail->>'name', ''))\n                     ELSE false\n                 END)\n               ORDER BY id DESC\n               LIMIT $9\n           ),\n           bounds AS (SELECT count(*) AS scanned, min(id) AS floor FROM scanned)\n           SELECT bounds.scanned AS \"scanned!\", bounds.floor AS \"floor?\",\n                  events.id AS \"id?\", events.at AS \"at?\", events.actor AS \"actor?\",\n                  events.kind AS \"kind?\", events.repo AS \"repo?\", events.tag AS \"tag?\",\n                  events.digest AS \"digest?\", events.detail AS \"detail?\",\n                  namespaces.id AS \"namespace_id?\", principals.id AS \"principal_id?\"\n           FROM bounds\n           LEFT JOIN shown ON true\n           LEFT JOIN events ON events.id = shown.id\n           LEFT JOIN namespaces\n             ON events.repo IS NULL AND namespaces.prefix = events.detail->>'namespace'\n           LEFT JOIN principals\n             ON events.repo IS NULL\n            AND principals.name = COALESCE(events.detail->>'name', events.detail->>'principal')\n           ORDER BY events.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "scanned!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "floor?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "id?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "actor?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "actor"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "kind?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "repo?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "repo"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "tag?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "tag"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "digest?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "digest"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "detail?",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "detail"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "namespace_id?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "namespaces",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "principal_id?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "principals",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Bool",
+        "Int8",
+        "Text",
+        "TextArray",
+        "Bool",
+        "Int8",
+        "Int8",
+        "TextArray",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7b0aba9cde5cec245fa4ca6300f03d3ef05c4ef72d3b3fd53c80646751b9f269"
+}
