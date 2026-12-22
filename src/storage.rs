@@ -12,9 +12,11 @@ use chrono::{DateTime, Utc};
 use futures_util::stream::BoxStream;
 use futures_util::{StreamExt, TryStreamExt};
 use object_store::aws::AmazonS3Builder;
+use object_store::client::{HttpError, HttpErrorKind};
 use object_store::multipart::{MultipartStore, PartId};
 use object_store::path::Path;
 use object_store::{ClientOptions, GetOptions, ObjectStore, ObjectStoreExt};
+use tracing::warn;
 use uuid::Uuid;
 
 use crate::config;
@@ -71,17 +73,27 @@ impl fmt::Display for Key {
 /// is how some stores refuse a write that would take the bucket over its
 /// quota, and how S3 refuses credentials that may not write.
 #[derive(Debug)]
-struct Refused(object_store::Error);
+struct Refused {
+    /// The answer of the store.
+    answer: object_store::Error,
+    /// The error of the write, if its own answer was lost and `answer` is
+    /// the one to [`Store::refusal`].
+    lost: Option<anyhow::Error>,
+}
 
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the object store refused it")
+        f.write_str("the object store refused it")?;
+        match &self.lost {
+            Some(err) => write!(f, " and its answer was lost ({err:#})"),
+            None => Ok(()),
+        }
     }
 }
 
 impl StdError for Refused {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        Some(&self.0)
+        Some(&self.answer)
     }
 }
 
@@ -96,9 +108,29 @@ pub fn refused_write(err: &anyhow::Error) -> bool {
 /// apart.
 fn write_error(err: object_store::Error) -> anyhow::Error {
     match err {
-        object_store::Error::PermissionDenied { .. } => anyhow::Error::new(Refused(err)),
+        object_store::Error::PermissionDenied { .. } => anyhow::Error::new(Refused {
+            answer: err,
+            lost: None,
+        }),
         err => anyhow!(err),
     }
+}
+
+/// Whether a request failed with `err` because its connection broke, so
+/// that an answer of the store, if it gave one, was not read. A store that
+/// can't be reached or doesn't answer in time gave none.
+fn unanswered(err: &object_store::Error) -> bool {
+    let mut cause: Option<&(dyn StdError + 'static)> = Some(err);
+    while let Some(err) = cause {
+        if let Some(err) = err.downcast_ref::<HttpError>() {
+            return matches!(
+                err.kind(),
+                HttpErrorKind::Request | HttpErrorKind::Interrupted
+            );
+        }
+        cause = err.source();
+    }
+    false
 }
 
 /// An object of the bucket, as a listing has it.
@@ -158,12 +190,13 @@ impl Store {
 
     /// Writes `data` as the object at `key`.
     pub async fn put(&self, key: &Key, data: Bytes) -> Result<()> {
-        self.backend
-            .put(&key.0, data.into())
-            .await
-            .map_err(write_error)
-            .with_context(|| format!("writing object {key}"))?;
-        Ok(())
+        match self.backend.put(&key.0, data.into()).await {
+            Ok(_) => Ok(()),
+            Err(err) => Err(self
+                .body_error(err)
+                .await
+                .context(format!("writing object {key}"))),
+        }
     }
 
     /// Reads the object at `key` as a stream: all of it, or the bytes in
@@ -244,17 +277,21 @@ impl Store {
             "a multipart upload has no part {number}"
         );
         let size = data.len() as u64;
-        let part = self
+        match self
             .backend
             .put_part(&key.0, &upload.to_owned(), number as usize - 1, data.into())
             .await
-            .map_err(write_error)
-            .with_context(|| format!("uploading part {number} of {key}"))?;
-        Ok(Part {
-            number,
-            id: part.content_id,
-            size,
-        })
+        {
+            Ok(part) => Ok(Part {
+                number,
+                id: part.content_id,
+                size,
+            }),
+            Err(err) => Err(self
+                .body_error(err)
+                .await
+                .context(format!("uploading part {number} of {key}"))),
+        }
     }
 
     /// Completes an upload, which makes the object out of `parts`: every
@@ -292,6 +329,43 @@ impl Store {
             }
         }
     }
+
+    /// The error of a write with a body that failed. A store may refuse one
+    /// from its headers and close the connection while the body is still
+    /// being sent, and the client then finds the connection broken instead
+    /// of reading the answer. So after a write whose connection broke, the
+    /// store is asked whether it refuses writes.
+    async fn body_error(&self, err: object_store::Error) -> anyhow::Error {
+        if !unanswered(&err) {
+            return write_error(err);
+        }
+        match self.refusal().await {
+            Some(answer) => anyhow::Error::new(Refused {
+                answer,
+                lost: Some(anyhow!(err)),
+            }),
+            None => anyhow!(err),
+        }
+    }
+
+    /// What the store answers to a write that it refuses, if it refuses
+    /// one now. It is asked to start a multipart upload, a write without a
+    /// body, which is aborted if the store takes it.
+    async fn refusal(&self) -> Option<object_store::Error> {
+        let key = Key::random();
+        let upload = match self.backend.create_multipart(&key.0).await {
+            Ok(upload) => upload,
+            Err(err @ object_store::Error::PermissionDenied { .. }) => return Some(err),
+            Err(_) => return None,
+        };
+        if let Err(err) = self.abort_multipart(&key, &upload).await {
+            warn!(
+                cause = format!("{err:#}"),
+                "couldn't abort the multipart upload that asked whether the store refuses writes"
+            );
+        }
+        None
+    }
 }
 
 /// How long the store gets to answer a request, and to send the next bytes
@@ -328,7 +402,12 @@ fn check_parts(parts: &[Part]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use object_store::memory::InMemory;
+    use object_store::{BackoffConfig, RetryConfig};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::{TcpListener, TcpStream};
 
     use super::*;
 
@@ -338,6 +417,118 @@ mod tests {
         Store {
             backend: Arc::new(InMemory::new()),
         }
+    }
+
+    /// The status and the body that a [`FakeStore`] answers a request with.
+    /// Without one it closes the connection once it has read the head of
+    /// the request.
+    type Answer = Option<(&'static str, &'static str)>;
+
+    const REFUSED: Answer = Some((
+        "403 Forbidden",
+        "<Error><Code>AccessDenied</Code><Message>no writes today</Message></Error>",
+    ));
+    const FAILED: Answer = Some(("500 Internal Server Error", ""));
+    const STARTED: Answer = Some((
+        "200 OK",
+        "<InitiateMultipartUploadResult><UploadId>asked</UploadId></InitiateMultipartUploadResult>",
+    ));
+    const ABORTED: Answer = Some(("204 No Content", ""));
+
+    /// How a [`FakeStore`] answers writes with a body, the start of a
+    /// multipart upload and its end.
+    #[derive(Clone, Copy)]
+    struct Answers {
+        put: Answer,
+        create: Answer,
+        abort: Answer,
+    }
+
+    /// An object store that keeps nothing and always answers the same.
+    struct FakeStore {
+        store: Store,
+        requests: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl FakeStore {
+        async fn start(answers: Answers) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let seen = requests.clone();
+            tokio::spawn(async move {
+                loop {
+                    let (connection, _) = listener.accept().await.unwrap();
+                    tokio::spawn(serve(connection, answers, seen.clone()));
+                }
+            });
+            let s3 = AmazonS3Builder::new()
+                .with_endpoint(endpoint)
+                .with_allow_http(true)
+                .with_region("test")
+                .with_bucket_name("shelter")
+                .with_access_key_id("key")
+                .with_secret_access_key("secret")
+                .with_retry(RetryConfig {
+                    backoff: BackoffConfig {
+                        init_backoff: Duration::from_millis(1),
+                        max_backoff: Duration::from_millis(2),
+                        base: 2.0,
+                    },
+                    max_retries: 1,
+                    ..RetryConfig::default()
+                })
+                .build()
+                .unwrap();
+            let store = Store {
+                backend: Arc::new(s3),
+            };
+            Self { store, requests }
+        }
+
+        /// The method and the target of every request so far.
+        fn requests(&self) -> Vec<String> {
+            self.requests.lock().unwrap().clone()
+        }
+
+        fn count(&self, method: &str) -> usize {
+            let requests = self.requests();
+            requests.iter().filter(|it| it.starts_with(method)).count()
+        }
+    }
+
+    async fn serve(connection: TcpStream, answers: Answers, requests: Arc<Mutex<Vec<String>>>) {
+        let mut connection = BufReader::new(connection);
+        let mut head = String::new();
+        while !head.ends_with("\r\n\r\n") {
+            if connection.read_line(&mut head).await.unwrap_or(0) == 0 {
+                return;
+            }
+        }
+        let request = head.split(" HTTP/").next().unwrap().to_owned();
+        let answer = match request.split(' ').next().unwrap() {
+            "PUT" => answers.put,
+            "POST" => answers.create,
+            "DELETE" => answers.abort,
+            method => panic!("a write sends no {method}"),
+        };
+        requests.lock().unwrap().push(request);
+        let Some((status, body)) = answer else {
+            return;
+        };
+        let length = head
+            .to_lowercase()
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok())
+            .unwrap_or(0);
+        tokio::io::copy(&mut (&mut connection).take(length), &mut tokio::io::sink())
+            .await
+            .unwrap();
+        let length = body.len();
+        let answer = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+        );
+        connection.write_all(answer.as_bytes()).await.unwrap();
     }
 
     async fn read(store: &Store, key: &Key, range: Option<Range<u64>>) -> Result<Vec<u8>> {
@@ -593,6 +784,110 @@ mod tests {
         let error = write_error(missing).context("writing object");
         assert!(!refused_write(&error));
         assert!(!refused_write(&anyhow!("connection refused")));
+    }
+
+    #[tokio::test]
+    async fn tells_a_refused_write_whose_answer_was_lost() {
+        let fake = FakeStore::start(Answers {
+            put: None,
+            create: REFUSED,
+            abort: ABORTED,
+        })
+        .await;
+        let key = Key::random();
+        let large = filled(1, 6 * 1024 * 1024);
+
+        let put = fake.store.put(&key, large.clone()).await.unwrap_err();
+        let part = fake.store.put_part(&key, "upload", 1, large).await;
+        for (error, action) in [
+            (put, format!("writing object {key}")),
+            (part.unwrap_err(), format!("uploading part 1 of {key}")),
+        ] {
+            assert!(refused_write(&error), "{error:#}");
+            let text = format!("{error:#}");
+            let start = format!("{action}: the object store refused it and its answer was lost (");
+            assert!(text.starts_with(&start), "{text}");
+            assert!(text.contains("Error performing PUT"), "{text}");
+            assert!(text.contains("no writes today"), "{text}");
+        }
+        assert_eq!(fake.count("PUT"), 4);
+        assert_eq!(fake.count("POST"), 2);
+        assert_eq!(fake.count("DELETE"), 0);
+    }
+
+    #[tokio::test]
+    async fn keeps_the_error_of_a_write_that_the_store_does_not_refuse() {
+        for (create, abort, aborts) in [
+            (STARTED, ABORTED, 1),
+            (STARTED, FAILED, 2),
+            (FAILED, ABORTED, 0),
+            (None, ABORTED, 0),
+        ] {
+            let fake = FakeStore::start(Answers {
+                put: None,
+                create,
+                abort,
+            })
+            .await;
+            let key = Key::random();
+            let large = filled(1, 6 * 1024 * 1024);
+            let error = fake.store.put(&key, large).await.unwrap_err();
+
+            assert!(!refused_write(&error), "{error:#}");
+            let text = format!("{error:#}");
+            let start = format!("writing object {key}: Generic S3 error: Error performing PUT");
+            assert!(text.starts_with(&start), "{text}");
+            assert!(!text.contains("POST"), "{text}");
+            assert_eq!(fake.count("PUT"), 2);
+            assert_eq!(fake.count("DELETE"), aborts, "{:?}", fake.requests());
+
+            let requests = fake.requests();
+            let asked = requests.iter().find_map(|it| it.strip_prefix("POST "));
+            let object = asked.unwrap().strip_suffix("?uploads=").unwrap();
+            assert!(!object.ends_with(key.as_str()), "{requests:?}");
+            for request in requests.iter().filter(|it| it.starts_with("DELETE")) {
+                assert_eq!(request, &format!("DELETE {object}?uploadId=asked"));
+            }
+        }
+    }
+
+    #[test]
+    fn takes_only_a_broken_connection_for_a_lost_answer() {
+        for (kind, lost) in [
+            (HttpErrorKind::Request, true),
+            (HttpErrorKind::Interrupted, true),
+            (HttpErrorKind::Connect, false),
+            (HttpErrorKind::Timeout, false),
+            (HttpErrorKind::Decode, false),
+            (HttpErrorKind::Unknown, false),
+        ] {
+            let error = object_store::Error::Generic {
+                store: "S3",
+                source: Box::new(HttpError::new(kind, fmt::Error)),
+            };
+            assert_eq!(unanswered(&error), lost, "{kind:?}");
+        }
+        let other = object_store::Error::Generic {
+            store: "S3",
+            source: Box::new(fmt::Error),
+        };
+        assert!(!unanswered(&other));
+    }
+
+    #[tokio::test]
+    async fn asks_nothing_after_a_write_that_the_store_answered() {
+        for (put, refused) in [(REFUSED, true), (FAILED, false)] {
+            let fake = FakeStore::start(Answers {
+                put,
+                create: REFUSED,
+                abort: ABORTED,
+            })
+            .await;
+            let error = fake.store.put(&Key::random(), filled(1, 1000)).await;
+            let error = error.unwrap_err();
+            assert_eq!(refused_write(&error), refused, "{error:#}");
+            assert_eq!(fake.count("POST"), 0, "{:?}", fake.requests());
+        }
     }
 
     #[test]

@@ -190,7 +190,13 @@ configuration](configuration.md#checking-the-configuration)).
   when the bucket is over its quota, and as S3 does when the access key may
   not write. The log says why the store refused, at `error`, in the `cause`
   of `the request failed`. The upload is gone, and the client has to push
-  again once the bucket takes it.
+  again once the bucket takes it. A store may close the connection on a
+  large blob before shelter has read its answer. shelter then tries again,
+  for some seconds, and when the last try finds the connection broken too,
+  starts a multipart upload to find out whether the store refuses writes.
+  The store's log shows that upload, refused, or started and aborted at
+  once. A store that can't be reached or doesn't answer in time is not
+  asked.
 - **`docker login` fails**: a user logs in with its email address as the
   name and an access token as the password, not the password of its
   account at the OIDC provider.

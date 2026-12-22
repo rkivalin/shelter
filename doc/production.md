@@ -180,8 +180,11 @@ take. When the store refuses a write over it with `403 Forbidden`, as some
 stores do, the push fails with `denied: the registry's storage refused the
 upload: it may be full`, and `shelter_storage_writes_refused_total` counts
 it ([Monitoring](monitoring.md#alerts)). A store that answers otherwise
-fails the push with `500`, and the log says why. Deleting images makes
-room only once garbage collection has deleted their blobs, hours later
+fails the push with `500`, and the log says why. A store that closes the
+connection on a large write before shelter has read its answer, and still
+takes the start of a multipart upload, fails the push with `500` too, and
+the log then shows only the broken connection. Deleting images makes room
+only once garbage collection has deleted their blobs, hours later
 ([Garbage collection](retention.md#garbage-collection)).
 
 ## Backups

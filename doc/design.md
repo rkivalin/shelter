@@ -309,6 +309,19 @@ Details that clients actually depend on:
   write with the same `403`, so the message only says that the storage may
   be full. The store's own message, which can name the access key, goes to
   the log. The upload session ends with the request (§5.3).
+- The store's answer to a large write can get lost: a store that refuses it
+  from its headers may close the connection while shelter still sends the
+  body, and shelter then finds the connection broken. That looks like a
+  network that failed, so the write is tried again like after one. When
+  the last try finds the connection broken too, shelter asks the store with
+  a write that has no body: it starts a multipart upload under a key that
+  nothing uses, and aborts it at once if the store takes it. If the store
+  refuses that with `403`, the write counts as refused, and the log has the
+  error of the write and the store's message. Otherwise the write failed,
+  and the answer is a `500`. That includes a store that is over its quota,
+  loses its answer and still takes the start of a multipart upload, which
+  brings no bytes. A store that can't be reached or doesn't answer in time
+  is not asked: the question would only wait as long again.
 - Repository names follow the spec grammar. The registry's host, a `/` and
   the name together must fit in 255 characters, the limit many clients
   impose. The host is that of `external_url`, with its port when it has one.
@@ -494,9 +507,11 @@ session whose multipart upload the store didn't abort stays for the next
 pass.
 
 A multipart upload that was created but never recorded, because the process
-died between the two steps, is invisible to shelter. A bucket lifecycle rule
-that aborts incomplete multipart uploads after a few days catches those, and
-should be set wherever the store supports one.
+died between the two steps, is invisible to shelter. So is one that asked
+whether the store refuses writes (§4) and stayed, because its abort failed,
+the process died before it, or the store's answer to its start was lost. A
+bucket lifecycle rule that aborts incomplete multipart uploads after a few
+days catches those, and should be set wherever the store supports one.
 
 ## 6. Blob serving
 
