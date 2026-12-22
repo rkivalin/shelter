@@ -1,14 +1,11 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api } from '#lib/api.js';
-	import Confirm from '#lib/components/Confirm.svelte';
-	import Problem from '#lib/components/Problem.svelte';
+	import { ask } from '#lib/ask.js';
 	import Time from '#lib/components/Time.svelte';
 	import TokenList from '#lib/components/TokenList.svelte';
 	import { ALLOWS, given } from '#lib/permissions.js';
-	import { named, type Phrase } from '#lib/phrase.js';
-	import { status } from '#lib/status.svelte.js';
+	import { named } from '#lib/phrase.js';
 	import type { Principal } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -20,33 +17,71 @@
 	let changes = $derived(globalAdmin && !self && !principal.managed);
 	let partial = $derived(!globalAdmin && !self);
 
-	let failed = $state<unknown>(null);
-
-	async function update(change: { admin?: boolean; disabled?: boolean }, said: Phrase) {
-		failed = null;
-		status.clear();
-		try {
-			principal = await api<Principal>(fetch, `/api/v1/principals/${principal.id}`, {
-				method: 'PATCH',
-				body: JSON.stringify(change)
-			});
-			status.say(said);
-		} catch (err) {
-			failed = err;
-		}
+	async function update(change: { admin?: boolean; disabled?: boolean }) {
+		principal = await api<Principal>(fetch, `/api/v1/principals/${principal.id}`, {
+			method: 'PATCH',
+			body: JSON.stringify(change)
+		});
 	}
 
-	async function remove() {
-		const { kind, name } = principal;
-		failed = null;
-		status.clear();
-		try {
-			await api(fetch, `/api/v1/principals/${principal.id}`, { method: 'DELETE' });
-			await goto('/principals');
-			status.say([`Deleted the ${kind} `, named(name)]);
-		} catch (err) {
-			failed = err;
-		}
+	function askDisabled(button: HTMLButtonElement) {
+		const { kind, disabled } = principal;
+		const who = named(principal.name);
+		ask(button, {
+			title: [disabled ? 'Enable ' : 'Disable ', who, '?'],
+			text: [
+				disabled
+					? 'It can log in again, with the tokens and the grants it has. The sessions it had stay ended.'
+					: 'It is signed out of this UI and loses the API at once. It loses the registry within 5 minutes, when its clients next ask for a registry token. It keeps its tokens and its grants, and you can enable it again.'
+			],
+			action: `${disabled ? 'Enable' : 'Disable'} ${kind}`,
+			async run() {
+				await update({ disabled: !disabled });
+				return { said: [disabled ? 'Enabled ' : 'Disabled ', who] };
+			}
+		});
+	}
+
+	function askAdmin(button: HTMLButtonElement) {
+		const { admin } = principal;
+		const who = named(principal.name);
+		ask(button, {
+			title: admin
+				? ['Take the global admin flag from ', who, '?']
+				: ['Make ', who, ' a global admin?'],
+			text: [
+				admin
+					? 'It keeps what its grants allow. You can make it a global admin again.'
+					: 'It may then do everything in every namespace, and manage every principal, you included. You can take the flag away again.'
+			],
+			action: admin ? 'Remove global admin' : 'Make global admin',
+			async run() {
+				await update({ admin: !admin });
+				return {
+					said: admin ? [who, ' is no longer a global admin'] : ['Made ', who, ' a global admin']
+				};
+			}
+		});
+	}
+
+	function askDelete(button: HTMLButtonElement) {
+		const { id, kind } = principal;
+		const who = named(principal.name);
+		const again =
+			'A user who signs in again comes back as a new principal, without grants: disable a user to keep them out.';
+		ask(button, {
+			title: [`Delete the ${kind} `, who, '?'],
+			text: [
+				'Its tokens and its grants are deleted with it, for good. What it pushed stays.',
+				...(kind === 'user' ? [again] : [])
+			],
+			action: `Delete ${kind}`,
+			danger: true,
+			async run() {
+				await api(fetch, `/api/v1/principals/${id}`, { method: 'DELETE' });
+				return { said: [`Deleted the ${kind} `, who], path: '/principals' };
+			}
+		});
 	}
 </script>
 
@@ -155,23 +190,15 @@
 			<div class="change">
 				{#if principal.disabled}
 					<p>Enabling it lets it log in again. The sessions it had stay ended.</p>
-					<Confirm
-						label="Enable"
-						question={`Let ${principal.name} log in again?`}
-						onconfirm={() => update({ disabled: false }, ['Enabled ', named(principal.name)])}
-					/>
 				{:else}
 					<p>
 						Disabling it ends its sessions in the UI and its access to the API at once, and its
 						access to the registry when its clients next ask for a registry token, within 5 minutes.
 					</p>
-					<Confirm
-						label="Disable"
-						question={`Keep ${principal.name} from logging in?`}
-						danger
-						onconfirm={() => update({ disabled: true }, ['Disabled ', named(principal.name)])}
-					/>
 				{/if}
+				<button type="button" class="button" onclick={(event) => askDisabled(event.currentTarget)}>
+					{principal.disabled ? 'Enable' : 'Disable'}
+				</button>
 			</div>
 			<div class="change">
 				{#if principal.admin}
@@ -182,22 +209,12 @@
 							next sign-in.
 						{/if}
 					</p>
-					<Confirm
-						label="Remove global admin"
-						question={`Take the global admin flag from ${principal.name}?`}
-						danger
-						onconfirm={() =>
-							update({ admin: false }, [named(principal.name), ' is no longer a global admin'])}
-					/>
 				{:else}
 					<p>A global admin may do everything in every namespace, and manage every principal.</p>
-					<Confirm
-						label="Make global admin"
-						question={`Let ${principal.name} do everything in the registry?`}
-						onconfirm={() =>
-							update({ admin: true }, ['Made ', named(principal.name), ' a global admin'])}
-					/>
 				{/if}
+				<button type="button" class="button" onclick={(event) => askAdmin(event.currentTarget)}>
+					{principal.admin ? 'Remove global admin' : 'Make global admin'}
+				</button>
 			</div>
 		{/if}
 		<div class="change">
@@ -211,15 +228,15 @@
 						to keep them out.
 					{/if}
 				</p>
-				<Confirm
-					label="Delete"
-					question={`Delete ${principal.name} with its tokens and grants?`}
-					danger
-					onconfirm={remove}
-				/>
+				<button
+					type="button"
+					class="button danger"
+					onclick={(event) => askDelete(event.currentTarget)}
+				>
+					Delete
+				</button>
 			{/if}
 		</div>
-		{#if failed}<Problem error={failed} />{/if}
 	</section>
 {/if}
 

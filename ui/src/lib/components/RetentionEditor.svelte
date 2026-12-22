@@ -3,6 +3,7 @@
 	import { api } from '#lib/api.js';
 	import Problem from '#lib/components/Problem.svelte';
 	import Time from '#lib/components/Time.svelte';
+	import { focusPlace, placeOf } from '#lib/focus.js';
 	import { shortDigest } from '#lib/format.js';
 	import { namespaceNamed } from '#lib/phrase.js';
 	import { draftOf, newRule, rulesOf, sameRules, UNTAGGED_AFTER } from '#lib/retention.js';
@@ -43,6 +44,7 @@
 
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
+		const place = placeOf(event.submitter as HTMLButtonElement);
 		working = 'save';
 		failed = null;
 		status.clear();
@@ -54,10 +56,12 @@
 			failed = err;
 		} finally {
 			working = null;
+			await focusPlace(place);
 		}
 	}
 
-	async function dryRun() {
+	async function dryRun(button: HTMLButtonElement) {
+		const place = placeOf(button);
 		working = 'preview';
 		failed = null;
 		const asked = JSON.stringify(current);
@@ -68,6 +72,7 @@
 			failed = err;
 		} finally {
 			working = null;
+			await focusPlace(place);
 		}
 	}
 
@@ -212,7 +217,12 @@
 		<button class="button primary" type="submit" disabled={!changed || empty || working !== null}>
 			{working === 'save' ? 'Saving…' : 'Save rules'}
 		</button>
-		<button type="button" class="button" onclick={dryRun} disabled={empty || working !== null}>
+		<button
+			type="button"
+			class="button"
+			onclick={(event) => dryRun(event.currentTarget)}
+			disabled={empty || working !== null}
+		>
 			{working === 'preview' ? 'Looking…' : 'Show what they would delete'}
 		</button>
 		{#if changed}

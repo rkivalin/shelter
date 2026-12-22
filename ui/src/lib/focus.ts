@@ -1,14 +1,48 @@
 // Where the focus goes when what had it is gone, so that the next press of
 // Tab goes on from there and not from the top of the page.
 
-/** Puts the focus on the title of the page. */
-export function focusHeading(options?: FocusOptions): void {
-	focusOn(document.querySelector('main h1'), options);
+import { tick } from 'svelte';
+
+/** The button that began an action, and the heading of the part of the page that it is in. */
+export interface Place {
+	button: HTMLButtonElement;
+	heading: HTMLElement | null;
 }
 
-function focusOn(heading: HTMLElement | null, options?: FocusOptions): void {
-	if (heading !== null) {
-		heading.tabIndex = -1;
-		heading.focus(options);
+/** Where `button` is now, for {@link focusPlace} once the action is over. */
+export function placeOf(button: HTMLButtonElement): Place {
+	return { button, heading: button.closest('section')?.querySelector('h2') ?? null };
+}
+
+/**
+ * Puts the focus back on the button that began an action, once the page
+ * shows what it did, unless something else has taken it. Where the button
+ * is gone or can't be pressed, it goes to the heading over it, and without
+ * one to the title of the page.
+ */
+export async function focusPlace({ button, heading }: Place): Promise<void> {
+	await tick();
+	if (document.activeElement !== null && document.activeElement !== document.body) {
+		return;
 	}
+	if (button.isConnected && !button.disabled) {
+		button.focus();
+	} else if (heading?.isConnected) {
+		focusOn(heading);
+	} else {
+		focusTitle();
+	}
+}
+
+/** Puts the focus on the title of the page. */
+export function focusTitle(options?: FocusOptions): void {
+	const title = document.querySelector<HTMLElement>('main h1');
+	if (title !== null) {
+		focusOn(title, options);
+	}
+}
+
+function focusOn(heading: HTMLElement, options?: FocusOptions): void {
+	heading.tabIndex = -1;
+	heading.focus(options);
 }

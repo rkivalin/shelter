@@ -2,10 +2,11 @@
 	import { untrack } from 'svelte';
 	import { refreshAll } from '$app/navigation';
 	import { api } from '#lib/api.js';
+	import { ask } from '#lib/ask.js';
 	import Command from '#lib/components/Command.svelte';
-	import Confirm from '#lib/components/Confirm.svelte';
 	import Problem from '#lib/components/Problem.svelte';
 	import Time from '#lib/components/Time.svelte';
+	import { focusPlace, placeOf } from '#lib/focus.js';
 	import { formatDay, formatTime, formatUse } from '#lib/format.js';
 	import { named } from '#lib/phrase.js';
 	import { status } from '#lib/status.svelte.js';
@@ -36,7 +37,6 @@
 	// for another principal.
 	let list = $state(untrack(() => tokens));
 	let created = $state<CreatedToken | null>(null);
-	let deleteFailed = $state<unknown>(null);
 
 	let name = $state('');
 	let lifetime = $state(DEFAULT_LIFETIME);
@@ -45,6 +45,7 @@
 
 	async function create(event: SubmitEvent) {
 		event.preventDefault();
+		const place = placeOf(event.submitter as HTMLButtonElement);
 		pending = true;
 		failed = null;
 		status.clear();
@@ -62,26 +63,32 @@
 			failed = err;
 		} finally {
 			pending = false;
+			await focusPlace(place);
 		}
 	}
 
-	async function remove(token: Token) {
-		deleteFailed = null;
-		status.clear();
-		try {
-			await api(fetch, `${base}/${token.id}`, { method: 'DELETE' });
-			list = list.filter((each) => each.id !== token.id);
-			if (created?.id === token.id) {
-				created = null;
+	function askDelete(button: HTMLButtonElement, token: Token) {
+		ask(button, {
+			title: ['Delete the token ', named(token.name), '?'],
+			text: [
+				["It logs nobody in from then on, and the sessions it opened end. This can't be undone."],
+				'A client that logged in with it keeps its registry token for up to 5 minutes.'
+			],
+			action: 'Delete token',
+			danger: true,
+			async run() {
+				await api(fetch, `${base}/${token.id}`, { method: 'DELETE' });
+				// The session of the viewer may have been opened with it.
+				if (own) {
+					await refreshAll();
+				}
+				list = list.filter((each) => each.id !== token.id);
+				if (created?.id === token.id) {
+					created = null;
+				}
+				return { said: ['Deleted the token ', named(token.name)] };
 			}
-			// The session of the viewer may have been opened with it.
-			if (own) {
-				await refreshAll();
-			}
-			status.say(['Deleted the token ', named(token.name)]);
-		} catch (err) {
-			deleteFailed = err;
-		}
+		});
 	}
 </script>
 
@@ -139,12 +146,14 @@
 							{/if}
 						</td>
 						<td class="delete">
-							<Confirm
-								label="Delete"
-								question={`Delete “${token.name}”? It logs nobody in from then on, and the sessions it opened end.`}
-								danger
-								onconfirm={() => remove(token)}
-							/>
+							<button
+								type="button"
+								class="button danger"
+								aria-label={`Delete the token ${token.name}`}
+								onclick={(event) => askDelete(event.currentTarget, token)}
+							>
+								Delete
+							</button>
 						</td>
 					</tr>
 				{/each}
@@ -154,7 +163,6 @@
 	<p class="hint">
 		A client that logged in with a deleted token keeps its registry token, for up to 5 minutes.
 	</p>
-	{#if deleteFailed}<Problem error={deleteFailed} />{/if}
 {/if}
 
 {#if creates}

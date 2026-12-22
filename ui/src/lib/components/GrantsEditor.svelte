@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { goto, refreshAll } from '$app/navigation';
+	import { refreshAll } from '$app/navigation';
 	import { api } from '#lib/api.js';
-	import Confirm from '#lib/components/Confirm.svelte';
+	import { ask } from '#lib/ask.js';
 	import Problem from '#lib/components/Problem.svelte';
-	import { ALLOWS, PERMISSIONS, given, givenBy, same, toggle } from '#lib/permissions.js';
-	import { named, namespaceNamed } from '#lib/phrase.js';
+	import { focusPlace, placeOf } from '#lib/focus.js';
+	import { ALLOWS, PERMISSIONS, given, givenBy, lost, same, toggle } from '#lib/permissions.js';
+	import { named, namespaceNamed, type Phrase } from '#lib/phrase.js';
 	import { status } from '#lib/status.svelte.js';
 	import type { Grant, Namespace, Permission, Principal } from '#lib/types.js';
 
@@ -57,14 +58,9 @@
 	}
 
 	// A namespace admin who changes their own grant may no longer see the
-	// editor, or the namespace.
-	async function changedOwn(id: number, removed: boolean) {
-		if (id !== viewer.id || viewer.admin) {
-			return;
-		}
-		if (removed) {
-			await goto('/namespaces', { refreshAll: true });
-		} else {
+	// editor.
+	async function changedOwn(id: number) {
+		if (id === viewer.id && !viewer.admin) {
 			await refreshAll();
 		}
 	}
@@ -76,7 +72,8 @@
 		});
 	}
 
-	async function save(grant: Grant) {
+	async function save(button: HTMLButtonElement, grant: Grant) {
+		const place = placeOf(button);
 		const id = grant.principal.id;
 		busy = id;
 		delete failures[id];
@@ -85,7 +82,7 @@
 			const answer = await put(id, holds(grant));
 			saved = saved.map((each) => (each.principal.id === id ? answer : each));
 			delete drafts[id];
-			await changedOwn(id, false);
+			await changedOwn(id);
 			status.say([
 				'Saved the grant of ',
 				named(answer.principal.name),
@@ -96,31 +93,55 @@
 			failures[id] = err;
 		} finally {
 			busy = null;
+			await focusPlace(place);
 		}
 	}
 
-	async function remove(grant: Grant) {
-		const { prefix } = namespace;
-		const id = grant.principal.id;
-		busy = id;
-		delete failures[id];
-		status.clear();
-		try {
-			await api(fetch, `${base}/${id}`, { method: 'DELETE' });
-			saved = saved.filter((each) => each.principal.id !== id);
-			delete drafts[id];
-			await changedOwn(id, true);
-			status.say([
-				'Removed the grant of ',
-				named(grant.principal.name),
-				' in ',
-				namespaceNamed(prefix)
-			]);
-		} catch (err) {
-			failures[id] = err;
-		} finally {
-			busy = null;
+	function afterRemoving(grant: Grant): Phrase {
+		const { id, name } = grant.principal;
+		const admin = principals.some((principal) => principal.id === id && principal.admin);
+		const verbs = lost(grant.permissions, namespace.visibility);
+		if (id === viewer.id && viewer.admin) {
+			return ['As a global admin you may do everything here without it.'];
 		}
+		if (admin) {
+			return ['As a global admin, ', named(name), ' may do everything here without it.'];
+		}
+		if (verbs === null) {
+			return [named(name), ' may still pull here, as anyone may. You can give the grant back.'];
+		}
+		if (id === viewer.id) {
+			return [
+				`You may no longer ${verbs} here, and an admin of the namespace has to give the grant back.`
+			];
+		}
+		return [
+			named(name),
+			` may no longer ${verbs} here. A client that is logged in learns of it within 5 minutes. You can give the grant back.`
+		];
+	}
+
+	function askRemove(button: HTMLButtonElement, grant: Grant) {
+		const { id, name } = grant.principal;
+		const where = namespaceNamed(namespace.prefix);
+		ask(button, {
+			title:
+				id === viewer.id
+					? ['Remove your own grant in ', where, '?']
+					: ['Remove the grant of ', named(name), ' in ', where, '?'],
+			text: [afterRemoving(grant)],
+			action: 'Remove grant',
+			async run() {
+				await api(fetch, `${base}/${id}`, { method: 'DELETE' });
+				const said: Phrase = ['Removed the grant of ', named(name), ' in ', where];
+				if (id === viewer.id && !viewer.admin) {
+					return { said, path: '/namespaces' };
+				}
+				saved = saved.filter((each) => each.principal.id !== id);
+				delete failures[id];
+				return { said };
+			}
+		});
 	}
 
 	async function add(event: SubmitEvent) {
@@ -129,6 +150,7 @@
 			return;
 		}
 		const id = chosen;
+		const place = placeOf(event.submitter as HTMLButtonElement);
 		busy = id;
 		addFailed = null;
 		status.clear();
@@ -137,7 +159,7 @@
 			saved = [...saved.filter((each) => each.principal.id !== id), answer].sort(byName);
 			chosen = null;
 			adding = ['pull'];
-			await changedOwn(answer.principal.id, false);
+			await changedOwn(answer.principal.id);
 			status.say([
 				'Granted ',
 				named(answer.principal.name),
@@ -148,6 +170,7 @@
 			addFailed = err;
 		} finally {
 			busy = null;
+			await focusPlace(place);
 		}
 	}
 </script>
@@ -211,7 +234,8 @@
 									<button
 										type="button"
 										class="button primary"
-										onclick={() => save(grant)}
+										aria-label={`Save the grant of ${grant.principal.name}`}
+										onclick={(event) => save(event.currentTarget, grant)}
 										disabled={busy === id || draft.length === 0}
 									>
 										Save
@@ -219,21 +243,21 @@
 									<button
 										type="button"
 										class="button"
+										aria-label={`Undo the changes to the grant of ${grant.principal.name}`}
 										onclick={() => delete drafts[id]}
 										disabled={busy === id}
 									>
 										Undo
 									</button>
 								{:else}
-									<Confirm
-										label="Remove"
-										question={id === viewer.id && !viewer.admin
-											? 'Take your own grant here? You lose access to the namespace.'
-											: `Take every permission here from ${grant.principal.name}?`}
-										danger
-										disabled={busy === id}
-										onconfirm={() => remove(grant)}
-									/>
+									<button
+										type="button"
+										class="button"
+										aria-label={`Remove the grant of ${grant.principal.name}`}
+										onclick={(event) => askRemove(event.currentTarget, grant)}
+									>
+										Remove
+									</button>
 								{/if}
 							</div>
 						</td>

@@ -4,8 +4,10 @@
 	import { page } from '$app/state';
 	import { api, signInPath } from '#lib/api.js';
 	import { bannerLines } from '#lib/banner.js';
+	import Presses from '#lib/components/Presses.svelte';
 	import StatusLine from '#lib/components/StatusLine.svelte';
-	import { focusHeading } from '#lib/focus.js';
+	import { dialogs } from '#lib/dialogs.svelte.js';
+	import { focusTitle } from '#lib/focus.js';
 	import { sentence } from '#lib/format.js';
 	import { status } from '#lib/status.svelte.js';
 	import type { LayoutProps } from './$types';
@@ -42,7 +44,7 @@
 			return;
 		}
 		await goto('/', { refreshAll: true });
-		focusHeading();
+		focusTitle();
 		status.say(['Signed out']);
 	}
 </script>
@@ -98,6 +100,15 @@
 <main>
 	{@render children()}
 </main>
+
+<Presses />
+
+{#key dialogs.opened}
+	{#if dialogs.opened}
+		{@const Opened = dialogs.opened.component}
+		<Opened {...dialogs.opened.props} />
+	{/if}
+{/key}
 
 <style>
 	header {

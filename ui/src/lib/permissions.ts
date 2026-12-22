@@ -3,7 +3,7 @@
 // allows, such as `push` alone for `pull` and `push`, and a page shows
 // everything that it allows.
 
-import type { Permission } from './types.js';
+import type { Permission, Visibility } from './types.js';
 
 /** Every permission, in the order that shelter documents them in. */
 export const PERMISSIONS: readonly Permission[] = ['pull', 'push', 'delete', 'admin'];
@@ -66,6 +66,29 @@ export function toggle(
 ): Permission[] {
 	const all = given(granted);
 	return fewest(on ? [...all, permission] : all.filter((each) => each !== permission));
+}
+
+const VERBS: Record<Permission, string> = {
+	pull: 'pull',
+	push: 'push',
+	delete: 'delete',
+	admin: 'administer'
+};
+
+/**
+ * What a principal may no longer do in a namespace of `visibility` once
+ * its grant of `granted` is gone, as in `pull or push`, or `null` for
+ * nothing: from a public namespace anyone may pull.
+ */
+export function lost(granted: readonly Permission[], visibility: Visibility): string | null {
+	const verbs = given(granted)
+		.filter((each) => each !== 'pull' || visibility === 'private')
+		.map((each) => VERBS[each]);
+	const last = verbs.pop();
+	if (last === undefined) {
+		return null;
+	}
+	return verbs.length === 0 ? last : `${verbs.join(', ')} or ${last}`;
 }
 
 /** Whether two grants give the same permissions. */

@@ -1,14 +1,14 @@
 <script lang="ts">
 	import { afterNavigate } from '$app/navigation';
 	import Words from '#lib/components/Words.svelte';
-	import { focusHeading } from '#lib/focus.js';
+	import { focusTitle } from '#lib/focus.js';
 	import { status } from '#lib/status.svelte.js';
 
 	afterNavigate(({ from, to }) => status.moved(from?.url.pathname, to?.url.pathname));
 
 	function dismiss() {
 		status.clear();
-		focusHeading({ preventScroll: true });
+		focusTitle({ preventScroll: true });
 	}
 </script>
 

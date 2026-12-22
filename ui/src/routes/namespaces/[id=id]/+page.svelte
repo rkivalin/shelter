@@ -1,13 +1,10 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.js';
-	import Confirm from '#lib/components/Confirm.svelte';
+	import { ask } from '#lib/ask.js';
 	import GrantsEditor from '#lib/components/GrantsEditor.svelte';
-	import Problem from '#lib/components/Problem.svelte';
 	import RetentionEditor from '#lib/components/RetentionEditor.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import { namespaceNamed } from '#lib/phrase.js';
-	import { status } from '#lib/status.svelte.js';
 	import type { Namespace, Visibility } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -17,34 +14,46 @@
 	let name = $derived(namespace.prefix || '(root)');
 	let globalAdmin = $derived(data.viewer?.admin === true);
 
-	let visibilityFailed = $state<unknown>(null);
-	let deleteFailed = $state<unknown>(null);
-
-	async function setVisibility(visibility: Visibility) {
-		visibilityFailed = null;
-		status.clear();
-		try {
-			namespace = await api<Namespace>(fetch, `/api/v1/namespaces/${namespace.id}`, {
-				method: 'PATCH',
-				body: JSON.stringify({ visibility })
-			});
-			status.say(['Made ', namespaceNamed(namespace.prefix), ` ${namespace.visibility}`]);
-		} catch (err) {
-			visibilityFailed = err;
-		}
+	function askVisibility(button: HTMLButtonElement) {
+		const where = namespaceNamed(namespace.prefix);
+		const visibility: Visibility = namespace.visibility === 'public' ? 'private' : 'public';
+		ask(button, {
+			title: ['Make ', where, ` ${visibility}?`],
+			text:
+				visibility === 'public'
+					? [
+							'Anyone may then pull from its repositories without signing in, and sees them in the list of repositories.',
+							'You can make it private again. What was pulled until then stays with whoever pulled it.'
+						]
+					: [
+							'Only the principals with a grant here, and global admins, may pull from then on. Clients learn of it when they next ask for a registry token, within 5 minutes.'
+						],
+			action: `Make ${visibility}`,
+			async run() {
+				namespace = await api<Namespace>(fetch, `/api/v1/namespaces/${namespace.id}`, {
+					method: 'PATCH',
+					body: JSON.stringify({ visibility })
+				});
+				return { said: ['Made ', where, ` ${visibility}`] };
+			}
+		});
 	}
 
-	async function remove() {
-		const { prefix } = namespace;
-		deleteFailed = null;
-		status.clear();
-		try {
-			await api(fetch, `/api/v1/namespaces/${namespace.id}`, { method: 'DELETE' });
-			await goto('/namespaces');
-			status.say(['Deleted the namespace ', namespaceNamed(prefix)]);
-		} catch (err) {
-			deleteFailed = err;
-		}
+	function askDelete(button: HTMLButtonElement) {
+		const where = namespaceNamed(namespace.prefix);
+		ask(button, {
+			title: ['Delete the namespace ', where, '?'],
+			text: [
+				'Its grants and its retention rules are deleted for good.',
+				'Its repositories move to the namespace that takes them next, and the grants and the rules there apply to them from then on.'
+			],
+			action: 'Delete namespace',
+			danger: true,
+			async run() {
+				await api(fetch, `/api/v1/namespaces/${namespace.id}`, { method: 'DELETE' });
+				return { said: ['Deleted the namespace ', where], path: '/namespaces' };
+			}
+		});
 	}
 </script>
 
@@ -75,21 +84,13 @@
 			<h2>Visibility</h2>
 			{#if namespace.visibility === 'public'}
 				<p>Public: anyone may pull from the repositories here, without signing in.</p>
-				<Confirm
-					label="Make private"
-					question="Only the principals with a grant here, and global admins, will pull from these repositories."
-					onconfirm={() => setVisibility('private')}
-				/>
 			{:else}
 				<p>Private: only the principals with a grant here, and global admins, may pull.</p>
-				<Confirm
-					label="Make public"
-					question="Anyone will pull from these repositories, without signing in, and see them in the catalog."
-					onconfirm={() => setVisibility('public')}
-				/>
 			{/if}
+			<button type="button" class="button" onclick={(event) => askVisibility(event.currentTarget)}>
+				{namespace.visibility === 'public' ? 'Make private' : 'Make public'}
+			</button>
 			<p class="hint">Clients learn of the change when they next ask for a registry token.</p>
-			{#if visibilityFailed}<Problem error={visibilityFailed} />{/if}
 		</section>
 
 		<section>
@@ -116,13 +117,9 @@
 			Deleting the namespace deletes its grants and retention rules. Its repositories move to the
 			namespace that takes them next, and without one it can't be deleted.
 		</p>
-		<Confirm
-			label="Delete namespace"
-			question={`Delete ${name} with its grants and rules?`}
-			danger
-			onconfirm={remove}
-		/>
-		{#if deleteFailed}<Problem error={deleteFailed} />{/if}
+		<button type="button" class="button danger" onclick={(event) => askDelete(event.currentTarget)}>
+			Delete namespace
+		</button>
 	</section>
 {/if}
 

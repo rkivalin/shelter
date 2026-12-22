@@ -1072,6 +1072,22 @@ public, as an anonymous pull gets it. Pages:
   retention made one after another by the rules of one namespace show as
   one entry, which opens to the list of them.
 
+A modal dialog asks before a namespace becomes public or private or is
+deleted, before a grant is removed, before a principal is disabled, enabled,
+made a global admin or no longer one, or deleted, and before an access token
+is deleted. One dialog is open at a time. Its title names what the action is
+about, a sentence says what follows, and its button names the action, in red
+only for what can't be undone. While the action runs the dialog stays, and
+so it does when the action fails, with the error in view at its top. Escape
+and a click outside close a question, and the focus goes back to the button
+that opened it, or to the heading of its list when that button is gone.
+
+The press that opens a dialog does nothing in it: the second click of a
+double click, or a second tap, belongs to the page or the dialog that the
+first was on, and does nothing anywhere else, and Enter held down presses
+one button only. None of these runs an action whose question only just
+showed.
+
 What an action changed shows in one status line, under the header of every
 page: "Removed the grant of deploy in team/". It is announced to a screen
 reader, its place is always kept free, so that nothing on the page moves,

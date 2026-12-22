@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fewest, given, givenBy, isPermission, same, toggle } from './permissions.js';
+import { fewest, given, givenBy, isPermission, lost, same, toggle } from './permissions.js';
 
 describe('isPermission', () => {
 	it('tells the names of permissions', () => {
@@ -68,5 +68,18 @@ describe('same', () => {
 		expect(same(['pull', 'admin'], ['admin'])).toBe(true);
 		expect(same(['push'], ['pull'])).toBe(false);
 		expect(same([], [])).toBe(true);
+	});
+});
+
+describe('lost', () => {
+	it('names everything that the grant gave', () => {
+		expect(lost(['pull'], 'private')).toBe('pull');
+		expect(lost(['push'], 'private')).toBe('pull or push');
+		expect(lost(['admin'], 'private')).toBe('pull, push, delete or administer');
+	});
+
+	it('leaves out what anyone may do in a public namespace', () => {
+		expect(lost(['push', 'delete'], 'public')).toBe('push or delete');
+		expect(lost(['pull'], 'public')).toBeNull();
 	});
 });
