@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { tick, type Snippet } from 'svelte';
+	import { onMount, tick, type Snippet } from 'svelte';
 	import { beforeNavigate, onNavigate } from '$app/navigation';
 	import Modal from '#lib/components/Modal.svelte';
 	import Problem from '#lib/components/Problem.svelte';
@@ -13,6 +13,7 @@
 		danger = false,
 		broad = false,
 		described = false,
+		locked = false,
 		submit,
 		children
 	}: {
@@ -25,8 +26,14 @@
 		broad?: boolean;
 		/** Whether a screen reader reads the whole body when it opens, as for a question. */
 		described?: boolean;
-		/** Runs the action. What it throws shows at the top of the dialog, which then stays. */
-		submit: () => Promise<Done>;
+		/** Whether only the button of the action closes it, as for what shows once. */
+		locked?: boolean;
+		/**
+		 * Runs the action. The dialog stays when it gives `null`, having marked
+		 * the fields that are wrong, and when it throws, which shows at the top.
+		 */
+		submit: () => Promise<Done | null>;
+		/** The body. Each control in it has a `name`, which tells whether something was entered. */
 		children: Snippet;
 	} = $props();
 
@@ -34,8 +41,36 @@
 	let working = $state(false);
 	let failed = $state.raw<unknown>(null);
 
-	function leave() {
+	let leaving = $state(false);
+	let untouched = $state('');
+
+	function values(): string {
+		const form = top?.closest('form');
+		return form ? JSON.stringify([...new FormData(form)]) : untouched;
+	}
+
+	function touched(): boolean {
+		return values() !== untouched;
+	}
+
+	onMount(() => {
+		untouched = values();
+	});
+
+	function cancel() {
 		if (!working) {
+			dialogs.close();
+		}
+	}
+
+	function leave() {
+		if (leaving) {
+			leaving = false;
+		} else if (locked || working) {
+			return;
+		} else if (touched()) {
+			leaving = true;
+		} else {
 			dialogs.close();
 		}
 	}
@@ -48,7 +83,15 @@
 		failed = null;
 		status.clear();
 		try {
-			await dialogs.finish(await submit());
+			const done = await submit();
+			if (done === null) {
+				await tick();
+				const wrong = top?.closest('form')?.querySelector<HTMLElement>('[aria-invalid="true"]');
+				wrong?.focus({ preventScroll: true });
+				wrong?.closest('.field')?.scrollIntoView({ block: 'nearest' });
+			} else {
+				await dialogs.finish(done);
+			}
 		} catch (err) {
 			failed = err;
 			await tick();
@@ -63,6 +106,8 @@
 		if (navigation.type === 'popstate') {
 			navigation.cancel();
 			leave();
+		} else if (navigation.type === 'leave' && (locked || touched())) {
+			navigation.cancel();
 		}
 	});
 
@@ -73,18 +118,30 @@
 	});
 </script>
 
-<Modal {title} {broad} {described} onleave={leave} {onsubmit}>
+<Modal {title} {broad} {described} shown={!leaving} enters={touched} onleave={leave} {onsubmit}>
 	<div class="top" bind:this={top}>
-		{#if failed}<Problem error={failed} entered={false} />{/if}
+		{#if failed}<Problem error={failed} entered={touched()} />{/if}
 	</div>
 	{@render children()}
 	{#snippet foot()}
-		<button type="button" class="button" onclick={leave} aria-disabled={working}>Cancel</button>
+		{#if !locked}
+			<button type="button" class="button" onclick={cancel} aria-disabled={working}>Cancel</button>
+		{/if}
 		<button type="submit" class={['button', danger ? 'danger' : 'primary']} aria-disabled={working}>
 			{action}
 		</button>
 	{/snippet}
 </Modal>
+
+{#if leaving}
+	<Modal title={['Leave without saving?']} described onleave={leave} onsubmit={cancel}>
+		<p>What you entered in the form isn't saved.</p>
+		{#snippet foot()}
+			<button type="button" class="button" onclick={leave}>Stay</button>
+			<button type="submit" class="button">Discard and leave</button>
+		{/snippet}
+	</Modal>
+{/if}
 
 <style>
 	.top > :global(.error),

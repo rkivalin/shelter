@@ -1,4 +1,5 @@
 import { error, redirect } from '@sveltejs/kit';
+import type { Phrase } from './phrase.js';
 
 /** What the load of who the viewer is depends on, to be run again. */
 export const VIEWER = 'shelter:viewer';
@@ -56,6 +57,19 @@ async function message(response: Response): Promise<string> {
 		// The answer has no message of its own, as one from a proxy.
 	}
 	return response.statusText || `the request failed with ${response.status}`;
+}
+
+/**
+ * What the form that sent a request says at its field when the answer is
+ * the failure `err`, from the texts in `texts` by status. Any other failure
+ * isn't about the field, and is thrown again.
+ */
+export function refusal(err: unknown, texts: Record<number, Phrase>): Phrase {
+	const text = err instanceof ApiError ? texts[err.status] : undefined;
+	if (text === undefined) {
+		throw err;
+	}
+	return text;
 }
 
 /** The path of the sign-in page that leads back to `url` once it is done. */

@@ -1,10 +1,7 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
-	import { api } from '#lib/api.js';
-	import Problem from '#lib/components/Problem.svelte';
+	import NewRobot from '#lib/components/NewRobot.svelte';
 	import Time from '#lib/components/Time.svelte';
-	import { named } from '#lib/phrase.js';
-	import { status } from '#lib/status.svelte.js';
+	import { dialogs } from '#lib/dialogs.svelte.js';
 	import type { Principal } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -21,30 +18,6 @@
 				principal.name.toLowerCase().includes(search.trim().toLowerCase())
 		)
 	);
-
-	let name = $state('');
-	let makeAdmin = $state(false);
-	let pending = $state(false);
-	let failed = $state<unknown>(null);
-
-	async function create(event: SubmitEvent) {
-		event.preventDefault();
-		pending = true;
-		failed = null;
-		status.clear();
-		try {
-			const created = await api<Principal>(fetch, '/api/v1/principals', {
-				method: 'POST',
-				body: JSON.stringify({ name, admin: makeAdmin })
-			});
-			await goto(`/principals/${created.id}`);
-			status.say(['Created the robot ', named(created.name)]);
-		} catch (err) {
-			failed = err;
-		} finally {
-			pending = false;
-		}
-	}
 </script>
 
 <svelte:head>
@@ -53,7 +26,7 @@
 
 <div class="head">
 	<h1>Principals</h1>
-	<div class="filters">
+	<div class="tools">
 		<label class="offscreen" for="kind">Kind</label>
 		<select id="kind" bind:value={kind}>
 			<option value="all">Users and robots</option>
@@ -69,6 +42,15 @@
 			autocomplete="off"
 			spellcheck="false"
 		/>
+		{#if admin}
+			<button
+				type="button"
+				class="button primary"
+				onclick={(event) => dialogs.open(NewRobot, {}, event.currentTarget)}
+			>
+				New robot
+			</button>
+		{/if}
 	</div>
 </div>
 <p class="muted intro">
@@ -109,50 +91,18 @@
 	</div>
 {/if}
 
-{#if admin}
-	<section>
-		<h2>Create a robot</h2>
-		<form onsubmit={create}>
-			<label for="name">Name</label>
-			<input
-				id="name"
-				bind:value={name}
-				placeholder="deploy"
-				autocomplete="off"
-				spellcheck="false"
-				required
-			/>
-			<label class="check">
-				<input type="checkbox" bind:checked={makeAdmin} />
-				Global admin, which may do everything in every namespace
-			</label>
-			<div class="actions">
-				<button class="button primary" type="submit" disabled={pending}>Create robot</button>
-			</div>
-			<p class="hint">Its page then makes the tokens that it logs in with.</p>
-			{#if failed}<Problem error={failed} />{/if}
-		</form>
-	</section>
-{/if}
-
 <style>
-	.head {
+	.tools {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
+		gap: 0.6rem;
 	}
 
-	.filters {
-		display: flex;
-		gap: 0.5rem;
-		flex: 0 1 30rem;
-	}
-
-	.filters select {
-		flex: 0 0 auto;
+	.tools select {
 		width: auto;
+	}
+
+	.tools input {
+		width: 20rem;
 	}
 
 	.intro {
@@ -175,7 +125,25 @@
 		color: var(--muted);
 	}
 
-	form {
-		max-width: 36rem;
+	@media (max-width: 640px) {
+		.head {
+			display: grid;
+			grid-template-columns: 1fr auto;
+			gap: 0.75rem;
+		}
+
+		.tools {
+			display: contents;
+		}
+
+		.tools select,
+		.tools input {
+			grid-column: 1 / -1;
+			width: 100%;
+		}
+
+		.tools .button {
+			grid-area: 1 / 2;
+		}
 	}
 </style>

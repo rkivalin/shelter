@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError, api, isLocal, signInPath } from './api.js';
+import { ApiError, api, isLocal, refusal, signInPath } from './api.js';
 
 function answering(status: number, body: string | null, seen: Request[] = []): typeof fetch {
 	return async (input, init) => {
@@ -32,6 +32,20 @@ describe('api', () => {
 		await expect(failed).rejects.toEqual(new ApiError(404, 'no such repository'));
 		const plain = api(answering(502, '<html>bad gateway</html>'), '/api/v1/x');
 		await expect(plain).rejects.toMatchObject({ status: 502 });
+	});
+});
+
+describe('refusal', () => {
+	it('gives the text for the status of a failure', () => {
+		expect(refusal(new ApiError(409, 'taken'), { 409: ['Choose another'] })).toEqual([
+			'Choose another'
+		]);
+	});
+
+	it('throws a failure that has no text', () => {
+		const readOnly = new ApiError(503, 'read-only');
+		expect(() => refusal(readOnly, { 409: ['Choose another'] })).toThrow(readOnly);
+		expect(() => refusal(new TypeError('offline'), { 409: [''] })).toThrow('offline');
 	});
 });
 

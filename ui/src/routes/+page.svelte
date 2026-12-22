@@ -125,11 +125,6 @@
 
 <style>
 	.head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
 		margin-bottom: 1.25rem;
 	}
 

@@ -1088,6 +1088,15 @@ first was on, and does nothing anywhere else, and Enter held down presses
 one button only. None of these runs an action whose question only just
 showed.
 
+The forms that create a namespace and a robot are dialogs too, which a
+button next to the title of the list opens. An error that is about a field,
+such as a prefix that is taken, shows at that field, which gets the focus,
+and any other at the top. What was entered stays, and Escape or a click
+outside asks before it is lost. While nothing is entered, Enter in a field
+doesn't submit the form, though its button does: an empty prefix is a valid
+one, and a second Enter on the button that opened the form would create the
+root namespace.
+
 What an action changed shows in one status line, under the header of every
 page: "Removed the grant of deploy in team/". It is announced to a screen
 reader, its place is always kept free, so that nothing on the page moves,

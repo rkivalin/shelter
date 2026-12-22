@@ -8,6 +8,7 @@
 		shown = true,
 		broad = false,
 		described = false,
+		enters = () => true,
 		onleave,
 		onsubmit,
 		children,
@@ -20,11 +21,13 @@
 		broad?: boolean;
 		/** Whether a screen reader reads the whole body when it opens. */
 		described?: boolean;
+		/** Whether Enter in a field submits. The button does so always. */
+		enters?: () => boolean;
 		/** Called for Escape and for a click outside, which close nothing by themselves. */
 		onleave: () => void;
 		/** Called for the button in `foot` that submits, and for Enter in a field. */
 		onsubmit: () => void;
-		/** The first control in it has the focus when the dialog opens, or else the first button. */
+		/** The first control in it has the focus when the dialog opens, or else the button that leaves, or the title. */
 		children: Snippet;
 		/** The buttons: the one that leaves first. */
 		foot: Snippet;
@@ -33,21 +36,27 @@
 	const id = $props.id();
 
 	let dialog: HTMLDialogElement;
+	let heading: HTMLElement;
 	let focused: HTMLElement | null = null;
 	let pressedOutside = false;
 
-	function first(): HTMLElement | null {
-		return (
+	function first(): HTMLElement {
+		const control =
 			dialog.querySelector<HTMLElement>('.body :is(input, select, textarea, button):enabled') ??
-			dialog.querySelector<HTMLElement>('.foot button')
-		);
+			dialog.querySelector<HTMLElement>('.foot [type="button"]');
+		if (control !== null) {
+			return control;
+		}
+		// Not the button that submits: a second Enter would press it.
+		heading.tabIndex = -1;
+		return heading;
 	}
 
 	$effect(() => {
 		if (shown) {
 			const next = focused ?? first();
 			dialog.showModal();
-			next?.focus();
+			next.focus();
 		} else {
 			dialog.close();
 		}
@@ -59,6 +68,15 @@
 			if (!event.repeat) {
 				onleave();
 			}
+		}
+		// The second Enter on the button that opened the dialog comes here.
+		if (
+			event.key === 'Enter' &&
+			event.target instanceof HTMLInputElement &&
+			dialog.contains(event.target) &&
+			!enters()
+		) {
+			event.preventDefault();
 		}
 	}
 </script>
@@ -93,7 +111,7 @@
 			onsubmit();
 		}}
 	>
-		<h2 id={`${id}-title`}><Words phrase={title} /></h2>
+		<h2 bind:this={heading} id={`${id}-title`}><Words phrase={title} /></h2>
 		<div class="body" id={`${id}-body`}>{@render children()}</div>
 		<div class="foot">{@render foot()}</div>
 	</form>
