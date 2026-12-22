@@ -5,6 +5,8 @@
 	import Confirm from '#lib/components/Confirm.svelte';
 	import Problem from '#lib/components/Problem.svelte';
 	import { ALLOWS, PERMISSIONS, given, givenBy, same, toggle } from '#lib/permissions.js';
+	import { named, namespaceNamed } from '#lib/phrase.js';
+	import { status } from '#lib/status.svelte.js';
 	import type { Grant, Namespace, Permission, Principal } from '#lib/types.js';
 
 	let {
@@ -78,11 +80,18 @@
 		const id = grant.principal.id;
 		busy = id;
 		delete failures[id];
+		status.clear();
 		try {
 			const answer = await put(id, holds(grant));
 			saved = saved.map((each) => (each.principal.id === id ? answer : each));
 			delete drafts[id];
 			await changedOwn(id, false);
+			status.say([
+				'Saved the grant of ',
+				named(answer.principal.name),
+				' in ',
+				namespaceNamed(namespace.prefix)
+			]);
 		} catch (err) {
 			failures[id] = err;
 		} finally {
@@ -91,14 +100,22 @@
 	}
 
 	async function remove(grant: Grant) {
+		const { prefix } = namespace;
 		const id = grant.principal.id;
 		busy = id;
 		delete failures[id];
+		status.clear();
 		try {
 			await api(fetch, `${base}/${id}`, { method: 'DELETE' });
 			saved = saved.filter((each) => each.principal.id !== id);
 			delete drafts[id];
 			await changedOwn(id, true);
+			status.say([
+				'Removed the grant of ',
+				named(grant.principal.name),
+				' in ',
+				namespaceNamed(prefix)
+			]);
 		} catch (err) {
 			failures[id] = err;
 		} finally {
@@ -111,14 +128,22 @@
 		if (chosen === null) {
 			return;
 		}
-		busy = chosen;
+		const id = chosen;
+		busy = id;
 		addFailed = null;
+		status.clear();
 		try {
-			const answer = await put(chosen, adding);
-			saved = [...saved.filter((each) => each.principal.id !== chosen), answer].sort(byName);
+			const answer = await put(id, adding);
+			saved = [...saved.filter((each) => each.principal.id !== id), answer].sort(byName);
 			chosen = null;
 			adding = ['pull'];
 			await changedOwn(answer.principal.id, false);
+			status.say([
+				'Granted ',
+				named(answer.principal.name),
+				' in ',
+				namespaceNamed(namespace.prefix)
+			]);
 		} catch (err) {
 			addFailed = err;
 		} finally {

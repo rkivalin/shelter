@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import { named, namespaceNamed, parts, pieces } from './phrase.js';
+
+describe('namespaceNamed', () => {
+	it('names the root namespace, whose prefix is empty', () => {
+		expect(namespaceNamed('')).toEqual({ name: '(root)', code: true });
+		expect(namespaceNamed('team/')).toEqual({ name: 'team/', code: true });
+	});
+});
+
+describe('parts', () => {
+	it('gives a name the punctuation that follows it', () => {
+		expect(parts(['Delete ', named('ci'), '?'])).toEqual([
+			'Delete ',
+			{ name: 'ci', after: '?' },
+			''
+		]);
+		expect(parts([named('ci'), ' may still pull ', named('web'), '. You'])).toEqual([
+			{ name: 'ci', after: '' },
+			' may still pull ',
+			{ name: 'web', after: '.' },
+			' You'
+		]);
+	});
+
+	it('leaves the words that follow no name alone', () => {
+		expect(parts(['Signed', 'out'])).toEqual(['Signed', 'out']);
+		expect(parts([named('a'), named('b')])).toEqual([
+			{ name: 'a', after: '' },
+			{ name: 'b', after: '' }
+		]);
+	});
+});
+
+describe('pieces', () => {
+	it('breaks a name after its separators only', () => {
+		expect(pieces('team/web-app')).toEqual(['team/', 'web-', 'app']);
+		expect(pieces('dave@example.com')).toEqual(['dave@example.', 'com']);
+		expect(pieces('deploy')).toEqual(['deploy']);
+		expect(pieces('')).toEqual([]);
+	});
+
+	it('loses nothing of a name', () => {
+		for (const name of ['/', '--a', 'a//b..c:', 'with a space', 'ünïcode/ñ']) {
+			expect(pieces(name).join(''), name).toBe(name);
+		}
+	});
+});

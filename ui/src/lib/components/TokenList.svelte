@@ -7,6 +7,8 @@
 	import Problem from '#lib/components/Problem.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import { formatDay, formatTime, formatUse } from '#lib/format.js';
+	import { named } from '#lib/phrase.js';
+	import { status } from '#lib/status.svelte.js';
 	import { DEFAULT_LIFETIME, LIFETIMES, expiresAt, hasExpired, loginCommand } from '#lib/tokens.js';
 	import type { CreatedToken, Principal, Token } from '#lib/types.js';
 
@@ -45,6 +47,7 @@
 		event.preventDefault();
 		pending = true;
 		failed = null;
+		status.clear();
 		try {
 			const token = await api<CreatedToken>(fetch, base, {
 				method: 'POST',
@@ -54,6 +57,7 @@
 			list = [...list, listed].sort((a, b) => (a.name < b.name ? -1 : 1));
 			created = token;
 			name = '';
+			status.say(['Created the token ', named(token.name)]);
 		} catch (err) {
 			failed = err;
 		} finally {
@@ -63,6 +67,7 @@
 
 	async function remove(token: Token) {
 		deleteFailed = null;
+		status.clear();
 		try {
 			await api(fetch, `${base}/${token.id}`, { method: 'DELETE' });
 			list = list.filter((each) => each.id !== token.id);
@@ -73,6 +78,7 @@
 			if (own) {
 				await refreshAll();
 			}
+			status.say(['Deleted the token ', named(token.name)]);
 		} catch (err) {
 			deleteFailed = err;
 		}

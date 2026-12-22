@@ -3,6 +3,8 @@
 	import { api } from '#lib/api.js';
 	import Problem from '#lib/components/Problem.svelte';
 	import Time from '#lib/components/Time.svelte';
+	import { named } from '#lib/phrase.js';
+	import { status } from '#lib/status.svelte.js';
 	import type { Principal } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -29,12 +31,14 @@
 		event.preventDefault();
 		pending = true;
 		failed = null;
+		status.clear();
 		try {
 			const created = await api<Principal>(fetch, '/api/v1/principals', {
 				method: 'POST',
 				body: JSON.stringify({ name, admin: makeAdmin })
 			});
 			await goto(`/principals/${created.id}`);
+			status.say(['Created the robot ', named(created.name)]);
 		} catch (err) {
 			failed = err;
 		} finally {

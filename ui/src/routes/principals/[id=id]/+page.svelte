@@ -7,6 +7,8 @@
 	import Time from '#lib/components/Time.svelte';
 	import TokenList from '#lib/components/TokenList.svelte';
 	import { ALLOWS, given } from '#lib/permissions.js';
+	import { named, type Phrase } from '#lib/phrase.js';
+	import { status } from '#lib/status.svelte.js';
 	import type { Principal } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -20,23 +22,28 @@
 
 	let failed = $state<unknown>(null);
 
-	async function update(change: { admin?: boolean; disabled?: boolean }) {
+	async function update(change: { admin?: boolean; disabled?: boolean }, said: Phrase) {
 		failed = null;
+		status.clear();
 		try {
 			principal = await api<Principal>(fetch, `/api/v1/principals/${principal.id}`, {
 				method: 'PATCH',
 				body: JSON.stringify(change)
 			});
+			status.say(said);
 		} catch (err) {
 			failed = err;
 		}
 	}
 
 	async function remove() {
+		const { kind, name } = principal;
 		failed = null;
+		status.clear();
 		try {
 			await api(fetch, `/api/v1/principals/${principal.id}`, { method: 'DELETE' });
 			await goto('/principals');
+			status.say([`Deleted the ${kind} `, named(name)]);
 		} catch (err) {
 			failed = err;
 		}
@@ -151,7 +158,7 @@
 					<Confirm
 						label="Enable"
 						question={`Let ${principal.name} log in again?`}
-						onconfirm={() => update({ disabled: false })}
+						onconfirm={() => update({ disabled: false }, ['Enabled ', named(principal.name)])}
 					/>
 				{:else}
 					<p>
@@ -162,7 +169,7 @@
 						label="Disable"
 						question={`Keep ${principal.name} from logging in?`}
 						danger
-						onconfirm={() => update({ disabled: true })}
+						onconfirm={() => update({ disabled: true }, ['Disabled ', named(principal.name)])}
 					/>
 				{/if}
 			</div>
@@ -179,14 +186,16 @@
 						label="Remove global admin"
 						question={`Take the global admin flag from ${principal.name}?`}
 						danger
-						onconfirm={() => update({ admin: false })}
+						onconfirm={() =>
+							update({ admin: false }, [named(principal.name), ' is no longer a global admin'])}
 					/>
 				{:else}
 					<p>A global admin may do everything in every namespace, and manage every principal.</p>
 					<Confirm
 						label="Make global admin"
 						question={`Let ${principal.name} do everything in the registry?`}
-						onconfirm={() => update({ admin: true })}
+						onconfirm={() =>
+							update({ admin: true }, ['Made ', named(principal.name), ' a global admin'])}
 					/>
 				{/if}
 			</div>

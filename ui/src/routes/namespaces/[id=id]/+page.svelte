@@ -6,6 +6,8 @@
 	import Problem from '#lib/components/Problem.svelte';
 	import RetentionEditor from '#lib/components/RetentionEditor.svelte';
 	import Time from '#lib/components/Time.svelte';
+	import { namespaceNamed } from '#lib/phrase.js';
+	import { status } from '#lib/status.svelte.js';
 	import type { Namespace, Visibility } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -20,21 +22,26 @@
 
 	async function setVisibility(visibility: Visibility) {
 		visibilityFailed = null;
+		status.clear();
 		try {
 			namespace = await api<Namespace>(fetch, `/api/v1/namespaces/${namespace.id}`, {
 				method: 'PATCH',
 				body: JSON.stringify({ visibility })
 			});
+			status.say(['Made ', namespaceNamed(namespace.prefix), ` ${namespace.visibility}`]);
 		} catch (err) {
 			visibilityFailed = err;
 		}
 	}
 
 	async function remove() {
+		const { prefix } = namespace;
 		deleteFailed = null;
+		status.clear();
 		try {
 			await api(fetch, `/api/v1/namespaces/${namespace.id}`, { method: 'DELETE' });
 			await goto('/namespaces');
+			status.say(['Deleted the namespace ', namespaceNamed(prefix)]);
 		} catch (err) {
 			deleteFailed = err;
 		}

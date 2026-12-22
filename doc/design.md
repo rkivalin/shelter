@@ -1072,6 +1072,13 @@ public, as an anonymous pull gets it. Pages:
   retention made one after another by the rules of one namespace show as
   one entry, which opens to the list of them.
 
+What an action changed shows in one status line, under the header of every
+page: "Removed the grant of deploy in team/". It is announced to a screen
+reader, its place is always kept free, so that nothing on the page moves,
+and it stays in view until it is dismissed, the next action or the next
+page. An action that leads to another page, such as deleting a namespace,
+says there what it did.
+
 Every page, signed in or not, shows the banner of the configuration at its
 top, if it has one (§10): a notice of maintenance, or what a demo is and
 how to sign in to it. It is plain text, set by whoever runs the registry,

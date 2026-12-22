@@ -3,6 +3,8 @@
 	import { api } from '#lib/api.js';
 	import Problem from '#lib/components/Problem.svelte';
 	import Time from '#lib/components/Time.svelte';
+	import { namespaceNamed } from '#lib/phrase.js';
+	import { status } from '#lib/status.svelte.js';
 	import type { Namespace, Visibility } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -20,12 +22,14 @@
 		event.preventDefault();
 		pending = true;
 		failed = null;
+		status.clear();
 		try {
 			const created = await api<Namespace>(fetch, '/api/v1/namespaces', {
 				method: 'POST',
 				body: JSON.stringify({ prefix, visibility })
 			});
 			await goto(`/namespaces/${created.id}`);
+			status.say(['Created the namespace ', namespaceNamed(created.prefix)]);
 		} catch (err) {
 			failed = err;
 		} finally {

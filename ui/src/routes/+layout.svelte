@@ -4,7 +4,10 @@
 	import { page } from '$app/state';
 	import { api, signInPath } from '#lib/api.js';
 	import { bannerLines } from '#lib/banner.js';
+	import StatusLine from '#lib/components/StatusLine.svelte';
+	import { focusHeading } from '#lib/focus.js';
 	import { sentence } from '#lib/format.js';
+	import { status } from '#lib/status.svelte.js';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
@@ -31,6 +34,7 @@
 
 	async function signOut() {
 		failed = null;
+		status.clear();
 		try {
 			await api(fetch, '/auth/session', { method: 'DELETE' });
 		} catch (err) {
@@ -38,6 +42,8 @@
 			return;
 		}
 		await goto('/', { refreshAll: true });
+		focusHeading();
+		status.say(['Signed out']);
 	}
 </script>
 
@@ -86,6 +92,8 @@
 		<p class="bar error" role="alert">Signing out failed. {sentence(failed)}</p>
 	{/if}
 </header>
+
+<StatusLine />
 
 <main>
 	{@render children()}
@@ -178,7 +186,7 @@
 
 	main {
 		flex: 1;
-		padding-top: 1.75rem;
+		padding-top: 0.3rem;
 		padding-bottom: 3rem;
 	}
 </style>

@@ -4,7 +4,9 @@
 	import Problem from '#lib/components/Problem.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import { shortDigest } from '#lib/format.js';
+	import { namespaceNamed } from '#lib/phrase.js';
 	import { draftOf, newRule, rulesOf, sameRules, UNTAGGED_AFTER } from '#lib/retention.js';
+	import { status } from '#lib/status.svelte.js';
 	import type { DryRun, Namespace, Rules } from '#lib/types.js';
 
 	let { namespace, rules }: { namespace: Namespace; rules: Rules } = $props();
@@ -22,7 +24,6 @@
 
 	let working = $state<'save' | 'preview' | null>(null);
 	let failed = $state<unknown>(null);
-	let savedNow = $state(false);
 	let preview = $state<{ rules: string; result: DryRun } | null>(null);
 	let previewStale = $derived(preview !== null && preview.rules !== JSON.stringify(current));
 
@@ -44,11 +45,11 @@
 		event.preventDefault();
 		working = 'save';
 		failed = null;
-		savedNow = false;
+		status.clear();
 		try {
 			stored = await api<Rules>(fetch, base, { method: 'PUT', body: JSON.stringify(current) });
 			draft = draftOf(stored);
-			savedNow = true;
+			status.say(['Saved the rules of ', namespaceNamed(namespace.prefix)]);
 		} catch (err) {
 			failed = err;
 		} finally {
@@ -59,7 +60,6 @@
 	async function dryRun() {
 		working = 'preview';
 		failed = null;
-		savedNow = false;
 		const asked = JSON.stringify(current);
 		try {
 			const result = await api<DryRun>(fetch, `${base}/dry-run`, { method: 'POST', body: asked });
@@ -220,8 +220,6 @@
 				Undo changes
 			</button>
 			<span class="muted">Not saved</span>
-		{:else if savedNow}
-			<span class="saved" role="status">Saved</span>
 		{/if}
 	</div>
 	{#if failed}<Problem error={failed} />{/if}
@@ -326,10 +324,6 @@
 
 	.hint {
 		max-width: 48rem;
-	}
-
-	.saved {
-		color: var(--success);
 	}
 
 	.preview {
