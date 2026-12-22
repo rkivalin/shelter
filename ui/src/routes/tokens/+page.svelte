@@ -7,10 +7,10 @@
 </script>
 
 <svelte:head>
-	<title>Access tokens · shelter</title>
+	<title>Your tokens · shelter</title>
 </svelte:head>
 
-<h1>Access tokens</h1>
+<h1>Your tokens</h1>
 <p class="muted intro">
 	A client such as docker or helm logs in to the registry with your name and an access token as the
 	password. A token also signs in to this UI and calls the API, as

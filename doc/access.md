@@ -125,9 +125,9 @@ how a robot logs in at all. It is `shelter_` followed by 43 characters,
 so that secret scanners recognize a leaked one, and it is shown once, when
 it is created.
 
-- A user creates its own tokens under Tokens in the web UI, with a name of
-  its choice and a lifetime: 7, 30 or 90 days, a year or no expiry. A
-  global admin creates the tokens of robots on their pages, and may delete
+- A user creates its own tokens under "Your tokens" in the web UI, with a
+  name of its choice and a lifetime: 7, 30 or 90 days, a year or no expiry.
+  A global admin creates the tokens of robots on their pages, and may delete
   the token of anyone, but not create one in the name of a user.
 - A client logs in with the name of the principal and the token as the
   password. The web UI shows the command:

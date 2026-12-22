@@ -1033,7 +1033,16 @@ for the UI with a note that it isn't built where there is none.
 
 Sign-in is by OIDC, when configured, by pasting a token, or with the name
 and the password of a robot. Without signing in, the UI shows what is
-public, as an anonymous pull gets it. Pages:
+public, as an anonymous pull gets it.
+
+The header has two groups of links. After the name of the registry come the
+sections: Repositories, Namespaces, Principals for a global admin, and
+Activity. On the right is what is the viewer's own: "Your tokens", the page
+of the viewer under its name, and Sign out. The own page is current under
+the name alone, and not under Principals. A viewer who isn't signed in gets
+Repositories and "Sign in".
+
+Pages:
 
 - **Repositories:** the repositories the viewer can pull, with search. A
   repository page lists its tags, newest first or by name, with their kind
@@ -1055,9 +1064,9 @@ public, as an anonymous pull gets it. Pages:
   global admin flag, delete, and a principal's grants and tokens. A managed
   principal is read-only there. An admin of a namespace opens a principal
   from the grants of the namespace, and sees its grants in the namespaces
-  it administers only, which the page says. The viewer's name in the
-  header leads to its own page, with all of its grants.
-- **Tokens:** your own access tokens. A new one is shown once, with the
+  it administers only, which the page says. The viewer's own page has all
+  of its grants.
+- **Your tokens:** your own access tokens. A new one is shown once, with the
   command that logs in with it. Global admins manage the tokens of robots
   on their pages, and delete those of users.
 - A change that a read-only database refuses (§10.1) keeps what was typed,

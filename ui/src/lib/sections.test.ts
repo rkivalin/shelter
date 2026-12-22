@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { currentLink, sectionOf, sectionsFor } from './sections.js';
+import type { Principal } from './types.js';
+
+function principal(id: number, admin = false): Principal {
+	return {
+		id,
+		name: 'ci',
+		kind: 'robot',
+		admin,
+		disabled: false,
+		managed: false,
+		created_at: '2026-12-01T10:20:30Z'
+	};
+}
+
+const names = (viewer: Principal | null) => sectionsFor(viewer).map((section) => section.name);
+
+describe('sectionsFor', () => {
+	it('shows the repositories alone without a viewer', () => {
+		expect(names(null)).toEqual(['Repositories']);
+	});
+
+	it('shows the principals to a global admin only', () => {
+		expect(names(principal(6))).toEqual(['Repositories', 'Namespaces', 'Activity']);
+		expect(names(principal(6, true))).toEqual([
+			'Repositories',
+			'Namespaces',
+			'Principals',
+			'Activity'
+		]);
+	});
+});
+
+describe('sectionOf', () => {
+	it.each([
+		['/', 'Repositories'],
+		['/repositories/library/app', 'Repositories'],
+		['/repositories/namespaces/app/-/manifests/latest', 'Repositories'],
+		['/namespaces', 'Namespaces'],
+		['/namespaces/5', 'Namespaces'],
+		['/namespaces/none/such', 'Namespaces'],
+		['/principals/6', 'Principals'],
+		['/activity', 'Activity']
+	])('has %s under %s', (path, name) => {
+		expect(sectionOf(path)?.name).toBe(name);
+	});
+
+	it.each(['/tokens', '/sign-in', '/namespaces-of-old', '/none'])('has %s under none', (path) => {
+		expect(sectionOf(path)).toBeNull();
+	});
+});
+
+describe('currentLink', () => {
+	it('is that of the section', () => {
+		expect(currentLink('/repositories/library/app', null)).toBe('/');
+		expect(currentLink('/namespaces/6', principal(6))).toBe('/namespaces');
+		expect(currentLink('/principals', principal(6, true))).toBe('/principals');
+		expect(currentLink('/principals/7', principal(6, true))).toBe('/principals');
+	});
+
+	it("is the viewer's name on its own page, and no section", () => {
+		expect(currentLink('/principals/6', principal(6, true))).toBe('/principals/6');
+		expect(currentLink('/principals/6/tokens', principal(6))).toBe('/principals/6');
+		expect(currentLink('/principals/61', principal(6, true))).toBe('/principals');
+	});
+
+	it('is that of the tokens on their page', () => {
+		expect(currentLink('/tokens', principal(6))).toBe('/tokens');
+	});
+
+	it('is none on a page that the header has no link to', () => {
+		expect(currentLink('/sign-in', null)).toBeNull();
+		expect(currentLink('/none', principal(6))).toBeNull();
+	});
+});

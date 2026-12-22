@@ -1,0 +1,52 @@
+// What the header links to, and which of its links is the current one.
+
+import type { Principal } from './types.js';
+
+/** A section of the UI, which the header links to by its name. */
+export interface Section {
+	name: string;
+	href: string;
+}
+
+const REPOSITORIES: Section = { name: 'Repositories', href: '/' };
+const NAMESPACES: Section = { name: 'Namespaces', href: '/namespaces' };
+const PRINCIPALS: Section = { name: 'Principals', href: '/principals' };
+const ACTIVITY: Section = { name: 'Activity', href: '/activity' };
+
+/** The path of the page with the viewer's own tokens. */
+export const OWN_TOKENS = '/tokens';
+
+/** The path of the page of the principal with `id`. */
+export function principalPath(id: number): string {
+	return `/principals/${id}`;
+}
+
+/** The sections that the header shows to `viewer`, in its order. */
+export function sectionsFor(viewer: Principal | null): Section[] {
+	if (viewer === null) {
+		return [REPOSITORIES];
+	}
+	return [REPOSITORIES, NAMESPACES, ...(viewer.admin ? [PRINCIPALS] : []), ACTIVITY];
+}
+
+/** The section that the page at `path` belongs to, or `null` for none. */
+export function sectionOf(path: string): Section | null {
+	if (path === '/' || within(path, '/repositories')) {
+		return REPOSITORIES;
+	}
+	return [NAMESPACES, PRINCIPALS, ACTIVITY].find(({ href }) => within(path, href)) ?? null;
+}
+
+/**
+ * The path that the current link of the header leads to while `viewer` is
+ * at `path`, or `null` where no link is current. The viewer's own page is
+ * under its name, and not under the principals.
+ */
+export function currentLink(path: string, viewer: Principal | null): string | null {
+	const own = viewer === null ? [] : [OWN_TOKENS, principalPath(viewer.id)];
+	return own.find((href) => within(path, href)) ?? sectionOf(path)?.href ?? null;
+}
+
+function within(path: string, page: string): boolean {
+	return path === page || path.startsWith(`${page}/`);
+}
