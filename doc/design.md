@@ -1132,6 +1132,13 @@ The API speaks JSON and names what it manages by id:
   principals to know whom to grant what. Every principal sees the
   namespaces it has a grant in, and itself with its grants: `self` in
   place of a principal's id names the caller.
+- A namespace says how many repositories it has, in `repositories`: its
+  own and not those of the namespaces inside it. It is `null` for a caller
+  that has a grant there but may not pull. To a global admin it also names
+  the namespace that takes its repositories when it is deleted, in
+  `outer`: `{"id": …, "prefix": "…"}`, or `null` where the registry has no
+  namespace that takes every name this one takes (§7.2). `DELETE` refuses
+  a namespace that has repositories and no `outer` with `409`.
 - An admin of a namespace who isn't a global admin gets the grants of
   another principal in the namespaces it administers only: those that the
   grants of each namespace show it anyway. Any other would tell it of a

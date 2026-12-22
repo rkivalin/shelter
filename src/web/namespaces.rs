@@ -3,6 +3,13 @@
 //! A global admin sees every namespace, and creates and deletes them. Any
 //! other principal sees the namespaces it has a grant in, and changes the
 //! visibility of those it is an admin of.
+//!
+//! A namespace says how many repositories it has to a caller that may pull
+//! from it, and to a global admin which namespace takes them when it is
+//! deleted.
+
+use std::collections::HashMap;
+use std::slice;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -12,11 +19,11 @@ use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::{PgExecutor, Postgres, Transaction};
+use sqlx::{PgConnection, PgExecutor, Postgres, Transaction};
 
 use super::input::Input;
 use super::{Caller, Error, Viewer, id};
-use crate::access::namespaces::{self, DeleteError, Prefix, Visibility};
+use crate::access::namespaces::{self, DeleteError, Outer, Prefix, Visibility};
 use crate::access::{Permission, Permissions, Principal};
 use crate::events::{self, Kind};
 use crate::server::AppState;
@@ -29,6 +36,28 @@ pub struct Namespace {
     visibility: String,
     created_at: DateTime<Utc>,
     permissions: Vec<&'static str>,
+    /// How many repositories the namespace has, not counting those of the
+    /// namespaces inside it. Nothing for a caller that may not pull from
+    /// it.
+    repositories: Option<i64>,
+    /// The namespace that takes the repositories when this one is deleted,
+    /// if the registry has one. Left out for anyone but a global admin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outer: Option<Option<Next>>,
+}
+
+/// The namespace that takes the repositories of another, as a response has
+/// it.
+#[derive(Serialize)]
+struct Next {
+    id: i64,
+    prefix: String,
+}
+
+impl From<Outer> for Next {
+    fn from(Outer { id, prefix }: Outer) -> Self {
+        Self { id, prefix }
+    }
 }
 
 /// A list of namespaces as a response has it.
@@ -68,15 +97,79 @@ impl Found {
         caller.admin || self.perms.is_some()
     }
 
-    fn into_namespace(self, caller: &Caller) -> Namespace {
+    fn into_namespace(self, caller: &Caller, about: &mut About) -> Namespace {
+        let permissions = self.permissions(caller);
+        let repositories = about.repositories.get(&self.id).copied();
         Namespace {
-            permissions: self.permissions(caller).names(),
+            permissions: permissions.names(),
+            repositories: permissions
+                .has(Permission::Pull)
+                .then(|| repositories.unwrap_or(0)),
+            outer: caller
+                .admin
+                .then(|| about.outer.remove(&self.prefix).map(Next::from)),
             id: self.id,
             prefix: self.prefix,
             visibility: self.visibility,
             created_at: self.created_at,
         }
     }
+}
+
+/// What a response says about namespaces that their rows don't.
+struct About {
+    /// How many repositories a namespace has, by its id. One without
+    /// repositories isn't there.
+    repositories: HashMap<i64, i64>,
+    /// The namespace that takes the repositories of another, by the prefix
+    /// of that one.
+    outer: HashMap<String, Outer>,
+}
+
+impl About {
+    /// Reads what `caller` may know of `namespaces`, with as many queries
+    /// for many of them as for one.
+    async fn read(
+        db: &mut PgConnection,
+        caller: &Caller,
+        namespaces: &[Found],
+    ) -> sqlx::Result<Self> {
+        let pulled = namespaces
+            .iter()
+            .filter(|found| found.permissions(caller).has(Permission::Pull));
+        let pulled: Vec<i64> = pulled.map(|found| found.id).collect();
+        let counts = sqlx::query!(
+            r#"SELECT namespace_id, count(*) AS "count!" FROM repos
+               WHERE namespace_id = ANY($1)
+               GROUP BY namespace_id"#,
+            &pulled
+        )
+        .fetch_all(&mut *db)
+        .await?;
+        let outer = match caller.admin {
+            true => {
+                let prefixes: Vec<&str> = namespaces
+                    .iter()
+                    .map(|found| found.prefix.as_str())
+                    .collect();
+                namespaces::outer(&mut *db, &prefixes).await?
+            }
+            false => HashMap::new(),
+        };
+        Ok(Self {
+            repositories: counts
+                .into_iter()
+                .map(|row| (row.namespace_id, row.count))
+                .collect(),
+            outer,
+        })
+    }
+}
+
+/// `found` as a response to `caller` has it.
+async fn show(db: &mut PgConnection, caller: &Caller, found: Found) -> sqlx::Result<Namespace> {
+    let mut about = About::read(db, caller, slice::from_ref(&found)).await?;
+    Ok(found.into_namespace(caller, &mut about))
 }
 
 fn unknown() -> Error {
@@ -168,6 +261,7 @@ pub async fn list(
     State(state): State<AppState>,
     caller: Caller,
 ) -> Result<Json<Namespaces>, Error> {
+    let mut db = state.db.pool().acquire().await?;
     let found = sqlx::query_as!(
         Found,
         r#"SELECT namespaces.id, prefix, visibility, created_at, grants.perms AS "perms?"
@@ -178,10 +272,11 @@ pub async fn list(
         caller.id,
         caller.admin
     )
-    .fetch_all(state.db.pool())
+    .fetch_all(&mut *db)
     .await?;
+    let mut about = About::read(&mut db, &caller, &found).await?;
     let namespaces = found.into_iter();
-    let namespaces = namespaces.map(|found| found.into_namespace(&caller));
+    let namespaces = namespaces.map(|found| found.into_namespace(&caller, &mut about));
     Ok(Json(Namespaces {
         namespaces: namespaces.collect(),
     }))
@@ -228,10 +323,10 @@ pub async fn create(
     let detail = json!({"namespace": prefix.as_str(), "visibility": visibility.as_str()});
     events::record_change(&mut *tx, &caller.name, Kind::NamespaceCreate, detail).await?;
     let created = find(&mut *tx, &caller, id).await?;
+    let created = show(&mut tx, &caller, created).await?;
     tx.commit().await?;
     let location = format!("/api/v1/namespaces/{id}");
-    let namespace = Json(created.into_namespace(&caller));
-    Ok((StatusCode::CREATED, [(LOCATION, location)], namespace).into_response())
+    Ok((StatusCode::CREATED, [(LOCATION, location)], Json(created)).into_response())
 }
 
 /// `GET /api/v1/namespaces/{id}` shows a namespace.
@@ -240,8 +335,10 @@ pub async fn read(
     caller: Caller,
     Path(namespace): Path<String>,
 ) -> Result<Json<Namespace>, Error> {
-    let found = find(state.db.pool(), &caller, id(&namespace, "namespace")?).await?;
-    Ok(Json(found.into_namespace(&caller)))
+    let id = id(&namespace, "namespace")?;
+    let mut db = state.db.pool().acquire().await?;
+    let found = find(&mut *db, &caller, id).await?;
+    Ok(Json(show(&mut db, &caller, found).await?))
 }
 
 /// The body of a request that changes a namespace.
@@ -276,8 +373,9 @@ pub async fn update(
         events::record_change(&mut *tx, &caller.name, Kind::NamespaceUpdate, detail).await?;
         visibility.as_str().clone_into(&mut found.visibility);
     }
+    let changed = show(&mut tx, &caller, found).await?;
     tx.commit().await?;
-    Ok(Json(found.into_namespace(&caller)))
+    Ok(Json(changed))
 }
 
 /// `DELETE /api/v1/namespaces/{id}` deletes a namespace with its grants.

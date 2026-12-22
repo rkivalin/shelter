@@ -550,6 +550,194 @@ async fn shows_a_principal_the_namespaces_it_has_a_grant_in(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn counts_the_repositories_of_a_namespace_for_who_may_pull(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let team = namespace(&db, "team/", "private").await;
+    namespace(&db, "team/sub/", "private").await;
+    let open = namespace(&db, "open/", "public").await;
+    let tools = namespace(&db, "tools", "private").await;
+    let empty = namespace(&db, "empty/", "private").await;
+    let manifest = index(&[]);
+    for repo in ["team/app", "team/web", "team/sub/app", "open/app", "tools"] {
+        push(&server, repo, "latest", &manifest).await;
+    }
+
+    let list = ok(
+        as_admin(&server, Method::GET, "/namespaces"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        column(&list["namespaces"], "prefix"),
+        ["", "empty/", "open/", "team/", "team/sub/", "tools"]
+    );
+    assert_eq!(
+        column(&list["namespaces"], "repositories"),
+        [0, 0, 1, 2, 1, 1]
+    );
+
+    let ci = robot(&db, "ci", false).await;
+    grant(&db, team, &ci, &["push"]).await;
+    grant(&db, open, &ci, &["delete"]).await;
+    grant(&db, tools, &ci, &["delete"]).await;
+    grant(&db, empty, &ci, &["admin"]).await;
+    let secret = token(&db, &ci, None).await;
+    let list = ok(
+        with(&server, &secret, Method::GET, "/namespaces"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        column(&list["namespaces"], "prefix"),
+        ["empty/", "open/", "team/", "tools"]
+    );
+    assert_eq!(
+        column(&list["namespaces"], "repositories"),
+        [json!(0), json!(1), json!(2), Value::Null]
+    );
+    for entry in list["namespaces"].as_array().unwrap() {
+        let members = entry.as_object().unwrap();
+        assert!(members.contains_key("repositories"), "{entry}");
+        assert!(!members.contains_key("outer"), "{entry}");
+        let path = format!("/namespaces/{}", entry["id"]);
+        let read = with(&server, &secret, Method::GET, &path);
+        assert_eq!(&ok(read, None, StatusCode::OK).await, entry);
+    }
+
+    let changed = ok(
+        with(
+            &server,
+            &secret,
+            Method::PATCH,
+            &format!("/namespaces/{empty}"),
+        ),
+        Some(json!({"visibility": "public"})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(changed["repositories"], 0);
+    assert_eq!(changed.get("outer"), None);
+}
+
+#[sqlx::test(migrations = false)]
+async fn names_the_namespace_that_takes_the_repositories_of_a_deleted_one(db: PgPool) {
+    let server = TestServer::serve(dev_config(&db)).await;
+    let create = |prefix: &'static str| {
+        let request = as_admin(&server, Method::POST, "/namespaces");
+        ok(
+            request,
+            Some(json!({"prefix": prefix})),
+            StatusCode::CREATED,
+        )
+    };
+    let read = |id: Value| {
+        let request = as_admin(&server, Method::GET, &format!("/namespaces/{id}"));
+        ok(request, None, StatusCode::OK)
+    };
+    let delete = |id: Value| {
+        let request = as_admin(&server, Method::DELETE, &format!("/namespaces/{id}"));
+        status(request, None)
+    };
+    let named = |namespace: &Value| json!({"id": namespace["id"], "prefix": namespace["prefix"]});
+    let namespace_of = async |repo: &str| {
+        let id = sqlx::query_scalar!("SELECT namespace_id FROM repos WHERE name = $1", repo);
+        json!(id.fetch_one(&db).await.unwrap())
+    };
+
+    let team = create("team/").await;
+    assert_eq!(team["repositories"], 0);
+    assert_eq!(team.get("outer"), Some(&Value::Null));
+    let manifest = index(&[]);
+    for repo in ["team/a/b/app", "team/a/b/web", "team/a/tool"] {
+        push(&server, repo, "latest", &manifest).await;
+    }
+    assert_eq!(delete(team["id"].clone()).await, StatusCode::CONFLICT);
+
+    let root = create("").await;
+    assert_eq!(root["repositories"], 0);
+    assert_eq!(root.get("outer"), Some(&Value::Null));
+    assert_eq!(read(team["id"].clone()).await["outer"], named(&root));
+
+    let deep = create("team/a/b/").await;
+    assert_eq!(deep["repositories"], 2);
+    assert_eq!(deep["outer"], named(&team));
+    create("team/a").await;
+    create("team/a/bc/").await;
+    create("te/").await;
+    let near = create("team/a/").await;
+    assert_eq!(near["repositories"], 1);
+    assert_eq!(near["outer"], named(&team));
+    let exact = create("team/a/b/app").await;
+    assert_eq!(exact["repositories"], 1);
+    assert_eq!(exact["outer"], named(&deep));
+
+    let list = ok(
+        as_admin(&server, Method::GET, "/namespaces"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        column(&list["namespaces"], "prefix"),
+        [
+            "",
+            "te/",
+            "team/",
+            "team/a",
+            "team/a/",
+            "team/a/b/",
+            "team/a/b/app",
+            "team/a/bc/",
+        ]
+    );
+    assert_eq!(
+        column(&list["namespaces"], "outer"),
+        [
+            Value::Null,
+            named(&root),
+            named(&root),
+            named(&team),
+            named(&team),
+            named(&near),
+            named(&deep),
+            named(&near),
+        ]
+    );
+    let patched = ok(
+        as_admin(
+            &server,
+            Method::PATCH,
+            &format!("/namespaces/{}", deep["id"]),
+        ),
+        Some(json!({"visibility": "public"})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(patched["outer"], named(&near));
+    assert_eq!(patched["repositories"], 1);
+
+    for (id, repo) in [
+        (&exact["id"], "team/a/b/app"),
+        (&deep["id"], "team/a/b/web"),
+        (&near["id"], "team/a/tool"),
+        (&team["id"], "team/a/tool"),
+    ] {
+        assert_eq!(&namespace_of(repo).await, id);
+        let outer = read(id.clone()).await["outer"]["id"].clone();
+        assert_eq!(delete(id.clone()).await, StatusCode::NO_CONTENT);
+        assert_eq!(namespace_of(repo).await, outer, "{repo}");
+    }
+
+    let left = read(root["id"].clone()).await;
+    assert_eq!(left["repositories"], 3);
+    assert_eq!(left["outer"], Value::Null);
+    assert_eq!(delete(root["id"].clone()).await, StatusCode::CONFLICT);
+    assert_eq!(namespace_of("team/a/tool").await, root["id"]);
+}
+
+#[sqlx::test(migrations = false)]
 async fn sets_and_deletes_the_grants_of_a_namespace(db: PgPool) {
     let server = TestServer::start(&db).await;
     let team = namespace(&db, "team/", "private").await;

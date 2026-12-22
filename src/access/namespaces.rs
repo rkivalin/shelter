@@ -7,7 +7,9 @@
 //! lock until their transaction ends: [`create`] and [`delete`] alone,
 //! [`create_repo`] together with others of its kind.
 
-use sqlx::{Postgres, Transaction};
+use std::collections::HashMap;
+
+use sqlx::{PgExecutor, Postgres, Transaction};
 
 use crate::name::RepoName;
 
@@ -48,13 +50,13 @@ impl Prefix {
     fn is_name(&self) -> bool {
         !(self.0.is_empty() || self.0.ends_with('/'))
     }
+}
 
-    /// Every other prefix that takes all the names this one takes,
-    /// shortest first.
-    fn outer(&self) -> Vec<String> {
-        let ends = directory_ends(&self.0).filter(|&end| end < self.0.len());
-        ends.map(|end| self.0[..end].to_owned()).collect()
-    }
+/// Every prefix other than `prefix` that takes all the names it takes,
+/// shortest first.
+fn outer_prefixes(prefix: &str) -> impl Iterator<Item = &str> {
+    let ends = directory_ends(prefix).filter(|&end| end < prefix.len());
+    ends.map(|end| &prefix[..end])
 }
 
 /// Where the prefixes of `text` end that are empty or end in `/`.
@@ -132,6 +134,49 @@ pub async fn create(
     Ok(Some(id))
 }
 
+/// The namespace that takes the repositories of another when that one is
+/// deleted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outer {
+    /// The id of the namespace.
+    pub id: i64,
+    /// The prefix of the namespace.
+    pub prefix: String,
+}
+
+/// The namespace that [`delete`] moves the repositories to, for each of
+/// `prefixes`, the prefixes of namespaces: the one with the longest prefix
+/// among those that take all the names of the other. A prefix that the
+/// registry has none for isn't in the map.
+pub async fn outer(
+    db: impl PgExecutor<'_>,
+    prefixes: &[&str],
+) -> sqlx::Result<HashMap<String, Outer>> {
+    let candidates = prefixes
+        .iter()
+        .flat_map(|prefix| outer_prefixes(prefix).map(move |outer| (*prefix, outer)));
+    let (prefixes, candidates): (Vec<&str>, Vec<&str>) = candidates.unzip();
+    let found = sqlx::query!(
+        r#"SELECT DISTINCT ON (candidates.prefix)
+                  candidates.prefix AS "inside!", namespaces.id, namespaces.prefix
+           FROM UNNEST($1::text[], $2::text[]) AS candidates (prefix, candidate)
+           JOIN namespaces ON namespaces.prefix = candidates.candidate
+           ORDER BY candidates.prefix, length(namespaces.prefix) DESC"#,
+        &prefixes as &[&str],
+        &candidates as &[&str]
+    )
+    .fetch_all(db)
+    .await?;
+    let found = found.into_iter().map(|row| {
+        let outer = Outer {
+            id: row.id,
+            prefix: row.prefix,
+        };
+        (row.inside, outer)
+    });
+    Ok(found.collect())
+}
+
 /// Why a namespace wasn't deleted.
 #[derive(Debug)]
 pub enum DeleteError {
@@ -150,9 +195,9 @@ impl From<sqlx::Error> for DeleteError {
 }
 
 /// Deletes namespace `id` with its grants and returns the prefix it had.
-/// Its repositories move to the namespace that takes them next, the one
-/// with the longest prefix left. Where there is none, nothing changes and
-/// the error is [`DeleteError::HasRepositories`].
+/// Its repositories move to the namespace that takes them next, which
+/// [`outer`] names. Where there is none, nothing changes and the error is
+/// [`DeleteError::HasRepositories`].
 ///
 /// Until `tx` ends, no other namespace changes and no repository is
 /// created.
@@ -165,30 +210,28 @@ pub async fn delete(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<Prefi
         .await?
         .map(Prefix)
         .ok_or(DeleteError::Unknown)?;
-    let namespace = sqlx::query!(
-        r#"SELECT (
-                      SELECT id FROM namespaces WHERE prefix = ANY($2)
-                      ORDER BY length(prefix) DESC
-                      LIMIT 1
-                  ) AS next,
-                  EXISTS (SELECT FROM repos WHERE namespace_id = $1) AS "used!""#,
-        id,
-        &prefix.outer()
-    )
-    .fetch_one(&mut **tx)
-    .await?;
-    match namespace.next {
+    let next = outer(&mut **tx, &[prefix.as_str()]).await?;
+    match next.get(prefix.as_str()) {
         Some(next) => {
             sqlx::query!(
                 "UPDATE repos SET namespace_id = $2 WHERE namespace_id = $1",
                 id,
-                next
+                next.id
             )
             .execute(&mut **tx)
             .await?;
         }
-        None if namespace.used => return Err(DeleteError::HasRepositories),
-        None => {}
+        None => {
+            let used = sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT FROM repos WHERE namespace_id = $1) AS "used!""#,
+                id
+            )
+            .fetch_one(&mut **tx)
+            .await?;
+            if used {
+                return Err(DeleteError::HasRepositories);
+            }
+        }
     }
     sqlx::query!("DELETE FROM namespaces WHERE id = $1", id)
         .execute(&mut **tx)
@@ -252,7 +295,7 @@ mod tests {
 
     #[test]
     fn lists_the_prefixes_that_take_what_a_prefix_takes() {
-        let outer = |prefix: &str| Prefix::parse(prefix).unwrap().outer();
+        let outer = |prefix: &'static str| outer_prefixes(prefix).collect::<Vec<_>>();
         assert_eq!(outer(""), [""; 0]);
         assert_eq!(outer("app"), [""]);
         assert_eq!(outer("team/"), [""]);

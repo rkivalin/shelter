@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT ON (candidates.prefix)\n                  candidates.prefix AS \"inside!\", namespaces.id, namespaces.prefix\n           FROM UNNEST($1::text[], $2::text[]) AS candidates (prefix, candidate)\n           JOIN namespaces ON namespaces.prefix = candidates.candidate\n           ORDER BY candidates.prefix, length(namespaces.prefix) DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "inside!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "namespaces",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "prefix",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "namespaces",
+            "name": "prefix"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "94509dd6d4ba204909f58cb04c0419d14a1a27eecddbde1bd9add335b5c8c210"
+}
