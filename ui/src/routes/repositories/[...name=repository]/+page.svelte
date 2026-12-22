@@ -136,7 +136,7 @@
 						</td>
 						<td class="number">{formatSize(tag.blob_size)}</td>
 						<td class="muted when"><Time at={tag.pushed_at} /></td>
-						<td><Copy text={pull} label="Copy pull" /></td>
+						<td><Copy text={pull} label="Copy pull" what={`command of ${tag.name}`} /></td>
 					</tr>
 				{/each}
 			</tbody>

@@ -1,7 +1,16 @@
 <script lang="ts">
 	import { copy } from '#lib/copy.js';
 
-	let { text, label = 'Copy' }: { text: string; label?: string } = $props();
+	let {
+		text,
+		label = 'Copy',
+		what
+	}: {
+		text: string;
+		label?: string;
+		/** What it copies, after the label, where a list has many of them. */
+		what?: string;
+	} = $props();
 
 	let state: 'idle' | 'copied' | 'failed' = $state('idle');
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -18,7 +27,14 @@
 	}
 </script>
 
-<button type="button" class="copy" class:done={state === 'copied'} {onclick} title={text}>
+<button
+	type="button"
+	class="copy"
+	class:done={state === 'copied'}
+	{onclick}
+	title={text}
+	aria-label={state === 'idle' && what ? `${label} ${what}` : undefined}
+>
 	{#if state === 'copied'}Copied{:else if state === 'failed'}Select and copy{:else}{label}{/if}
 </button>
 <span class="offscreen" aria-live="polite">{state === 'copied' ? 'Copied' : ''}</span>
