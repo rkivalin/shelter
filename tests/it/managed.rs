@@ -259,14 +259,25 @@ async fn does_not_start_with_a_name_it_does_not_manage(db: PgPool) {
     assert_eq!(row(&db, "ci").await, ("robot".into(), false, false, false));
 }
 
-#[sqlx::test(migrator = "shelter::db::MIGRATOR")]
-async fn does_not_start_with_a_file_that_a_check_refuses(db: PgPool) {
+#[sqlx::test(migrations = false)]
+async fn does_not_migrate_with_a_file_that_a_check_refuses(db: PgPool) {
     let file = File::new("[[robot]]\nname = \"ci\"\npassword_hash = \"secret\"\n");
     let config = config(&db, Some(&file));
     let refused = format!("{:#}", Server::check(&config).unwrap_err());
     assert!(refused.contains("robot \"ci\""), "{refused}");
     let error = Server::start(&config).await.err().unwrap();
     assert_eq!(format!("{error:#}"), refused);
+
+    let tables = sqlx::query_scalar!(
+        r#"SELECT tablename::text AS "name!" FROM pg_tables WHERE schemaname = 'public'"#
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert!(
+        tables.is_empty(),
+        "the start migrated the database before it checked the file: {tables:?}"
+    );
 }
 
 #[sqlx::test(migrator = "shelter::db::MIGRATOR")]

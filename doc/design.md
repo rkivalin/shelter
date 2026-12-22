@@ -1254,7 +1254,8 @@ relative path in the file is taken from the file's directory.
   can run beside the process that serves, before a restart. It reads the
   files rather than skipping one that is missing, since a start would fail
   without it: to check with the credentials of a systemd unit, it runs in
-  one.
+  one. A start makes the same checks before it connects to the database, so
+  a mistake that they find stops it before anything is migrated.
 - shelter ships as `.deb` and Arch packages with a hardened systemd unit
   (`DynamicUser`, `ProtectSystem=strict`, no writable paths), and as a
   container image. The unit hands the configuration and the files it names

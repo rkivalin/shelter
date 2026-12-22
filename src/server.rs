@@ -102,36 +102,30 @@ pub struct Server {
 
 impl Server {
     /// Checks what [`start`](Self::start) would refuse in `config` whatever
-    /// the database and the network are like: the URLs of the databases, the
-    /// managed principals in their file, and the setup of the clients of the
-    /// object store and of the OIDC provider. It connects to nothing, and
-    /// its errors are those of `start`.
+    /// the database and the network are like: the setup of the client of the
+    /// object store, the managed principals in their file, the setup of the
+    /// client of the OIDC provider, and the URLs of the databases, in this
+    /// order. It connects to nothing, and its errors are those of `start`.
     pub fn check(config: &Config) -> Result<()> {
-        Store::new(&config.storage)?;
-        db::check(&config.database)?;
-        if let Some(path) = &config.auth.principals_file {
-            managed::check(path)?;
-        }
-        if let Some(oidc) = &config.auth.oidc {
-            Provider::new(oidc, &config.external_url)?;
-        }
-        Ok(())
+        Self::prepare(config)?;
+        db::check(&config.database)
     }
 
-    /// Connects to the database, brings its schema up to date, reads the
-    /// managed principals and binds the listen address, and the one of
-    /// the metrics if the configuration has it. With a database to fall
-    /// back to, it starts on that one if the primary doesn't answer.
+    /// Makes every check of [`check`](Self::check), in the same order, and
+    /// only then connects to the database: a mistake that `check` finds
+    /// leaves the database as it is. Then it brings the schema up to date,
+    /// makes the managed principals of the database match their file, and
+    /// binds the listen address, and the one of the metrics if the
+    /// configuration has it. With a database to fall back to, it starts on
+    /// that one if the primary doesn't answer.
     pub async fn start(config: &Config) -> Result<Self> {
-        let store = Store::new(&config.storage)?;
+        let (store, oidc) = Self::prepare(config)?;
         let db = db::connect(&config.database).await?;
         let path = config.auth.principals_file.as_deref();
         let managed = Principals::load(db.clone(), path).await?;
         if let Some(path) = path {
             info!(path = %path.display(), robots = managed.len(), "read the managed principals");
         }
-        let oidc = config.auth.oidc.as_ref();
-        let oidc = oidc.map(|oidc| Provider::new(oidc, &config.external_url));
         let limits = Limits::shared(config.anonymous_requests_per_minute, db.clone());
         let state = AppState {
             db,
@@ -144,7 +138,7 @@ impl Server {
             managed: Arc::new(managed),
             limits: Arc::new(limits),
             token_uses: Arc::default(),
-            oidc: oidc.transpose()?.map(Arc::new),
+            oidc: oidc.map(Arc::new),
             cookies: Cookies::new(&config.external_url),
             banner: config.ui.banner.as_deref().map(Arc::from),
             proxies: Arc::new(Proxies::new(config.trusted_proxies.clone())),
@@ -179,6 +173,19 @@ impl Server {
                 changes: config.change_events_ttl,
             },
         })
+    }
+
+    /// Checks what `config` has for a start besides the URLs of the
+    /// databases, which connecting to them checks, and returns the object
+    /// store and the OIDC provider, if there is one. It connects to nothing.
+    fn prepare(config: &Config) -> Result<(Store, Option<Provider>)> {
+        let store = Store::new(&config.storage)?;
+        if let Some(path) = &config.auth.principals_file {
+            managed::check(path)?;
+        }
+        let oidc = config.auth.oidc.as_ref();
+        let oidc = oidc.map(|oidc| Provider::new(oidc, &config.external_url));
+        Ok((store, oidc.transpose()?))
     }
 
     /// The managed principals, to reload when the file changes.

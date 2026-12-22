@@ -335,8 +335,6 @@ fn refuses_a_file_of_the_configuration_that_a_start_refuses() {
     }
 }
 
-/// A start reads the managed principals once it has connected to the
-/// database, so it doesn't get to them here.
 #[test]
 fn refuses_managed_principals_that_a_start_refuses() {
     let dir = dir(&every_file());
@@ -346,14 +344,12 @@ fn refuses_managed_principals_that_a_start_refuses() {
         "[[robot]]\nname = \"ci\"\npassword_hash = \"secret\"\n",
     )
     .unwrap();
-    let message = error(&config_check(dir.path()));
     let expected = "principals.toml: robot \"ci\": expected an argon2id or a bcrypt hash";
-    assert!(message.ends_with(expected), "{message}");
+    assert_refused_as_by_a_start(&dir, expected);
 
     fs::remove_file(&principals).unwrap();
-    let message = error(&config_check(dir.path()));
     let expected = "principals.toml: No such file or directory (os error 2)";
-    assert!(message.ends_with(expected), "{message}");
+    assert_refused_as_by_a_start(&dir, expected);
 }
 
 #[test]

@@ -61,6 +61,10 @@ If it logs an error, change the configuration and check again before going
 on. The check doesn't connect to the database, so it can't say whether the
 migrations will apply.
 
+The new version makes the same checks when it starts, before it migrates the
+database. A mistake that they find stops it with the database as it was, and
+the old version still starts on it.
+
 ## Several instances
 
 Upgrade the instances one at a time. The first to start migrates the
