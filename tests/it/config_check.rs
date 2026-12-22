@@ -1,9 +1,10 @@
 //! `shelter config-check`, run as a command. These tests don't need the dev
 //! stack: `cargo test --test it config_check` runs them without it.
 
-use std::fs;
+use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::net::TcpListener;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -80,7 +81,8 @@ fn shelter(args: &[&str]) -> Command {
     command
         .args(args)
         .env_remove("RUST_LOG")
-        .env_remove("SHELTER_LOG_FORMAT");
+        .env_remove("SHELTER_LOG_FORMAT")
+        .env_remove("JOURNAL_STREAM");
     command
 }
 
@@ -192,6 +194,50 @@ fn logs_the_error_as_text_by_default() {
         ),
         "{log}"
     );
+}
+
+/// What `config-check` logs in `format` of a file that isn't TOML, whose
+/// error has several lines, to a file whose device and inode are in
+/// `JOURNAL_STREAM`, the inode with `offset` added.
+fn log_to_a_journal_stream(format: &str, offset: u64) -> String {
+    let dir = dir(&CONFIG.replacen("[database]", "[database", 1));
+    let log = dir.path().join("log");
+    let stream = File::create(&log).unwrap();
+    let metadata = stream.metadata().unwrap();
+    let journal_stream = format!("{}:{}", metadata.dev(), metadata.ino() + offset);
+    let status = shelter(&["config-check", "--log-format", format, "--config"])
+        .arg(dir.path().join("config.toml"))
+        .env("JOURNAL_STREAM", journal_stream)
+        .stderr(stream)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+    fs::read_to_string(log).unwrap()
+}
+
+#[test]
+fn logs_to_the_journal_with_the_priority_on_each_line() {
+    let log = log_to_a_journal_stream("text", 0);
+    assert!(log.starts_with("<3>shelter: parsing /"), "{log}");
+    assert!(log.lines().count() > 1, "{log}");
+    assert!(log.lines().all(|line| line.starts_with("<3>")), "{log}");
+
+    let log = log_to_a_journal_stream("json", 0);
+    let object = log.strip_prefix("<3>").expect("a line starts with `<N>`");
+    let object: Value = serde_json::from_str(object).unwrap();
+    assert_eq!(object["level"], "ERROR");
+    assert!(object["timestamp"].is_string());
+}
+
+#[test]
+fn logs_as_usual_to_a_stream_that_is_not_the_journal() {
+    let log = log_to_a_journal_stream("text", 1);
+    assert!(log.contains(" ERROR shelter: parsing /"), "{log}");
+    assert!(!log.contains("<3>"), "{log}");
+
+    let log = log_to_a_journal_stream("json", 1);
+    let object: Value = serde_json::from_str(&log).unwrap();
+    assert_eq!(object["level"], "ERROR");
 }
 
 #[test]

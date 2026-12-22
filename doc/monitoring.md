@@ -110,8 +110,7 @@ and the one on refused writes does.
 
 ## Logs
 
-shelter logs to standard error, which the journal keeps under systemd, as
-lines for people to read:
+shelter logs to standard error, as lines for people to read:
 
 ```
 2026-12-17T18:08:16.739262Z  INFO request{method=POST uri=/api/v1/namespaces version=HTTP/1.1 source=192.0.2.10}: shelter::server: finished processing request status=201 latency_ms=12.285
@@ -125,6 +124,28 @@ that it belongs to under `span`:
 ```json
 {"timestamp":"2026-12-17T18:08:16.739262Z","level":"INFO","message":"finished processing request","status":201,"latency_ms":12.285,"target":"shelter::server","span":{"method":"POST","source":"192.0.2.10","uri":"/api/v1/namespaces","version":"HTTP/1.1","name":"request"}}
 ```
+
+Under systemd, standard error goes to the journal, and shelter gives each
+entry the priority of its event: `err`, `warning` and `info` for the levels
+`error`, `warn` and `info`, and `debug` for `debug` and `trace`. The journal
+keeps the time and the priority of an entry itself, so a line of text has
+neither a time nor a level there:
+
+```
+request{method=POST uri=/api/v1/namespaces version=HTTP/1.1 source=192.0.2.10}: shelter::server: finished processing request status=201 latency_ms=12.285
+```
+
+`journalctl` selects by the priority, such as the warnings and errors since
+the host started:
+
+```sh
+journalctl -u shelter -b -p warning
+```
+
+An event of several lines, such as an error in the syntax of the
+configuration, is an entry for each line, all with its priority. In the
+JSON format, the message of an entry is the whole object as above, with its
+`timestamp` and `level`.
 
 - Each request is logged once its answer begins, at `info`, with its
   `status` and `latency_ms`. An answer with a status of 500 or above is

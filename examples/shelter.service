@@ -14,7 +14,8 @@ RestartSec=5s
 TimeoutStopSec=45s
 LimitNOFILE=65536
 
-# The log goes to the journal as lines for people to read. For a log
+# The log goes to the journal as lines for people to read, each with the
+# priority of its event (journalctl -u shelter -p warning). For a log
 # pipeline, a drop-in (systemctl edit shelter) can have it written as a JSON
 # object on a line of its own for each event:
 #

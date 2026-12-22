@@ -1225,6 +1225,13 @@ relative path in the file is taken from the file's directory.
   variable sets the level, which is `info` by default, and can filter by
   module. A request is logged when its response starts, with its `status`
   and the `latency_ms` until then.
+- Where standard error is the stream that systemd names in
+  `JOURNAL_STREAM`, by its device and inode, each line of the log starts
+  with the priority of its event as `<N>`, which the journal takes off it,
+  so that `journalctl -p` selects by it. The journal keeps the time and the
+  priority itself, so a line of text has no time and no level there. A JSON
+  object keeps both: a pipeline that reads the journal gets the same object
+  as from anywhere else.
 - `shelter config-check` runs the checks of a start that depend on nothing
   but the configuration and the files it names, the principals file
   included, and gives the same errors through the same log, with exit code

@@ -305,13 +305,17 @@ after `config-check`:
   JSON object on a line of its own for each event. Default: `text`, or the
   value of `SHELTER_LOG_FORMAT` in the environment. The configuration file
   can't set it, because the log starts before the file is read, to report
-  what is wrong in it.
+  what is wrong in it. In the journal, a line of text has no time and no
+  level of its own ([Logs](monitoring.md#logs)).
 - `--version` and `--help`.
 
 `RUST_LOG` in the environment sets which events are logged: `info` and
 above by default. `RUST_LOG=debug` logs more, and
 `RUST_LOG=info,shelter::server=warn` leaves out the line that each request
-logs ([Logs](monitoring.md#logs)).
+logs ([Logs](monitoring.md#logs)). systemd sets `JOURNAL_STREAM` for a
+service whose output goes to the journal, and when shelter's standard
+error is the stream that it names, shelter writes its log for the journal,
+each line with the priority of its event. It isn't meant to be set by hand.
 
 shelter exits with 0 after a stop that it was told to make and after a
 check that found nothing wrong, with 1 after an error, which it logs, and

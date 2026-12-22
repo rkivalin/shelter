@@ -259,6 +259,10 @@
       "default": "info",
       "help": "Which events are logged: a level, such as `debug`, or a level for each module, as in `info,shelter::server=warn`",
       "name": "RUST_LOG"
+    },
+    {
+      "help": "Set by systemd to the stream that takes the output of a service to the journal. When standard error is that stream, shelter gives each line of its log the priority of its event, and a line of text has no time and no level of its own",
+      "name": "JOURNAL_STREAM"
     }
   ],
   "format": 2,

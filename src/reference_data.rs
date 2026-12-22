@@ -20,6 +20,12 @@ pub fn reference() -> Reference {
          as in `info,shelter::server=warn`",
     )
     .default("info");
+    let journal = Variable::new(
+        "JOURNAL_STREAM",
+        "Set by systemd to the stream that takes the output of a service to the journal. \
+         When standard error is that stream, shelter gives each line of its log the \
+         priority of its event, and a line of text has no time and no level of its own",
+    );
     let metrics = FAMILIES.iter().map(|family| {
         let metric = match family.kind {
             Kind::Counter => Metric::counter(family.name, family.help),
@@ -30,7 +36,7 @@ pub fn reference() -> Reference {
     });
     Reference::new("shelter")
         .configuration(config::schema().into())
-        .environment([log])
+        .environment([log, journal])
         .metrics(metrics)
         .guide(Part::Configuration, "configuration.md")
         .guide(Part::CommandLine, COMMAND_LINE)

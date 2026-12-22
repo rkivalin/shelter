@@ -262,9 +262,9 @@ systemd credentials, so that they can stay readable by root alone. A
 started shelter logs:
 
 ```
-INFO shelter::db: connected to PostgreSQL version="18.1"
-INFO shelter::db: the database schema is up to date schema=8
-INFO shelter::server: listening address=127.0.0.1:5000
+shelter::db: connected to PostgreSQL version="18.1"
+shelter::db: the database schema is up to date schema=8
+shelter::server: listening address=127.0.0.1:5000
 ```
 
 and `curl http://127.0.0.1:5000/healthz` answers `ok`. What goes wrong
