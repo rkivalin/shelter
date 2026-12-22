@@ -1,10 +1,10 @@
 //! `shelter config-check`, run as a command. These tests don't need the dev
 //! stack: `cargo test --test it config_check` runs them without it.
 
-use std::fs::{self, File};
+use std::fs::{self, File, Permissions};
 use std::io::ErrorKind;
 use std::net::TcpListener;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -103,10 +103,7 @@ fn error(output: &Output) -> String {
         "a start refuses this, so `Server::check` has to as well: {log}"
     );
     assert!(output.stdout.is_empty());
-    let lines: Vec<Value> = log
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
+    let lines = lines(output);
     let [line] = lines.as_slice() else {
         panic!("expected one line: {log}");
     };
@@ -352,15 +349,138 @@ fn refuses_managed_principals_that_a_start_refuses() {
     assert_refused_as_by_a_start(&dir, expected);
 }
 
-#[test]
-fn warns_of_a_parameter_of_the_database_url_that_is_ignored() {
-    let dir = dir(CONFIG);
-    let url = DATABASE_URL.replace("sslmode", "sslmod");
-    fs::write(dir.path().join("database-url"), url).unwrap();
-    let output = config_check(dir.path());
+/// The lines of the JSON log of `output`.
+#[track_caller]
+fn lines(output: &Output) -> Vec<Value> {
+    str::from_utf8(&output.stderr)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// Runs shelter with `args`, `level` as its `RUST_LOG` and the configuration
+/// in `dir`, and asserts that its log has none of `secrets` in it.
+#[track_caller]
+fn run_without_logging(dir: &Path, args: &[&str], level: &str, secrets: &[&str]) -> Output {
+    let output = shelter(args)
+        .args(["--log-format", "json", "--config"])
+        .arg(dir.join("config.toml"))
+        .env("RUST_LOG", level)
+        .env("HOME", dir)
+        .env_remove("PGPASSFILE")
+        .output()
+        .unwrap();
     let log = str::from_utf8(&output.stderr).unwrap();
-    assert_eq!(output.status.code(), Some(0), "{log}");
-    let line: Value = serde_json::from_str(log).expect("a check should log the warning");
-    assert_eq!(line["level"], "WARN");
-    assert_eq!(line["key"], "sslmod");
+    for secret in secrets {
+        assert!(!log.contains(secret), "{secret} is from a URL: {log}");
+    }
+    output
+}
+
+#[test]
+fn warns_of_unknown_parameters_of_a_database_url_without_naming_them() {
+    let dir = dir(&every_file());
+    for (name, parameters) in [
+        ("database-url", "passwrd=primary-value"),
+        (
+            "database-url.fallback",
+            "sslpasword=fallback-value&sslkye=other-value",
+        ),
+    ] {
+        let url = format!("{DATABASE_URL}&{parameters}");
+        fs::write(dir.path().join(name), url).unwrap();
+    }
+    let run = |args: &[&str], level: &str| {
+        let secrets = [
+            "passwrd",
+            "primary-value",
+            "sslpasword",
+            "fallback-value",
+            "sslkye",
+            "other-value",
+        ];
+        run_without_logging(dir.path(), args, level, &secrets)
+    };
+
+    let check = run(&["config-check"], "info");
+    assert_eq!(check.status.code(), Some(0));
+    let start = run(&[], "info");
+    for output in [&check, &start] {
+        let lines = lines(output);
+        let warnings: Vec<_> = lines
+            .iter()
+            .filter(|line| line["level"] == "WARN")
+            .map(|line| line["message"].as_str().unwrap())
+            .filter(|message| message.contains("unknown"))
+            .collect();
+        assert_eq!(
+            warnings,
+            [
+                "the database URL has an unknown parameter, which is ignored",
+                "the URL of the fallback database has 2 unknown parameters, which are ignored",
+            ],
+            "{lines:?}"
+        );
+    }
+    assert_eq!(lines(&check).len(), 2);
+
+    run(&["config-check"], "trace");
+    assert_silent_success(&run(&["config-check"], "error"));
+}
+
+/// The rest of such a password is the name of a parameter to a parser of
+/// URLs.
+#[test]
+fn keeps_a_password_that_is_not_percent_encoded_out_of_the_log() {
+    for url in [
+        "postgres://127.0.0.1:1/shelter?user=shelter&password=ab&mainpassword123",
+        "postgres://shelter:12?mainpassword123@127.0.0.1:1/shelter",
+    ] {
+        let dir = dir(CONFIG);
+        fs::write(dir.path().join("database-url"), url).unwrap();
+        for level in ["info", "trace"] {
+            let args = ["config-check"];
+            let output = run_without_logging(dir.path(), &args, level, &["mainpassword"]);
+            assert_eq!(output.status.code(), Some(0));
+            let warned = lines(&output).iter().any(|line| {
+                line["message"] == "the database URL has an unknown parameter, which is ignored"
+            });
+            assert!(warned, "{url}: {output:?}");
+        }
+    }
+}
+
+#[test]
+fn logs_what_sqlx_says_of_a_password_file() {
+    let dir = dir(CONFIG);
+    let url = DATABASE_URL.replace(":db-secret", "") + "&passwrd=example-value";
+    fs::write(dir.path().join("database-url"), url).unwrap();
+    let passwords = dir.path().join("pgpass");
+    fs::write(&passwords, "malformed\n").unwrap();
+    fs::set_permissions(&passwords, Permissions::from_mode(0o600)).unwrap();
+    let check = |level: &str| {
+        shelter(&["config-check", "--log-format", "json", "--config"])
+            .arg(dir.path().join("config.toml"))
+            .env("PGPASSFILE", &passwords)
+            .env("HOME", dir.path())
+            .env("RUST_LOG", level)
+            .output()
+            .unwrap()
+    };
+
+    let output = check("info");
+    assert_eq!(output.status.code(), Some(0));
+    let lines = lines(&output);
+    let [sqlx, shelter] = lines.as_slice() else {
+        panic!("expected a warning of sqlx and one of shelter: {lines:?}");
+    };
+    assert_eq!(sqlx["level"], "WARN");
+    assert_eq!(sqlx["target"], "sqlx_postgres::options::pgpass");
+    assert_eq!(
+        shelter["message"],
+        "the database URL has an unknown parameter, which is ignored"
+    );
+
+    assert_silent_success(&check("error"));
 }

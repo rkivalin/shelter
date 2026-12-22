@@ -161,9 +161,13 @@ Without it, the history keeps them for good. Set it longer than
 Required. A file that holds the URL of the PostgreSQL database, as in
 `postgres://shelter:password@db.example.com/shelter`. `sslmode` and
 `sslrootcert` in its query set up TLS ([Preparing the
-database](install.md#preparing-the-database)). shelter needs PostgreSQL 15
-or later and a role that owns the database, keeps up to 10 connections to
-it, and creates and migrates its tables when it starts.
+database](install.md#preparing-the-database)). An unknown parameter there
+is ignored. A start warns that the URL has one, and names neither the
+parameter nor its value, since either can be part of a secret: a `&` or a
+`?` that isn't percent-encoded in a password can make a parameter of what
+follows it. shelter needs PostgreSQL 15 or later and a role that owns the
+database, keeps up to 10 connections to it, and creates and migrates its
+tables when it starts.
 
 ### `database.fallback_url_file`
 
@@ -330,9 +334,8 @@ sudo shelter config-check
 reads the configuration as a start does and exits, without listening,
 connecting to anything or writing anything. It exits with 0 if a start
 would take the configuration, and prints nothing then but the warnings
-that a start would log, such as one of a parameter in the URL of the
-database that it ignores. Else it logs the error that a start would, and
-exits with 1:
+that a start would log, such as one of an unknown parameter in the URL of
+a database. Else it logs the error that a start would, and exits with 1:
 
 ```
 ERROR shelter: reading /etc/shelter/secret: No such file or directory (os error 2)

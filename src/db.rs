@@ -2,7 +2,7 @@
 //! fall back to while it doesn't answer.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{fmt, io};
 
@@ -11,7 +11,9 @@ use sqlx::migrate::{Migrate, MigrateError, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{ConnectOptions, Connection, PgConnection, PgExecutor, PgPool};
 use tokio::time::{sleep, timeout};
-use tracing::{info, warn};
+use tracing::level_filters::LevelFilter;
+use tracing::subscriber::{Interest, with_default};
+use tracing::{Dispatch, Event, Metadata, Subscriber, dispatcher, info, span, warn};
 
 use crate::config::{Database, Secret};
 
@@ -49,6 +51,10 @@ const CONNECTION_LIFETIME: Duration = Duration::from_secs(5 * 60);
 
 /// The table that sqlx keeps the applied migrations in.
 const MIGRATIONS: &str = "_sqlx_migrations";
+
+/// The target of what sqlx logs about a parameter of a URL that it doesn't
+/// know, with its name and its value.
+const URL_PARSER: &str = "sqlx_postgres::options::parse";
 
 /// What PostgreSQL answers a write with in a read-only transaction.
 const READ_ONLY_SQL_TRANSACTION: &str = "25006";
@@ -245,14 +251,103 @@ pub fn check(database: &Database) -> Result<()> {
 /// The options that the URL of the primary and the one of the fallback, if
 /// there is one, stand for.
 fn both_options(database: &Database) -> Result<(PgConnectOptions, Option<PgConnectOptions>)> {
-    let primary = options(&database.url).context("reading the database URL")?;
-    let fallback = database.fallback_url.as_ref().map(options).transpose();
-    let fallback = fallback.context("reading the URL of the fallback database")?;
-    Ok((primary, fallback))
+    let primary = options(&database.url, "the database URL")?;
+    let fallback = database.fallback_url.as_ref();
+    let fallback = fallback.map(|url| options(url, "the URL of the fallback database"));
+    Ok((primary, fallback.transpose()?))
 }
 
-fn options(url: &Secret) -> Result<PgConnectOptions> {
-    Ok(url.expose().parse()?)
+/// The options that `url` stands for. `name` is what the log calls it.
+fn options(url: &Secret, name: &str) -> Result<PgConnectOptions> {
+    let (options, unknown) = parse(url.expose());
+    match unknown {
+        0 => {}
+        1 => warn!("{name} has an unknown parameter, which is ignored"),
+        _ => warn!("{name} has {unknown} unknown parameters, which are ignored"),
+    }
+    options.with_context(|| format!("reading {name}"))
+}
+
+/// Parses `url`, and also returns how many of its parameters sqlx doesn't
+/// know. What sqlx logs about those has their names and values. Either may
+/// be part of a secret, the name where a password in the URL isn't
+/// percent-encoded, so none of it gets to the log.
+fn parse(url: &str) -> (sqlx::Result<PgConnectOptions>, usize) {
+    let unknown = Arc::new(AtomicUsize::new(0));
+    let log = ParserLog {
+        unknown: unknown.clone(),
+        log: dispatcher::get_default(Dispatch::clone),
+    };
+    let options = with_default(log, || url.parse());
+    (options, unknown.load(Ordering::Relaxed))
+}
+
+/// Takes the events of sqlx's [`URL_PARSER`] out of the log and counts them
+/// in `unknown`. Everything else goes on to `log`.
+struct ParserLog {
+    unknown: Arc<AtomicUsize>,
+    log: Dispatch,
+}
+
+fn of_url_parser(metadata: &Metadata<'_>) -> bool {
+    metadata.target() == URL_PARSER
+}
+
+/// tracing caches for the whole process what the subscribers answer about
+/// their interest and their level, also once they are gone, so the answers
+/// here are those of `log` wherever they can be.
+impl Subscriber for ParserLog {
+    fn register_callsite(&self, metadata: &'static Metadata<'static>) -> Interest {
+        if of_url_parser(metadata) {
+            Interest::always()
+        } else {
+            self.log.register_callsite(metadata)
+        }
+    }
+
+    fn max_level_hint(&self) -> Option<LevelFilter> {
+        Some(LevelFilter::current().max(LevelFilter::WARN))
+    }
+
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        of_url_parser(metadata) || self.log.enabled(metadata)
+    }
+
+    fn event(&self, event: &Event<'_>) {
+        if of_url_parser(event.metadata()) {
+            self.unknown.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.log.event(event);
+        }
+    }
+
+    fn new_span(&self, span: &span::Attributes<'_>) -> span::Id {
+        self.log.new_span(span)
+    }
+
+    fn record(&self, span: &span::Id, values: &span::Record<'_>) {
+        self.log.record(span, values);
+    }
+
+    fn record_follows_from(&self, span: &span::Id, follows: &span::Id) {
+        self.log.record_follows_from(span, follows);
+    }
+
+    fn enter(&self, span: &span::Id) {
+        self.log.enter(span);
+    }
+
+    fn exit(&self, span: &span::Id) {
+        self.log.exit(span);
+    }
+
+    fn clone_span(&self, span: &span::Id) -> span::Id {
+        self.log.clone_span(span)
+    }
+
+    fn try_close(&self, span: span::Id) -> bool {
+        self.log.try_close(span)
+    }
 }
 
 fn pool(options: PgConnectOptions) -> PgPool {
@@ -442,6 +537,22 @@ mod tests {
              shelter needs PostgreSQL 15 or later"
         );
         supported("9.6.24", 90624).unwrap_err();
+    }
+
+    #[test]
+    fn counts_the_unknown_parameters_of_a_url_without_a_subscriber() {
+        let url = "postgres://shelter:secret@db.example.com/shelter\
+                   ?passwrd=example-value&sslmode=disable&sslpasword=example-value";
+        url.parse::<PgConnectOptions>().unwrap();
+        for _ in 0..2 {
+            let (options, unknown) = parse(url);
+            assert_eq!(options.unwrap().get_host(), "db.example.com");
+            assert_eq!(
+                unknown, 2,
+                "`ParserLog` takes the events of {URL_PARSER}, also after a parse without it, \
+                 when tracing has cached that nothing does"
+            );
+        }
     }
 
     #[test]
