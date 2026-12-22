@@ -10,7 +10,7 @@ version_schema: none
 release: 1
 section: admin
 priority: optional
-maintainer: Roman Kivalin <roman@shl.dev>
+maintainer: Roman Kivalin <roman@kivalin.dev>
 description: Self-hosted OCI container registry on S3-compatible storage and PostgreSQL
 homepage: https://github.com/rkivalin/shelter
 license: MIT
@@ -41,7 +41,7 @@ contents:
       mode: 0644
 
 archlinux:
-  packager: Roman Kivalin <roman@shl.dev>
+  packager: Roman Kivalin <roman@kivalin.dev>
 
 overrides:
   deb:
