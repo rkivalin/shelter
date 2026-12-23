@@ -1,7 +1,8 @@
 // The grants of a namespace or of a principal, for the pages that list them
 // and the dialog that adds and edits one.
 
-import { given } from './permissions.js';
+import { given, lost } from './permissions.js';
+import { named, type Phrase } from './phrase.js';
 import type { Grant, HeldGrant, Permission, Principal } from './types.js';
 
 /** A grant as it is stored, with both of its sides. */
@@ -102,4 +103,34 @@ export function endsAdmin(
 	return (
 		!viewer.admin && grant.principal.id === viewer.id && !given(grant.permissions).includes('admin')
 	);
+}
+
+/**
+ * What follows when `viewer` removes `grant`, for the question that asks before
+ * it. `admin` tells whether the principal of the grant is a global admin.
+ */
+export function afterRemoving(
+	{ principal: { id, name }, namespace, permissions }: StoredGrant,
+	admin: boolean,
+	viewer: Pick<Principal, 'id' | 'admin'>
+): Phrase {
+	const verbs = lost(permissions, namespace.visibility);
+	if (id === viewer.id && viewer.admin) {
+		return ['As a global admin you may do everything here without it.'];
+	}
+	if (admin) {
+		return ['As a global admin, ', named(name), ' may do everything here without it.'];
+	}
+	if (verbs === null) {
+		return [named(name), ' may still pull here, as anyone may. You can give the grant back.'];
+	}
+	if (id === viewer.id) {
+		return [
+			`You may no longer ${verbs} here, and an admin of the namespace has to give the grant back.`
+		];
+	}
+	return [
+		named(name),
+		` may no longer ${verbs} here. A client that is logged in learns of it within 5 minutes. You can give the grant back.`
+	];
 }

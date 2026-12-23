@@ -1,13 +1,12 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { api } from '#lib/api.js';
-	import { ask } from '#lib/ask.js';
 	import GrantDialog from '#lib/components/GrantDialog.svelte';
 	import Words from '#lib/components/Words.svelte';
 	import { dialogs, type Next } from '#lib/dialogs.svelte.js';
 	import { endsAdmin, withGrant, withoutGrant, type StoredGrant } from '#lib/grants.js';
-	import { ALLOWS, given, lost } from '#lib/permissions.js';
-	import { named, namespaceNamed, type Phrase } from '#lib/phrase.js';
+	import { ALLOWS, given } from '#lib/permissions.js';
+	import { named } from '#lib/phrase.js';
+	import { askToRemove } from '#lib/remove-grant.js';
 	import { principalPath } from '#lib/sections.js';
 	import type { Grant, Namespace, Principal } from '#lib/types.js';
 
@@ -22,8 +21,6 @@
 		principals: Principal[];
 		viewer: Principal;
 	} = $props();
-
-	let base = $derived(`/api/v1/namespaces/${namespace.id}/grants`);
 
 	// The editor owns the grants from here on, and its page makes a new one
 	// for another namespace.
@@ -51,48 +48,17 @@
 		dialogs.open(GrantDialog, { namespace, principal, permissions, viewer, onstored }, button);
 	}
 
-	function afterRemoving(grant: Grant): Phrase {
-		const { id, name } = grant.principal;
-		const admin = principals.some((principal) => principal.id === id && principal.admin);
-		const verbs = lost(grant.permissions, namespace.visibility);
-		if (id === viewer.id && viewer.admin) {
-			return ['As a global admin you may do everything here without it.'];
-		}
-		if (admin) {
-			return ['As a global admin, ', named(name), ' may do everything here without it.'];
-		}
-		if (verbs === null) {
-			return [named(name), ' may still pull here, as anyone may. You can give the grant back.'];
-		}
-		if (id === viewer.id) {
-			return [
-				`You may no longer ${verbs} here, and an admin of the namespace has to give the grant back.`
-			];
-		}
-		return [
-			named(name),
-			` may no longer ${verbs} here. A client that is logged in learns of it within 5 minutes. You can give the grant back.`
-		];
-	}
-
 	function askRemove(button: HTMLButtonElement, grant: Grant) {
-		const { id, name } = grant.principal;
-		const where = namespaceNamed(namespace.prefix);
-		ask(button, {
-			title:
-				id === viewer.id
-					? ['Remove your own grant in ', where, '?']
-					: ['Remove the grant of ', named(name), ' in ', where, '?'],
-			text: [afterRemoving(grant)],
-			action: 'Remove grant',
-			async run() {
-				await api(fetch, `${base}/${id}`, { method: 'DELETE' });
-				const said: Phrase = ['Removed the grant of ', named(name), ' in ', where];
+		const { id } = grant.principal;
+		askToRemove(button, {
+			grant: { ...grant, namespace },
+			admin: principals.some((principal) => principal.id === id && principal.admin),
+			viewer,
+			onremoved() {
 				if (id === viewer.id && !viewer.admin) {
-					return { said, path: '/namespaces', replace: true };
+					return { path: '/namespaces', replace: true };
 				}
 				saved = saved.filter((each) => each.principal.id !== id);
-				return { said };
 			}
 		});
 	}
@@ -195,33 +161,7 @@
 		width: 9.5rem;
 	}
 
-	.change {
-		padding-right: 0;
-	}
-
-	.buttons {
-		display: flex;
-		justify-content: flex-end;
-		gap: 0.4rem;
-	}
-
-	.buttons .button {
-		padding: 0.2rem 0.7rem;
-		font-size: 0.93rem;
-	}
-
 	.hint {
 		max-width: 46rem;
-	}
-
-	@media (max-width: 640px) {
-		td.change {
-			padding-top: 0.5rem;
-		}
-
-		.buttons {
-			justify-content: flex-start;
-			gap: 0.5rem;
-		}
 	}
 </style>

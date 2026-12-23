@@ -356,6 +356,22 @@ legend {
 	white-space: nowrap;
 }
 
+/* The last cell of a row, with the buttons that change what the row shows. */
+.table .change {
+	padding-right: 0;
+}
+
+.change .buttons {
+	display: flex;
+	justify-content: flex-end;
+	gap: 0.4rem;
+}
+
+.change .button {
+	padding: 0.2rem 0.7rem;
+	font-size: 0.93rem;
+}
+
 .scroll {
 	overflow-x: auto;
 }
@@ -539,6 +555,15 @@ details > summary {
 
 	.blocks td.none {
 		display: none;
+	}
+
+	.blocks td.change {
+		padding-top: 0.5rem;
+	}
+
+	.change .buttons {
+		justify-content: flex-start;
+		gap: 0.5rem;
 	}
 }
 

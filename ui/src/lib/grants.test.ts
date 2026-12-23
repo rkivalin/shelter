@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	afterRemoving,
 	endsAdmin,
 	chosenOf,
 	missing,
@@ -8,7 +9,7 @@ import {
 	withGrant,
 	withoutGrant
 } from './grants.js';
-import type { Grant, Permission, Principal } from './types.js';
+import type { Grant, Permission, Principal, Visibility } from './types.js';
 
 function principal(id: number, name: string, more: Partial<Principal> = {}): Principal {
 	return {
@@ -130,5 +131,44 @@ describe('endsAdmin', () => {
 
 	it('leaves a global admin what it may do', () => {
 		expect(endsAdmin({ id: 1, admin: true }, grant(1, 'root', 'pull'))).toBe(false);
+	});
+});
+
+describe('afterRemoving', () => {
+	const lead = { id: 1, admin: false };
+	const root = { id: 9, admin: true };
+
+	const words = (
+		held: Grant,
+		viewer: { id: number; admin: boolean },
+		{ admin = false, visibility = 'private' as Visibility } = {}
+	) =>
+		afterRemoving({ ...held, namespace: { id: 3, prefix: 'team/', visibility } }, admin, viewer)
+			.map((part) => (typeof part === 'string' ? part : part.name))
+			.join('');
+
+	it('says what the principal may no longer do, and that it can have the grant back', () => {
+		expect(words(grant(2, 'ci', 'push'), lead)).toBe(
+			'ci may no longer pull or push here. A client that is logged in learns of it within 5 minutes. You can give the grant back.'
+		);
+		expect(words(grant(2, 'ci', 'push'), root)).toMatch(/^ci may no longer pull or push here/);
+	});
+
+	it('says that a viewer can not give itself the grant back', () => {
+		expect(words(grant(1, 'lead', 'admin'), lead)).toBe(
+			'You may no longer pull, push, delete or administer here, and an admin of the namespace has to give the grant back.'
+		);
+	});
+
+	it('says who loses nothing', () => {
+		expect(words(grant(2, 'ci', 'pull'), lead, { visibility: 'public' })).toMatch(
+			/^ci may still pull here, as anyone may/
+		);
+		expect(words(grant(2, 'bot', 'push'), lead, { admin: true })).toBe(
+			'As a global admin, bot may do everything here without it.'
+		);
+		expect(words(grant(9, 'root', 'push'), root, { admin: true })).toBe(
+			'As a global admin you may do everything here without it.'
+		);
 	});
 });
