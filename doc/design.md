@@ -1155,6 +1155,13 @@ what it can't ask the API: a count that isn't a number, or is one that the
 API can't read. A list without a rule isn't reviewed either, and the page
 says so as soon as the last rule is gone.
 
+Leaving a page with rules that aren't saved asks the same question as a
+form that was filled in, "Leave without saving?": a link, Back and Forward,
+and signing out ask, and go on once the changes are discarded. When the tab
+is closed or reloaded, the browser asks in its own words. An action of a
+dialog that leads to another page, such as deleting the namespace, doesn't
+ask.
+
 What an action changed shows in one status line, under the header of every
 page: "Removed the grant of deploy in team/". It is announced to a screen
 reader, its place is always kept free, so that nothing on the page moves,

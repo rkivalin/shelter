@@ -9,6 +9,7 @@
 	import { OWN_TOKENS, currentLink, principalPath, sectionsFor } from '#lib/sections.js';
 	import { status } from '#lib/status.svelte.js';
 	import type { Principal } from '#lib/types.js';
+	import { unsaved } from '#lib/unsaved.js';
 
 	interface Props {
 		viewer: Principal | null;
@@ -53,6 +54,9 @@
 	}
 
 	async function signOut() {
+		if (!(await unsaved.mayLeave())) {
+			return;
+		}
 		failed = null;
 		status.clear();
 		try {

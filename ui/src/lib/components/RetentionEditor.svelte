@@ -105,11 +105,15 @@
 		(firstField(index) ?? adder)?.focus();
 	}
 
-	async function discard(button: HTMLButtonElement) {
-		const place = placeOf(button);
+	function reset() {
 		draft = draftOf(stored);
 		errors = {};
 		failed = null;
+	}
+
+	async function discard(button: HTMLButtonElement) {
+		const place = placeOf(button);
+		reset();
 		await focusPlace(place);
 		status.say(['Discarded the changes to the rules']);
 	}
@@ -368,7 +372,9 @@
 			failed={failed?.saving ? failed.err : null}
 			looking={looking !== null}
 			action="Review and save"
+			text="The changes to the retention rules aren't saved."
 			ondiscard={discard}
+			onleave={reset}
 		/>
 	{/if}
 </form>

@@ -1,13 +1,20 @@
 <script lang="ts">
+	import { tick } from 'svelte';
+	import { beforeNavigate, goto, type BeforeNavigate } from '$app/navigation';
+	import Leave from '#lib/components/Leave.svelte';
 	import Looking from '#lib/components/Looking.svelte';
 	import Problem from '#lib/components/Problem.svelte';
+	import { dialogs } from '#lib/dialogs.svelte.js';
+	import { unsaved } from '#lib/unsaved.js';
 
 	let {
 		wrong,
 		failed,
 		looking,
 		action,
-		ondiscard
+		text,
+		ondiscard,
+		onleave
 	}: {
 		/** How many fields are to correct. */
 		wrong: number;
@@ -17,12 +24,72 @@
 		looking: boolean;
 		/** The name of the action that saves, on the button that submits the form that this is in. */
 		action: string;
+		/** What leaving the page loses, in a sentence, for the question that asks before it. */
+		text: string;
 		/** Discards the changes, for the press of `button`. */
 		ondiscard: (button: HTMLButtonElement) => void;
+		/** Discards the changes before the page is left. This has to go with them. */
+		onleave: () => void;
 	} = $props();
 
 	let bar: HTMLElement;
 	let height = $state(0);
+
+	let answer: ((leaves: boolean) => void) | null = null;
+
+	async function stay() {
+		answer?.(false);
+		answer = null;
+		await dialogs.close();
+	}
+
+	async function leave() {
+		await dialogs.close();
+		onleave();
+		await tick();
+		answer?.(true);
+		answer = null;
+	}
+
+	function ask(): Promise<boolean> {
+		return new Promise((resolve) => {
+			answer = resolve;
+			const at = document.activeElement as HTMLElement;
+			dialogs.open(Leave, { text, onstay: stay, onleave: leave }, at);
+		});
+	}
+
+	$effect(() => unsaved.register(ask));
+
+	async function askThenGo(navigation: BeforeNavigate) {
+		if (!(await ask()) || navigation.to === null) {
+			return;
+		}
+		if (navigation.type === 'popstate') {
+			history.go(navigation.delta);
+		} else if (navigation.willUnload) {
+			location.href = navigation.to.url.href;
+		} else {
+			await goto(navigation.to.url);
+		}
+	}
+
+	// The action of a dialog that leads to another page, such as one that
+	// deletes what the changes are to, isn't asked about.
+	beforeNavigate((navigation) => {
+		if (navigation.type === 'leave') {
+			navigation.cancel();
+		} else if (answer !== null) {
+			navigation.cancel();
+			stay();
+		} else if (
+			dialogs.opened === null &&
+			(navigation.willUnload || navigation.to?.url.pathname !== navigation.from?.url.pathname)
+		) {
+			navigation.cancel();
+			askThenGo(navigation);
+		}
+	});
 
 	// The page can scroll as far as the bar is high, so that nothing stays
 	// under it, and the control that has the focus comes out from under it.
