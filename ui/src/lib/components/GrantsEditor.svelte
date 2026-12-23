@@ -42,13 +42,13 @@
 	function add(button: HTMLButtonElement) {
 		dialogs.open(
 			GrantDialog,
-			{ namespace, principal: withoutGrant(principals, saved), onstored },
+			{ namespace, principal: withoutGrant(principals, saved), viewer, onstored },
 			button
 		);
 	}
 
 	function edit(button: HTMLButtonElement, { principal, permissions }: Grant) {
-		dialogs.open(GrantDialog, { namespace, principal, permissions, onstored }, button);
+		dialogs.open(GrantDialog, { namespace, principal, permissions, viewer, onstored }, button);
 	}
 
 	function afterRemoving(grant: Grant): Phrase {

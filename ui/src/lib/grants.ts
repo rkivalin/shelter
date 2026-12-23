@@ -95,7 +95,10 @@ export function withGrant(grants: readonly Grant[], grant: Grant): Grant[] {
 }
 
 /** Whether `viewer`, who may set `grant`, administers its namespace no more once it is set. */
-export function endsAdmin(viewer: Pick<Principal, 'id' | 'admin'>, grant: Grant): boolean {
+export function endsAdmin(
+	viewer: Pick<Principal, 'id' | 'admin'>,
+	grant: { principal: Pick<Principal, 'id'>; permissions: readonly Permission[] }
+): boolean {
 	return (
 		!viewer.admin && grant.principal.id === viewer.id && !given(grant.permissions).includes('admin')
 	);
