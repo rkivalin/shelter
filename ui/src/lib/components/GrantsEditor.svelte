@@ -29,6 +29,8 @@
 	// for another namespace.
 	let saved = $state.raw(untrack(() => grants));
 
+	let disabled = $derived(new Set(principals.filter((each) => each.disabled).map(({ id }) => id)));
+
 	// Who is no admin of the namespace any more may not see its grants.
 	function onstored(grant: StoredGrant): Next | undefined {
 		if (endsAdmin(viewer, grant)) {
@@ -125,6 +127,7 @@
 					<td class="who">
 						<a href={principalPath(id)}><Words phrase={[named(name)]} /></a>
 						<span class="chip">{kind}</span>
+						{#if disabled.has(id)}<span class="chip">disabled</span>{/if}
 						{#if id === viewer.id}<span class="chip">you</span>{/if}
 					</td>
 					<td>
