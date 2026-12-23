@@ -1078,7 +1078,8 @@ see a tab gets the error page at its address, with what the API answers.
 
 Pages:
 
-- **Repositories:** the repositories the viewer can pull, with search. A
+- **Repositories:** the repositories the viewer can pull, with search, and
+  with the namespace, the visibility and the last push of each. A
   repository page lists its tags, newest first or by name, with their kind
   (image, index, chart, other artifact), digest, size, platforms and
   referrers (signatures, SBOMs), and a pull command to copy. The list and
@@ -1147,10 +1148,10 @@ are searched as one types, and the search is in the address, in `search`, as
 the kind of the principals is in `kind`: a link and a reload keep it, and
 Back leads to the page before the search and not through what was typed.
 
-On a narrow screen the namespaces, the repositories of one, the principals
-and the tokens aren't in columns: each is a block, with its name at the top
-and a label at every other value, so that nothing scrolls sideways and
-nothing is left out.
+On a narrow screen the namespaces, the repositories, the principals and the
+tokens aren't in columns: each is a block, with its name at the top and a
+label at every other value, so that nothing scrolls sideways and nothing is
+left out.
 
 A modal dialog asks before a namespace becomes public or private or is
 deleted, before a grant is removed, before a principal is disabled,

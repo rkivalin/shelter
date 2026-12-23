@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { api } from '#lib/api.js';
 	import More from '#lib/components/More.svelte';
+	import Name from '#lib/components/Name.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import { repositoriesPath } from '#lib/repositories.js';
 	import type { Repositories } from '#lib/types.js';
@@ -28,36 +29,44 @@
 	}
 </script>
 
+{#snippet prefix(name: string)}
+	<Name name={name || '(root)'} />
+{/snippet}
+
 <div class="scroll">
-	<table class={['table', { blocks: namespace !== undefined }]} bind:this={table}>
+	<table class="table blocks" bind:this={table}>
 		<thead>
 			<tr>
 				<th>Name</th>
-				{#if namespace === undefined}<th class="wide">Namespace</th>{/if}
+				{#if namespace === undefined}
+					<th>Namespace</th>
+					<th>Visibility</th>
+				{/if}
 				<th>Last push</th>
 			</tr>
 		</thead>
 		<tbody>
 			{#each repositories as repository (repository.name)}
+				{@const { name, namespace_id, visibility } = repository}
 				<tr>
-					<td class="key">
-						<a class="name" href={`/repositories/${repository.name}`}>{repository.name}</a>
-						{#if namespace === undefined && repository.visibility === 'public'}<span class="chip">
-								public
-							</span>{/if}
+					<td class="key name">
+						<a href={`/repositories/${name}`}><Name {name} /></a>
 					</td>
 					{#if namespace === undefined}
-						<td class="wide mono muted">
-							{#if repository.namespace_id === null}
-								{repository.namespace || '(root)'}
+						<td class="prefix" data-label="Namespace">
+							{#if namespace_id === null}
+								<span class="mono">{@render prefix(repository.namespace)}</span>
 							{:else}
-								<a href={`/namespaces/${repository.namespace_id}`}>
-									{repository.namespace || '(root)'}
+								<a class="mono" href={`/namespaces/${namespace_id}`}>
+									{@render prefix(repository.namespace)}
 								</a>
 							{/if}
 						</td>
+						<td data-label="Visibility">
+							<span class="chip" class:strong={visibility === 'public'}>{visibility}</span>
+						</td>
 					{/if}
-					<td class="muted" data-label="Last push"><Time at={repository.last_push_at} /></td>
+					<td class="date muted" data-label="Last push"><Time at={repository.last_push_at} /></td>
 				</tr>
 			{/each}
 		</tbody>
@@ -72,9 +81,19 @@
 />
 
 <style>
+	/* A long name breaks between its parts, and inside one only where that alone is too long. */
 	.name {
+		min-width: 14rem;
 		font-weight: 500;
-		margin-right: 0.4rem;
 		overflow-wrap: anywhere;
+	}
+
+	.prefix {
+		min-width: 9rem;
+		overflow-wrap: anywhere;
+	}
+
+	.date {
+		white-space: nowrap;
 	}
 </style>
