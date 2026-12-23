@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError, api, isLocal, refusal, signInPath } from './api.js';
+import { ApiError, api, isLocal, read, refusal, signInPath } from './api.js';
 
 function answering(status: number, body: string | null, seen: Request[] = []): typeof fetch {
 	return async (input, init) => {
@@ -33,6 +33,36 @@ describe('api', () => {
 		await expect(failed).rejects.toMatchObject({ errors: [] });
 		const plain = api(answering(502, '<html>bad gateway</html>'), '/api/v1/x');
 		await expect(plain).rejects.toMatchObject({ status: 502 });
+	});
+
+	it('says in its own words that no answer came', async () => {
+		const offline: typeof fetch = async () => {
+			throw new TypeError('Failed to fetch');
+		};
+		const words = "The registry can't be reached. Try again.";
+		await expect(api(offline, '/api/v1/x')).rejects.toEqual(new ApiError(0, words));
+		const page = read(offline, '/api/v1/x', new URL('http://registry.example.com/'));
+		await expect(page).rejects.toMatchObject({ status: 503, body: { message: words } });
+		const given = AbortSignal.abort(new Error('given up'));
+		const aborted: typeof fetch = async (_, init) => init?.signal?.throwIfAborted() as never;
+		await expect(api(aborted, '/api/v1/x', { signal: given })).rejects.toThrow('given up');
+	});
+
+	it('says the same of an answer that breaks off', async () => {
+		const words = "The registry can't be reached. Try again.";
+		const broken: typeof fetch = async () =>
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						controller.enqueue(new TextEncoder().encode('{"events":['));
+						controller.error(new TypeError('network error'));
+					}
+				})
+			);
+		await expect(api(broken, '/api/v1/x')).rejects.toEqual(new ApiError(0, words));
+		await expect(api(answering(200, '{"events":['), '/api/v1/x')).rejects.toEqual(
+			new ApiError(0, words)
+		);
 	});
 
 	it('keeps what a failure says of each field', async () => {

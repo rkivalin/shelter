@@ -1140,6 +1140,8 @@ Pages:
     deleted once it has left the principals file.
 - A change that a read-only database refuses (§10.1) keeps what was typed,
   and the page says that the registry is read-only for now.
+- A request that gets no answer says that the registry can't be reached, on
+  the page or in the form that sent it.
 - **Activity** (signed in): what was pushed, deleted and changed, the most
   recent first, all of it or of one type (pushes, deletions by clients,
   deletions by retention, administrative changes), with search by the name
