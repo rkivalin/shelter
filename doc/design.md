@@ -1058,6 +1058,11 @@ The first press of Tab on a page shows a link under the header, "Skip to
 content", after which the next one goes to the first control of the page
 itself. The address stays as it was.
 
+Over its title, the page of a repository, a manifest, a namespace or a
+principal has links to the pages that it is under. A repository is under
+its namespace, which is no link for a viewer who may not open it. A viewer
+who may not list the principals has none over its own page.
+
 Pages:
 
 - **Repositories:** the repositories the viewer can pull, with search. A

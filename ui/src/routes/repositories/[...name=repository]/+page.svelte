@@ -3,7 +3,9 @@
 	import { api } from '#lib/api.js';
 	import Command from '#lib/components/Command.svelte';
 	import Copy from '#lib/components/Copy.svelte';
+	import Crumbs from '#lib/components/Crumbs.svelte';
 	import Time from '#lib/components/Time.svelte';
+	import { crumbsOf } from '#lib/crumbs.js';
 	import {
 		formatSize,
 		isUnknownPlatform,
@@ -53,7 +55,7 @@
 	<title>{repository.name} · shelter</title>
 </svelte:head>
 
-<div class="crumbs"><a href="/">Repositories</a></div>
+<Crumbs crumbs={crumbsOf(repository)} />
 <div class="title">
 	<h1>{repository.name}</h1>
 	{#if repository.visibility === 'public'}<span class="chip">public</span>{/if}

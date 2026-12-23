@@ -2,10 +2,12 @@
 	import { page } from '$app/state';
 	import { api } from '#lib/api.js';
 	import { ask } from '#lib/ask.js';
+	import Crumbs from '#lib/components/Crumbs.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import TokenList from '#lib/components/TokenList.svelte';
 	import { ALLOWS, given } from '#lib/permissions.js';
 	import { named } from '#lib/phrase.js';
+	import { PRINCIPALS } from '#lib/sections.js';
 	import type { Principal } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -90,7 +92,7 @@
 </svelte:head>
 
 {#if data.readsPrincipals}
-	<div class="crumbs"><a href="/principals">Principals</a></div>
+	<Crumbs crumbs={[PRINCIPALS]} />
 {/if}
 <div class="title">
 	<h1>{principal.name}</h1>

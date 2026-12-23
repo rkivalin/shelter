@@ -385,17 +385,6 @@ legend {
 	gap: 1rem;
 }
 
-.crumbs {
-	font-size: 0.9rem;
-	color: var(--muted);
-	margin-bottom: 0.35rem;
-	overflow-wrap: anywhere;
-}
-
-.crumbs a {
-	color: var(--muted);
-}
-
 .more {
 	margin-top: 1rem;
 }

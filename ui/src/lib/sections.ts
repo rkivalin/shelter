@@ -8,10 +8,10 @@ export interface Section {
 	href: string;
 }
 
-const REPOSITORIES: Section = { name: 'Repositories', href: '/' };
-const NAMESPACES: Section = { name: 'Namespaces', href: '/namespaces' };
-const PRINCIPALS: Section = { name: 'Principals', href: '/principals' };
-const ACTIVITY: Section = { name: 'Activity', href: '/activity' };
+export const REPOSITORIES: Section = { name: 'Repositories', href: '/' };
+export const NAMESPACES: Section = { name: 'Namespaces', href: '/namespaces' };
+export const PRINCIPALS: Section = { name: 'Principals', href: '/principals' };
+export const ACTIVITY: Section = { name: 'Activity', href: '/activity' };
 
 /** The path of the page with the viewer's own tokens. */
 export const OWN_TOKENS = '/tokens';

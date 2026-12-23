@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { api } from '#lib/api.js';
 	import { ask } from '#lib/ask.js';
+	import Crumbs from '#lib/components/Crumbs.svelte';
 	import GrantsEditor from '#lib/components/GrantsEditor.svelte';
 	import RetentionEditor from '#lib/components/RetentionEditor.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import { namespaceNamed } from '#lib/phrase.js';
+	import { NAMESPACES } from '#lib/sections.js';
 	import type { Namespace, Visibility } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -61,7 +63,7 @@
 	<title>{name} · Namespaces · shelter</title>
 </svelte:head>
 
-<div class="crumbs"><a href="/namespaces">Namespaces</a></div>
+<Crumbs crumbs={[NAMESPACES]} />
 <div class="title">
 	<h1 class="prefix">{name}</h1>
 	<span class="chip" class:strong={namespace.visibility === 'public'}>{namespace.visibility}</span>

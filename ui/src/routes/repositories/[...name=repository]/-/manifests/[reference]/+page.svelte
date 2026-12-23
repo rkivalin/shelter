@@ -2,8 +2,10 @@
 	import ChartConfig from '#lib/components/ChartConfig.svelte';
 	import Command from '#lib/components/Command.svelte';
 	import Copy from '#lib/components/Copy.svelte';
+	import Crumbs from '#lib/components/Crumbs.svelte';
 	import ImageConfig from '#lib/components/ImageConfig.svelte';
 	import Time from '#lib/components/Time.svelte';
+	import { crumbsOf } from '#lib/crumbs.js';
 	import { attestationOf } from '#lib/document.js';
 	import {
 		formatSize,
@@ -58,9 +60,7 @@
 	>
 </svelte:head>
 
-<div class="crumbs">
-	<a href="/">Repositories</a> / <a href={path}>{repository.name}</a>
-</div>
+<Crumbs crumbs={[...crumbsOf(repository), { name: repository.name, href: path }]} />
 <div class="title">
 	<h1>
 		{#if data.tag === null}
