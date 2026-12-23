@@ -34,6 +34,19 @@ export async function focusPlace({ button, heading }: Place): Promise<void> {
 	}
 }
 
+/**
+ * Puts the focus on the content of the page, where the next press of Tab
+ * goes to its first control. Once the focus leaves it, a click beside the
+ * controls doesn't bring it back.
+ */
+export function focusContent(options?: FocusOptions): void {
+	const main = document.querySelector('main');
+	if (main !== null) {
+		focusOn(main, options);
+		main.addEventListener('blur', () => main.removeAttribute('tabindex'), { once: true });
+	}
+}
+
 /** Puts the focus on the title of the page. */
 export function focusTitle(options?: FocusOptions): void {
 	const title = document.querySelector<HTMLElement>('main h1');
@@ -42,7 +55,7 @@ export function focusTitle(options?: FocusOptions): void {
 	}
 }
 
-function focusOn(heading: HTMLElement, options?: FocusOptions): void {
-	heading.tabIndex = -1;
-	heading.focus(options);
+function focusOn(element: HTMLElement, options?: FocusOptions): void {
+	element.tabIndex = -1;
+	element.focus(options);
 }

@@ -1054,6 +1054,10 @@ somewhere, and on Escape, which gives the focus back to the button. In a
 field and in a dialog Escape is about that one. The two links of a viewer
 who isn't signed in fit, so they need no menu.
 
+The first press of Tab on a page shows a link under the header, "Skip to
+content", after which the next one goes to the first control of the page
+itself. The address stays as it was.
+
 Pages:
 
 - **Repositories:** the repositories the viewer can pull, with search. A

@@ -13,7 +13,7 @@
 
 <StatusLine />
 
-<main>
+<main id="content">
 	{@render children()}
 </main>
 
@@ -27,6 +27,10 @@
 {/key}
 
 <style>
+	main:focus {
+		outline: none;
+	}
+
 	main {
 		flex: 1;
 		width: 100%;

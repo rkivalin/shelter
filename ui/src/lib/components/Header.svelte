@@ -4,7 +4,7 @@
 	import { api, signInPath } from '#lib/api.js';
 	import { bannerLines } from '#lib/banner.js';
 	import { dialogs } from '#lib/dialogs.svelte.js';
-	import { focusTitle } from '#lib/focus.js';
+	import { focusContent, focusTitle } from '#lib/focus.js';
 	import { sentence } from '#lib/format.js';
 	import { OWN_TOKENS, currentLink, principalPath, sectionsFor } from '#lib/sections.js';
 	import { status } from '#lib/status.svelte.js';
@@ -42,6 +42,12 @@
 		}
 	}
 
+	// The address stays as it is: a fragment would be left in it.
+	function skip(event: MouseEvent) {
+		event.preventDefault();
+		focusContent({ preventScroll: true });
+	}
+
 	async function signOut() {
 		failed = null;
 		status.clear();
@@ -65,6 +71,7 @@
 <svelte:window {onkeydown} />
 
 <header>
+	<a class="skip" href="#content" onclick={skip}>Skip to content</a>
 	{#if lines}
 		<aside class="banner" aria-label="Notice">
 			<p>
@@ -121,8 +128,26 @@
 
 <style>
 	header {
+		position: relative;
 		border-bottom: 1px solid var(--border);
 		background: var(--surface);
+	}
+
+	/* Under the header, where it covers none of the links. */
+	.skip {
+		position: absolute;
+		top: 100%;
+		left: max(1.25rem, calc((100% - 76rem) / 2 + 1.25rem));
+		z-index: 6;
+		margin-top: 0.3rem;
+		padding: 0.3rem 0.9rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
+		background: var(--background);
+	}
+
+	.skip:not(:focus) {
+		clip-path: inset(50%);
 	}
 
 	.bar,
