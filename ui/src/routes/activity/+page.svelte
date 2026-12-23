@@ -14,6 +14,7 @@
 		rulesOf
 	} from '#lib/activity.js';
 	import { api } from '#lib/api.js';
+	import ExactTimes from '#lib/components/ExactTimes.svelte';
 	import Json from '#lib/components/Json.svelte';
 	import More from '#lib/components/More.svelte';
 	import Search from '#lib/components/Search.svelte';
@@ -33,6 +34,8 @@
 	/** What is in the search, which a link to another type takes along. */
 	let typed = $state(untrack(() => data.filter.search));
 	let admin = $derived(data.viewer?.admin === true);
+	/** Whether every time shows to the second. */
+	let exact = $state(false);
 	let feed = $state<HTMLElement>();
 
 	function read(after: string): Promise<RegistryEvents> {
@@ -72,6 +75,7 @@
 	</nav>
 	<div class="tools">
 		<Search label="Search by repository" value={filter.search} bind:text={typed} />
+		<ExactTimes bind:exact />
 	</div>
 </div>
 
@@ -94,13 +98,13 @@
 								{#each entry.run.events as event (event.id)}
 									<li>
 										<Sentence parts={describe(event, false)} />
-										<span class="when"><Time at={event.at} /></span>
+										<span class="when"><Time at={event.at} {exact} /></span>
 									</li>
 								{/each}
 							</ol>
 						</details>
 					</div>
-					<span class="when"><Time at={entry.run.events[0].at} /></span>
+					<span class="when"><Time at={entry.run.events[0].at} {exact} /></span>
 				{:else}
 					{@const rules = rulesOf(entry.event)}
 					<div class="what">
@@ -113,7 +117,7 @@
 							</details>
 						{/if}
 					</div>
-					<span class="when"><Time at={entry.event.at} /></span>
+					<span class="when"><Time at={entry.event.at} {exact} /></span>
 				{/if}
 			</li>
 		{/each}

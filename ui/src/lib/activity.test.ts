@@ -21,7 +21,6 @@ import {
 import type { RegistryEvent, RegistryEvents } from './types.js';
 
 const DIGEST = 'sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
-const SHORT = 'sha256:e3b0c44298fc';
 
 let ids = 0;
 
@@ -207,37 +206,37 @@ describe('describe', () => {
 		const cases: [RegistryEvent, string][] = [
 			[
 				pushed('library/app', 'v1'),
-				`pushed library/app:v1 [/repositories/library/app/-/manifests/${DIGEST}] ${SHORT}`
+				`pushed library/app:v1 [/repositories/library/app/-/manifests/${DIGEST}] ${DIGEST} [/repositories/library/app/-/manifests/${DIGEST}]`
 			],
 			[
 				event({ kind: 'tag.delete', repository: 'library/app', tag: 'v1', digest: DIGEST }),
-				`deleted the tag library/app:v1 [/repositories/library/app] ${SHORT}`
+				`deleted the tag library/app:v1 [/repositories/library/app] ${DIGEST}`
 			],
 			[
 				event({ kind: 'manifest.delete', repository: 'library/app', digest: DIGEST }),
-				`deleted the manifest library/app@${SHORT} [/repositories/library/app]`
+				`deleted the manifest ${DIGEST} from library/app [/repositories/library/app]`
 			],
 			[
 				event({ kind: 'blob.delete', repository: 'library/app', digest: DIGEST }),
-				`deleted the blob ${SHORT} from library/app [/repositories/library/app]`
+				`deleted the blob ${DIGEST} from library/app [/repositories/library/app]`
 			],
 			[
 				retained('team/', 'tag.delete', at),
-				`deleted the tag team/app:v1 [/repositories/team/app] ${SHORT} by the rules of team/`
+				`deleted the tag team/app:v1 [/repositories/team/app] ${DIGEST} by the rules of team/`
 			],
 			[
 				retained('', 'manifest.delete', at),
-				`deleted the manifest team/app@${SHORT} [/repositories/team/app] by the rules of (root)`
+				`deleted the manifest ${DIGEST} from team/app [/repositories/team/app] by the rules of (root)`
 			]
 		];
 		for (const [given, sentence] of cases) {
 			expect(read(describeEvent(given)), given.kind).toBe(sentence);
 		}
 		expect(read(describeEvent(retained('team/', 'tag.delete', at), false))).toBe(
-			`deleted the tag team/app:v1 [/repositories/team/app] ${SHORT}`
+			`deleted the tag team/app:v1 [/repositories/team/app] ${DIGEST}`
 		);
-		const digest = describeEvent(pushed('library/app', 'v1'))[3];
-		expect(digest).toEqual({ text: SHORT, kind: 'digest', title: DIGEST });
+		const deleted = event({ kind: 'blob.delete', repository: 'library/app', digest: DIGEST });
+		expect(describeEvent(deleted)[1]).toEqual({ text: DIGEST, kind: 'digest' });
 	});
 
 	it('tells what an administrative change did, with links to what still has the name', () => {

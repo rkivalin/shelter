@@ -2,21 +2,20 @@
 // each event, with links to what it names, and the deletions of a
 // retention pass folded into one entry.
 
-import { formatDay, shortDigest } from './format.js';
+import { formatDay } from './format.js';
 import { given, isPermission } from './permissions.js';
 import type { RegistryEvent, RegistryEvents } from './types.js';
 
 /**
  * A piece of the sentence that tells what an event did: words, a `name`
  * (of a repository, a tag, a namespace, a principal or a token), which
- * links to its page where there is one, or a `digest` cut short, with
- * the whole of it in `title`.
+ * links to its page where there is one, or a `digest`, which links to the
+ * page of its manifest while the registry can be expected to have it.
  */
 export interface Part {
 	text: string;
 	kind?: 'name' | 'digest';
 	href?: string;
-	title?: string;
 }
 
 /** The types of events that the API lists on their own, as `type` names them. */
@@ -168,8 +167,8 @@ function name(value: string, href?: string): Part {
 	return { text: value, kind: 'name', href };
 }
 
-function digest(value: string): Part {
-	return { text: shortDigest(value), kind: 'digest', title: value };
+function digest(value: string, href?: string): Part {
+	return { text: value, kind: 'digest', href };
 }
 
 function repositoryHref(repository: string): string {
@@ -221,16 +220,15 @@ export function describe(event: RegistryEvent, withRules = true): Part[] {
 			? [{ text: ' by the rules of ' }, name(prefixName(text(detail.namespace)))]
 			: [];
 	switch (event.kind) {
-		case 'tag.push':
+		case 'tag.push': {
+			const href = `${repositoryHref(repository)}/-/manifests/${manifest}`;
 			return [
 				{ text: 'pushed ' },
-				name(
-					`${repository}:${event.tag ?? ''}`,
-					`${repositoryHref(repository)}/-/manifests/${manifest}`
-				),
+				name(`${repository}:${event.tag ?? ''}`, href),
 				{ text: ' ' },
-				digest(manifest)
+				digest(manifest, href)
 			];
+		}
 		case 'tag.delete':
 			return [
 				{ text: 'deleted the tag ' },
@@ -242,10 +240,9 @@ export function describe(event: RegistryEvent, withRules = true): Part[] {
 		case 'manifest.delete':
 			return [
 				{ text: 'deleted the manifest ' },
-				{
-					...name(`${repository}@${shortDigest(manifest)}`, repositoryHref(repository)),
-					title: manifest
-				},
+				digest(manifest),
+				{ text: ' from ' },
+				name(repository, repositoryHref(repository)),
 				...rules
 			];
 		case 'blob.delete':

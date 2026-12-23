@@ -1150,6 +1150,8 @@ Pages:
   tokens. A global admin sees all of them, and alone sees the deletions of
   namespaces. The deletions that retention made one after another by the
   rules of one namespace show as one entry, which opens to the list of them.
+  A time shows how long ago it was, and one button switches all of them to
+  the time to the second.
 
 The repositories, those of one namespace, the namespaces, the principals and
 the activity are searched as one types, and the search is in the address, in
@@ -1166,6 +1168,11 @@ nothing scrolls sideways and nothing is left out. A command and a digest go
 on in the next line. Only JSON scrolls, in an area of its own that takes the
 focus, so that the keyboard scrolls it, and that has a name for a screen
 reader.
+
+A digest is cut short where it is one of many, and is whole without a mouse
+too: it links to the page of its manifest, or the JSON on the same page has
+it whole. In the activity, the digest of what was deleted has no such page:
+a press opens it in place, as text to select, with a button that copies it.
 
 A name that is too long for its line breaks after a slash, a hyphen, a
 period, a colon or an underscore, and in other places only where a part
