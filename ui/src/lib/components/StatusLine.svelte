@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { afterNavigate } from '$app/navigation';
+	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import Words from '#lib/components/Words.svelte';
 	import { focusTitle } from '#lib/focus.js';
 	import { status } from '#lib/status.svelte.js';
 
+	beforeNavigate(() => status.leaving());
 	afterNavigate(({ from, to }) => status.moved(from?.url.pathname, to?.url.pathname));
 
 	function dismiss() {

@@ -6,6 +6,8 @@ import type { Phrase } from './phrase.js';
  */
 export class Status {
 	#said = $state.raw<Phrase | null>(null);
+	/** What the line said when the browser last set out for a page. */
+	#before: Phrase | null = null;
 
 	/** What the line says, or `null` for nothing. */
 	get said(): Phrase | null {
@@ -25,13 +27,19 @@ export class Status {
 		this.#said = null;
 	}
 
+	/** Tells the line that the browser sets out for a page, which takes a while to come. */
+	leaving(): void {
+		this.#before = this.#said;
+	}
+
 	/**
 	 * Tells the line that the browser went from the path `from` to the path
 	 * `to`: it keeps what it says where both are one page, as when only the
-	 * search in the address changed.
+	 * search in the address changed, and what an action said while the page was
+	 * on its way.
 	 */
 	moved(from: string | undefined, to: string | undefined): void {
-		if (from !== to) {
+		if (from !== to && this.#said === this.#before) {
 			this.clear();
 		}
 	}
