@@ -1080,11 +1080,14 @@ Pages:
 
 - **Repositories:** the repositories the viewer can pull, with search, and
   with the namespace, the visibility and the last push of each. A
-  repository page lists its tags, newest first or by name, with their kind
-  (image, index, chart, other artifact), digest, size, platforms and
-  referrers (signatures, SBOMs), and a pull command to copy. The list and
-  the page name the namespace of a repository, and link to its page for a
-  viewer that may open it.
+  repository page has a button that leads to the activity of the repository
+  for a viewer who is signed in, and says how many tags the repository has,
+  when the last push was and what the viewer may do there. It lists the
+  tags, newest first or by name, with their kind (image, index, chart, other
+  artifact), platforms and referrers (signatures, SBOMs), digest, size, last
+  push and a pull command to copy. The list, and the links over the title of
+  the page, name the namespace of a repository, and link to its page for a
+  viewer who may open it.
 - **Manifest view:** by tag or by digest, with copyable pull commands
   (docker for images and indexes, helm for charts, oras for the rest), the
   config of an image or a chart, layers with sizes, the manifests of an
@@ -1148,10 +1151,14 @@ are searched as one types, and the search is in the address, in `search`, as
 the kind of the principals is in `kind`: a link and a reload keep it, and
 Back leads to the page before the search and not through what was typed.
 
-On a narrow screen the namespaces, the repositories, the principals and the
-tokens aren't in columns: each is a block, with its name at the top and a
-label at every other value, so that nothing scrolls sideways and nothing is
-left out.
+On a narrow screen the namespaces, the repositories, the tags, the principals
+and the tokens aren't in columns: each is a block, with its name at the top
+and a label at every other value, so that nothing scrolls sideways and
+nothing is left out.
+
+A name that is too long for its line breaks after a slash, a hyphen, a
+period, a colon or an underscore, and in other places only where a part
+between two of them is too long by itself.
 
 A modal dialog asks before a namespace becomes public or private or is
 deleted, before a grant is removed, before a principal is disabled,

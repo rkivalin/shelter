@@ -5,9 +5,11 @@
 	import Copy from '#lib/components/Copy.svelte';
 	import Crumbs from '#lib/components/Crumbs.svelte';
 	import More from '#lib/components/More.svelte';
+	import Name from '#lib/components/Name.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import { crumbsOf } from '#lib/crumbs.js';
 	import {
+		counted,
 		formatSize,
 		isUnknownPlatform,
 		kindOf,
@@ -48,23 +50,27 @@
 
 <Crumbs crumbs={crumbsOf(repository)} />
 <div class="title">
-	<h1>{repository.name}</h1>
-	{#if repository.visibility === 'public'}<span class="chip">public</span>{/if}
-</div>
-<p class="muted summary">
-	{repository.tags === 1 ? '1 tag' : `${repository.tags} tags`} · last push
-	<Time at={repository.last_push_at} /> · in namespace
-	{#if repository.namespace_id === null}
-		<span class="mono">{repository.namespace || '(root)'}</span>
-	{:else}
-		<a class="mono" href={`/namespaces/${repository.namespace_id}`}>
-			{repository.namespace || '(root)'}
+	<h1><Name name={repository.name} /></h1>
+	<span class="chip" class:strong={repository.visibility === 'public'}>
+		{repository.visibility}
+	</span>
+	{#if data.viewer}
+		<a class="button activity" href={activityPath({ type: '', repository: repository.name })}>
+			Activity of the repository
 		</a>
 	{/if}
-	· you may {repository.permissions.join(', ')}
-	{#if data.viewer}
-		· <a href={activityPath({ type: '', repository: repository.name })}>activity</a>
-	{/if}
+</div>
+<p class="facts-line">
+	<span>{counted(repository.tags, 'tag', 'tags')}</span>
+	<span>last push <Time at={repository.last_push_at} /></span>
+	<span>
+		you may
+		<span class="chips">
+			{#each repository.permissions as permission (permission)}
+				<span class="chip">{permission}</span>
+			{/each}
+		</span>
+	</span>
 </p>
 
 {#if tags.length === 0}
@@ -75,9 +81,9 @@
 		{/if}
 	</div>
 {:else}
-	<div class="tags-head">
+	<div class="head">
 		<h2>Tags</h2>
-		<nav class="sort" aria-label="Order of the tags">
+		<nav class="sort" aria-label="Order of the tags" data-sveltekit-reset="false">
 			<a href={path} aria-current={data.sort === 'pushed' ? 'page' : undefined}>Newest first</a>
 			<a href={`${path}?sort=name`} aria-current={data.sort === 'name' ? 'page' : undefined}>
 				By name
@@ -85,12 +91,12 @@
 		</nav>
 	</div>
 	<div class="scroll">
-		<table class="table" bind:this={table}>
+		<table class="table blocks" bind:this={table}>
 			<thead>
 				<tr>
 					<th>Tag</th>
 					<th>Kind</th>
-					<th class="wide">Digest</th>
+					<th>Digest</th>
 					<th class="number">Size</th>
 					<th>Pushed</th>
 					<th><span class="offscreen">Pull</span></th>
@@ -106,10 +112,10 @@
 						tag.name
 					)[0]}
 					<tr>
-						<td class="tag">
-							<a href={`${path}/-/manifests/${tag.name}`}>{tag.name}</a>
+						<td class="key tag">
+							<a href={`${path}/-/manifests/${tag.name}`}><Name name={tag.name} /></a>
 						</td>
-						<td>
+						<td data-label="Kind">
 							<div class="chips">
 								<span class="chip" class:strong={kind !== 'image' && kind !== 'index'}>{kind}</span>
 								{#each (tag.platforms ?? []).filter((each) => !isUnknownPlatform(each)) as platform (platform)}
@@ -122,14 +128,16 @@
 								{/each}
 							</div>
 						</td>
-						<td class="wide mono">
-							<a href={`${path}/-/manifests/${tag.digest}`} title={tag.digest}>
+						<td data-label="Digest">
+							<a class="mono" href={`${path}/-/manifests/${tag.digest}`} title={tag.digest}>
 								{shortDigest(tag.digest)}
 							</a>
 						</td>
-						<td class="number">{formatSize(tag.blob_size)}</td>
-						<td class="muted when"><Time at={tag.pushed_at} /></td>
-						<td><Copy text={pull} label="Copy pull" what={`command of ${tag.name}`} /></td>
+						<td class="number" data-label="Size">{formatSize(tag.blob_size)}</td>
+						<td class="date muted" data-label="Pushed"><Time at={tag.pushed_at} /></td>
+						<td class="copies">
+							<Copy text={pull} label="Copy pull" what={`command of ${tag.name}`} />
+						</td>
 					</tr>
 				{/each}
 			</tbody>
@@ -149,18 +157,25 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.6rem;
+		gap: 0.35rem 0.6rem;
 	}
 
-	.summary {
-		margin-top: 0.4rem;
+	h1 {
+		min-width: 0;
 	}
 
-	.tags-head {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 1rem;
+	.activity {
+		margin-left: auto;
+		padding: 0.2rem 0.7rem;
+		font-size: 0.93rem;
+	}
+
+	.head {
+		margin: 1.4rem 0 0.75rem;
+	}
+
+	h2 {
+		margin: 0;
 	}
 
 	.sort {
@@ -174,12 +189,30 @@
 		font-weight: 600;
 	}
 
+	/* A long name breaks between its parts, and inside one only where that alone is too long. */
 	.tag {
+		min-width: min(12rem, 14vw);
 		font-weight: 500;
 		overflow-wrap: anywhere;
 	}
 
-	.when {
+	.date {
 		white-space: nowrap;
+	}
+
+	.copies {
+		padding-right: 0;
+		text-align: right;
+	}
+
+	@media (max-width: 640px) {
+		.activity {
+			margin: 0.3rem 0;
+		}
+
+		.copies {
+			padding-top: 0.5rem;
+			text-align: left;
+		}
 	}
 </style>

@@ -372,6 +372,11 @@ legend {
 	font-size: 0.93rem;
 }
 
+/* What is flush right stands apart from the column after it, which is flush left. */
+.table .number:not(:last-child) {
+	padding-right: 2rem;
+}
+
 .scroll {
 	overflow-x: auto;
 }
@@ -525,7 +530,7 @@ details > summary {
 	}
 
 	.blocks td,
-	.blocks .number {
+	.blocks td.number:not(:last-child) {
 		padding: 0.12rem 0;
 		border: 0;
 		text-align: left;
@@ -541,6 +546,7 @@ details > summary {
 		gap: 0.75rem;
 		align-items: baseline;
 		justify-items: start;
+		overflow-wrap: anywhere;
 	}
 
 	.blocks td[data-label]::before {
@@ -560,6 +566,17 @@ details > summary {
 	.change .buttons {
 		justify-content: flex-start;
 		gap: 0.5rem;
+	}
+}
+
+/* A chip with a long text in it, such as a media type, breaks only where a line has no room for it. */
+@media (max-width: 640px) {
+	.chip {
+		min-width: 0;
+		max-width: 100%;
+		border-radius: 0.75rem;
+		white-space: normal;
+		overflow-wrap: break-word;
 	}
 }
 

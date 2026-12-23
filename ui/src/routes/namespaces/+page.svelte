@@ -108,10 +108,4 @@
 	.date {
 		white-space: nowrap;
 	}
-
-	@media (min-width: 641px) {
-		.number {
-			padding-right: 2rem;
-		}
-	}
 </style>
