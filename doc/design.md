@@ -1177,12 +1177,12 @@ does: an empty prefix is a valid one, and a second Enter on the button that
 opened the form would create the root namespace.
 
 The grants of a namespace are a table with everything that each of them
-gives. One dialog adds a grant, for one of the principals that have none
-there, and edits the permissions of a grant. It has a box for each
-permission, which says what that allows. A box that another checked one
-includes is checked, can't be changed and says why, as pull is included in
-push. Tab reaches it all the same. The grant gets the fewest permissions
-that give what is checked.
+gives, and on a narrow screen a list of blocks. One dialog adds a grant, for
+one of the principals that have none there, and edits the permissions of a
+grant. It has a box for each permission, which says what that allows. A box
+that another checked one includes is checked, can't be changed and says why,
+as pull is included in push. Tab reaches it all the same. The grant gets the
+fewest permissions that give what is checked.
 
 An admin of the namespace who isn't a global admin can take admin from its
 own grant, or remove it. The first ends on the page of the namespace, which

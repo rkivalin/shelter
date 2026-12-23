@@ -112,7 +112,7 @@
 		No principal has a grant here. Global admins may do everything in the namespace all the same.
 	</p>
 {:else}
-	<table class="table">
+	<table class="table blocks">
 		<thead>
 			<tr>
 				<th class="who">Principal</th>
@@ -124,13 +124,13 @@
 			{#each saved as grant (grant.principal.id)}
 				{@const { id, name, kind } = grant.principal}
 				<tr>
-					<td class="who">
+					<td class="who key">
 						<a href={principalPath(id)}><Words phrase={[named(name)]} /></a>
 						<span class="chip">{kind}</span>
 						{#if disabled.has(id)}<span class="chip">disabled</span>{/if}
 						{#if id === viewer.id}<span class="chip">you</span>{/if}
 					</td>
-					<td>
+					<td data-label="Permissions">
 						<div class="chips">
 							{#each given(grant.permissions) as permission (permission)}
 								<span class="chip" title={ALLOWS[permission]}>{permission}</span>
@@ -212,5 +212,16 @@
 
 	.hint {
 		max-width: 46rem;
+	}
+
+	@media (max-width: 640px) {
+		td.change {
+			padding-top: 0.5rem;
+		}
+
+		.buttons {
+			justify-content: flex-start;
+			gap: 0.5rem;
+		}
 	}
 </style>
