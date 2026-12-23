@@ -1,10 +1,15 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { goto, invalidate } from '$app/navigation';
 	import { VIEWER, api } from '#lib/api.js';
-	import { sentence } from '#lib/format.js';
+	import Field from '#lib/components/Field.svelte';
+	import Problem from '#lib/components/Problem.svelte';
+	import type { Phrase } from '#lib/phrase.js';
+	import { refusedCredentials, type Credentials } from '#lib/sign-in.js';
 	import { titleOf } from '#lib/title.js';
 	import type { PageProps } from './$types';
+
+	const id = $props.id();
 
 	let { data }: PageProps = $props();
 
@@ -12,12 +17,25 @@
 	let name = $state('');
 	let password = $state('');
 	let pending = $state(false);
-	let failed = $state<string | null>(null);
+	/** What the last sign-in with credentials failed with, and what that says of them. */
+	let failed = $state.raw<{ form: Credentials; err: unknown; wrong: Phrase | null } | null>(null);
 	let tried = $state(false);
 
 	// What went wrong in the sign-in through single sign-on that brought the
 	// browser here shows until the user signs in with credentials.
-	let problem = $derived(tried ? failed : data.failure);
+	let problem = $derived(tried ? null : data.failure);
+
+	const secrets: Partial<Record<Credentials, HTMLInputElement>> = {};
+
+	function wrong(form: Credentials): Phrase | null {
+		return failed?.form === form ? failed.wrong : null;
+	}
+
+	function edited(form: Credentials) {
+		if (wrong(form) !== null) {
+			failed = null;
+		}
+	}
 
 	// A page sends the browser here when its session is over, and then the
 	// viewer that the layout read before is gone.
@@ -29,8 +47,11 @@
 
 	let oidc = $derived(`/auth/oidc?${new URLSearchParams({ return_to: data.returnTo })}`);
 
-	async function signIn(event: SubmitEvent, body: Record<string, string>) {
+	async function signIn(event: SubmitEvent, form: Credentials, body: Record<string, string>) {
 		event.preventDefault();
+		if (pending) {
+			return;
+		}
 		pending = true;
 		tried = true;
 		failed = null;
@@ -38,7 +59,12 @@
 			await api(fetch, '/auth/session', { method: 'POST', body: JSON.stringify(body) });
 			await goto(data.returnTo, { refreshAll: true, replace: true });
 		} catch (err) {
-			failed = err instanceof Error ? err.message : String(err);
+			failed = { form, err, wrong: refusedCredentials(form, err) };
+			if (failed.wrong !== null) {
+				await tick();
+				secrets[form]?.focus();
+				secrets[form]?.select();
+			}
 		} finally {
 			pending = false;
 		}
@@ -58,7 +84,7 @@
 	{/if}
 
 	{#if problem}
-		<p class="error" role="alert">{sentence(problem)}</p>
+		<p class="error" role="alert">{problem}</p>
 	{/if}
 
 	{#if data.methods.oidc}
@@ -68,31 +94,59 @@
 		<p class="or muted">or with an access token or the credentials of a robot</p>
 	{/if}
 
-	<form onsubmit={(event) => signIn(event, { token })}>
-		<label for="token">Access token</label>
-		<input
-			id="token"
-			type="password"
-			bind:value={token}
-			autocomplete="off"
-			spellcheck="false"
-			required
-		/>
-		<button class="button" type="submit" disabled={pending}>Sign in with the token</button>
+	{#snippet action(form: Credentials, label: string)}
+		{#if failed?.form === form && failed.wrong === null}<Problem error={failed.err} />{/if}
+		<button class="button" type="submit" aria-disabled={pending}>{label}</button>
+	{/snippet}
+
+	<form onsubmit={(event) => signIn(event, 'token', { token })}>
+		<Field label="Access token" wrong={wrong('token')}>
+			{#snippet control(attributes)}
+				<input
+					{...attributes}
+					type="password"
+					bind:this={secrets.token}
+					bind:value={token}
+					oninput={() => edited('token')}
+					autocomplete="off"
+					spellcheck="false"
+					required
+				/>
+			{/snippet}
+		</Field>
+		{@render action('token', 'Sign in with the token')}
 	</form>
 
-	<form onsubmit={(event) => signIn(event, { name, password })}>
-		<label for="name">Name</label>
-		<input id="name" bind:value={name} autocomplete="username" spellcheck="false" required />
-		<label for="password">Password</label>
-		<input
-			id="password"
-			type="password"
-			bind:value={password}
-			autocomplete="current-password"
-			required
-		/>
-		<button class="button" type="submit" disabled={pending}>Sign in</button>
+	<form onsubmit={(event) => signIn(event, 'password', { name, password })}>
+		<Field label="Name">
+			{#snippet control(attributes)}
+				<input
+					{...attributes}
+					aria-invalid={wrong('password') === null ? undefined : 'true'}
+					aria-describedby={wrong('password') === null ? undefined : `${id}-wrong`}
+					bind:value={name}
+					oninput={() => edited('password')}
+					autocomplete="username"
+					autocapitalize="none"
+					spellcheck="false"
+					required
+				/>
+			{/snippet}
+		</Field>
+		<Field {id} label="Password" wrong={wrong('password')}>
+			{#snippet control(attributes)}
+				<input
+					{...attributes}
+					type="password"
+					bind:this={secrets.password}
+					bind:value={password}
+					oninput={() => edited('password')}
+					autocomplete="current-password"
+					required
+				/>
+			{/snippet}
+		</Field>
+		{@render action('password', 'Sign in with the password')}
 	</form>
 </div>
 
@@ -119,16 +173,16 @@
 
 	form {
 		margin-top: 1rem;
-		padding-top: 0.25rem;
 	}
 
 	form + form {
 		border-top: 1px solid var(--border);
 		margin-top: 1.5rem;
-		padding-top: 0.75rem;
+		padding-top: 1.25rem;
 	}
 
-	form .button {
-		margin-top: 0.9rem;
+	form :global(p.error),
+	form :global(p.notice) {
+		margin-bottom: 1rem;
 	}
 </style>

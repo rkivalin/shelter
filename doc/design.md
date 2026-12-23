@@ -1032,8 +1032,12 @@ for the UI with a note that it isn't built where there is none.
   other sites.
 
 Sign-in is by OIDC, when configured, by pasting a token, or with the name
-and the password of a robot. Without signing in, the UI shows what is
-public, as an anonymous pull gets it.
+and the password of a robot. Each has a button of its own that names it.
+Credentials that are refused show an error at the field of their secret, which
+gets the focus, and any other failure of a sign-in with credentials shows in
+the form that they were entered in. The API answers wrong, expired and
+disabled ones alike, and so the error names all of that. Without signing in,
+the UI shows what is public, as an anonymous pull gets it.
 
 The header has two groups of links. After the name of the registry come the
 sections: Repositories, Namespaces, Principals and Activity. On the right

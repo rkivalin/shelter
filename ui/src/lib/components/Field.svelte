@@ -10,7 +10,10 @@
 		'aria-describedby': string | undefined;
 	}
 
+	const own = $props.id();
+
 	let {
+		id = own,
 		label,
 		spoken = '',
 		layout = 'stack',
@@ -18,6 +21,8 @@
 		hint,
 		control
 	}: {
+		/** The id of the control. That of the error is this with `-wrong` after it. */
+		id?: string;
 		label: string;
 		/** What only a screen reader reads after the label, where the label alone doesn't tell which field it is. */
 		spoken?: string;
@@ -34,8 +39,6 @@
 		/** The input or the select, which takes the attributes that it is given. */
 		control: Snippet<[Attributes]>;
 	} = $props();
-
-	const id = $props.id();
 
 	let descriptions = $derived([
 		...(hint === undefined ? [] : [`${id}-hint`]),

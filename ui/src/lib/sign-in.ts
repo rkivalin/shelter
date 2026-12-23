@@ -1,7 +1,31 @@
-// What the sign-in page says when a sign-in through single sign-on fails.
-// shelter sends the browser back to the page with a code in `error` for
-// what went wrong, and the page has its own words for each code, so that
-// no link to it can show words of its own.
+// What the sign-in page says when a sign-in fails.
+
+import { ApiError } from './api.js';
+import type { Phrase } from './phrase.js';
+
+/** What one signs in with on the page itself: an access token, or a name with a password. */
+export type Credentials = 'token' | 'password';
+
+const REFUSED: Record<Credentials, Phrase> = {
+	token: ['This token is wrong, has expired or belongs to a disabled principal.'],
+	password: [
+		'The name or the password is wrong, or the principal is disabled. ' +
+			'An access token given as the password may have expired.'
+	]
+};
+
+/**
+ * What to say at the field of `credentials` when the sign-in with them failed
+ * with `err`, or `null` for a failure that isn't about them. The API answers
+ * wrong, expired and disabled ones alike.
+ */
+export function refusedCredentials(credentials: Credentials, err: unknown): Phrase | null {
+	return err instanceof ApiError && err.status === 401 ? REFUSED[credentials] : null;
+}
+
+// When a sign-in through single sign-on fails, shelter sends the browser back
+// to the page with a code in `error` for what went wrong, and the page has its
+// own words for each code, so that no link to it can show words of its own.
 
 const FAILURES = new Map([
 	['no-provider', 'The registry has no single sign-on to sign in with.'],
