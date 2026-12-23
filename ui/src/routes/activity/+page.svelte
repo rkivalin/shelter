@@ -12,6 +12,7 @@
 		rulesOf
 	} from '#lib/activity.js';
 	import { api } from '#lib/api.js';
+	import More from '#lib/components/More.svelte';
 	import Problem from '#lib/components/Problem.svelte';
 	import Sentence from '#lib/components/Sentence.svelte';
 	import Time from '#lib/components/Time.svelte';
@@ -27,25 +28,15 @@
 	let next = $derived(data.list.next);
 	let entries = $derived(fold(events));
 	let admin = $derived(data.viewer?.admin === true);
-	let loading = $state(false);
-	let failed = $state<unknown>(null);
+	let feed = $state<HTMLElement>();
 
-	async function more() {
-		if (next === null) {
-			return;
-		}
-		loading = true;
-		failed = null;
-		try {
-			const read = (after: string | null) => api<RegistryEvents>(fetch, eventsPath(filter, after));
-			const page = await gather(read, next);
-			events = [...events, ...page.events];
-			next = page.next;
-		} catch (err) {
-			failed = err;
-		} finally {
-			loading = false;
-		}
+	function read(after: string): Promise<RegistryEvents> {
+		return gather((from) => api<RegistryEvents>(fetch, eventsPath(filter, from)), after);
+	}
+
+	function add(page: RegistryEvents) {
+		events = [...events, ...page.events];
+		next = page.next;
 	}
 </script>
 
@@ -102,16 +93,12 @@
 	<div class="empty">
 		{#if next !== null}
 			<p>None of the most recent events concern what you may see.</p>
-			<button type="button" class="button" onclick={more} disabled={loading}>
-				{loading ? 'Looking…' : 'Look further back'}
-			</button>
-			{#if failed}<Problem error={failed} />{/if}
 		{:else if data.problem === null}
 			<p>Nothing of this kind has happened that you may see.</p>
 		{/if}
 	</div>
 {:else}
-	<ol class="feed">
+	<ol class="feed" bind:this={feed}>
 		{#each entries as entry (entryKey(entry))}
 			<li>
 				{#if 'run' in entry}
@@ -149,15 +136,17 @@
 			</li>
 		{/each}
 	</ol>
-	{#if next !== null}
-		<div class="more">
-			<button type="button" class="button" onclick={more} disabled={loading}>
-				{loading ? 'Loading…' : 'Show more'}
-			</button>
-			{#if failed}<Problem error={failed} />{/if}
-		</div>
-	{/if}
 {/if}
+
+<More
+	list={data.list}
+	{next}
+	{read}
+	onread={add}
+	rows={() => feed?.querySelectorAll<HTMLElement>(':scope > li') ?? []}
+	label={entries.length === 0 ? 'Look further back' : 'Show more'}
+	working={entries.length === 0 ? 'Looking…' : 'Loading…'}
+/>
 
 <style>
 	.intro {

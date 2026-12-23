@@ -479,10 +479,6 @@ legend {
 	}
 }
 
-.more {
-	margin-top: 1rem;
-}
-
 .empty {
 	padding: 2rem 0;
 	color: var(--muted);

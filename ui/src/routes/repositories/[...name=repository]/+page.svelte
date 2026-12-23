@@ -4,6 +4,7 @@
 	import Command from '#lib/components/Command.svelte';
 	import Copy from '#lib/components/Copy.svelte';
 	import Crumbs from '#lib/components/Crumbs.svelte';
+	import More from '#lib/components/More.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import { crumbsOf } from '#lib/crumbs.js';
 	import {
@@ -12,7 +13,6 @@
 		kindOf,
 		pullCommands,
 		referrerLabel,
-		sentence,
 		shortDigest
 	} from '#lib/format.js';
 	import { REPOSITORIES } from '#lib/sections.js';
@@ -25,31 +25,20 @@
 	let repository = $derived(data.repository);
 	let tags = $derived(data.tags.tags);
 	let next = $derived(data.tags.next);
-	let loading = $state(false);
-	let failed = $state<string | null>(null);
 
 	let path = $derived(`/repositories/${repository.name}`);
 	let pushing = $derived(repository.permissions.includes('push'));
 
-	async function more() {
-		if (next === null) {
-			return;
-		}
-		loading = true;
-		failed = null;
-		const query = new URLSearchParams({ sort: data.sort, after: next });
-		try {
-			const page = await api<Tags>(
-				fetch,
-				`/api/v1/repositories/${repository.name}/-/tags?${query}`
-			);
-			tags = [...tags, ...page.tags];
-			next = page.next;
-		} catch (err) {
-			failed = err instanceof Error ? err.message : String(err);
-		} finally {
-			loading = false;
-		}
+	let table = $state<HTMLTableElement>();
+
+	function read(after: string): Promise<Tags> {
+		const query = new URLSearchParams({ sort: data.sort, after });
+		return api<Tags>(fetch, `/api/v1/repositories/${repository.name}/-/tags?${query}`);
+	}
+
+	function add(page: Tags) {
+		tags = [...tags, ...page.tags];
+		next = page.next;
 	}
 </script>
 
@@ -96,7 +85,7 @@
 		</nav>
 	</div>
 	<div class="scroll">
-		<table class="table">
+		<table class="table" bind:this={table}>
 			<thead>
 				<tr>
 					<th>Tag</th>
@@ -146,14 +135,13 @@
 			</tbody>
 		</table>
 	</div>
-	{#if next !== null}
-		<div class="more">
-			<button type="button" class="button" onclick={more} disabled={loading}>
-				{loading ? 'Loading…' : 'Show more'}
-			</button>
-			{#if failed}<p class="error" role="alert">{sentence(failed)}</p>{/if}
-		</div>
-	{/if}
+	<More
+		list={data.tags}
+		{next}
+		{read}
+		onread={add}
+		rows={() => table?.querySelectorAll<HTMLElement>('tbody tr') ?? []}
+	/>
 {/if}
 
 <style>

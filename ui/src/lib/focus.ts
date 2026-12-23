@@ -79,6 +79,16 @@ export function focusHeading(): void {
 	}
 }
 
+/** Puts the focus on the first control in `element`, or on `element` where it has none. */
+export function focusFirst(element: HTMLElement | undefined): void {
+	const control = element?.querySelector<HTMLElement>('a, button, input, select, summary');
+	if (control) {
+		control.focus();
+	} else if (element) {
+		focusOn(element);
+	}
+}
+
 function focusOn(element: HTMLElement, options?: FocusOptions): void {
 	element.tabIndex = -1;
 	element.focus(options);
