@@ -34,7 +34,7 @@
 	// Who is no admin of the namespace any more may not see its grants.
 	function onstored(grant: StoredGrant): Next | undefined {
 		if (endsAdmin(viewer, grant)) {
-			return { path: `/namespaces/${namespace.id}` };
+			return { path: `/namespaces/${namespace.id}`, replace: true };
 		}
 		saved = withGrant(saved, grant);
 	}
@@ -89,7 +89,7 @@
 				await api(fetch, `${base}/${id}`, { method: 'DELETE' });
 				const said: Phrase = ['Removed the grant of ', named(name), ' in ', where];
 				if (id === viewer.id && !viewer.admin) {
-					return { said, path: '/namespaces' };
+					return { said, path: '/namespaces', replace: true };
 				}
 				saved = saved.filter((each) => each.principal.id !== id);
 				return { said };

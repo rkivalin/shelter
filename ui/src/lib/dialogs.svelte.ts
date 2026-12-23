@@ -8,6 +8,11 @@ import { status } from './status.svelte.js';
 export interface Next {
 	/** The path of the page that it leads to. */
 	path?: string;
+	/**
+	 * Whether Back skips the page that it leaves, as one that the viewer may
+	 * not open any more.
+	 */
+	replace?: boolean;
 }
 
 /** What an action did, for the status line, and where it leads. */
@@ -58,9 +63,9 @@ class Dialogs {
 	 * the button gets the focus on its title: the one the action leads to, or
 	 * the one to sign in at when the action ended the session.
 	 */
-	async finish({ said, path }: Done): Promise<void> {
+	async finish({ said, path, replace = false }: Done): Promise<void> {
 		if (path !== undefined) {
-			await goto(path, { refreshAll: true });
+			await goto(path, { refreshAll: true, replace });
 		}
 		if (this.opened !== null) {
 			await this.close();

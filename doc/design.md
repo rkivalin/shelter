@@ -1187,7 +1187,8 @@ fewest permissions that give what is checked.
 An admin of the namespace who isn't a global admin can take admin from its
 own grant, or remove it. The dialog says before that an admin has to give it
 back. The first ends on the page of the namespace, which has no tabs for it
-any more, and the second on the list of namespaces.
+any more, and the second on the list of namespaces. Back then skips the
+grants, which it may not open any more.
 
 Retention rules are saved only from a dialog that shows what they delete,
 as the tags don't come back. While the rules in the editor differ from the
