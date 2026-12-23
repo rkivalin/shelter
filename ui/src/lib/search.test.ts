@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { follows, searchPath, textAfter } from './search.js';
+import { follows, searchOf, searchPath, textAfter } from './search.js';
 
 const at = (path: string) => new URL(path, 'https://registry.example.com');
 
@@ -16,6 +16,13 @@ describe('searchPath', () => {
 		const to = at('/activity?type=pushes');
 		expect(searchPath(at('/activity'), to, 'web')).toBe('/activity?type=pushes&search=web');
 		expect(searchPath(at('/activity'), at('/namespaces?a=b'), 'web')).toBe('/activity?search=web');
+	});
+});
+
+describe('searchOf', () => {
+	it('reads the search of an address, without the spaces around it', () => {
+		expect(searchOf(new URLSearchParams('search=%20app%20'))).toBe('app');
+		expect(searchOf(new URLSearchParams('sort=name'))).toBe('');
 	});
 });
 

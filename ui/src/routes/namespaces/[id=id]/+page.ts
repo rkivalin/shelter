@@ -1,10 +1,11 @@
 import { read } from '#lib/api.js';
 import { repositoriesPath } from '#lib/repositories.js';
+import { searchOf } from '#lib/search.js';
 import type { Grants, Repositories } from '#lib/types.js';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ fetch, parent, url }) => {
-	const search = url.searchParams.get('search') ?? '';
+	const search = searchOf(url.searchParams);
 	const { namespace } = await parent();
 	const list = await read<Repositories>(
 		fetch,

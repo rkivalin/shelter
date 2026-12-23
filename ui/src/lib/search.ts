@@ -15,6 +15,11 @@ export function searchPath(at: Address, to: Address | undefined, text: string): 
 	return addressWith(from, 'search', text.trim());
 }
 
+/** The search at an address with the parameters `query`. */
+export function searchOf(query: Pick<URLSearchParams, 'get'>): string {
+	return (query.get('search') ?? '').trim();
+}
+
 /** A navigation, of which `goto` is the type of one that the page itself makes. */
 interface Way {
 	type: string;
