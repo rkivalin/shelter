@@ -36,6 +36,8 @@ export interface Namespace {
 	created_at: string;
 	/** What the viewer may do there, with what each grant includes. */
 	permissions: Permission[];
+	/** How many repositories it has, without those of the namespaces inside it: null for a viewer that may not pull. */
+	repositories: number | null;
 }
 
 export interface Namespaces {

@@ -1081,10 +1081,11 @@ Pages:
   index with their platforms, annotations, referrers, the indexes that
   list it, and the manifest as JSON.
 - **Namespaces:** those the viewer has a grant in, all of them for a global
-  admin, with what the viewer may do in each. An admin of a namespace sets
-  its visibility, edits its grants and its retention rules, and sees what
-  the rules would delete before saving them. A global admin creates and
-  deletes namespaces.
+  admin, with search, and with the visibility of each, how many
+  repositories it has and what the viewer may do there. An admin of a
+  namespace sets its visibility, edits its grants and its retention rules,
+  and sees what the rules would delete before saving them. A global admin
+  creates and deletes namespaces.
 - **Principals** (global admin, admin of a namespace): users and robots. A
   global admin creates robots, disables and deletes principals, gives and
   takes the global admin flag, and sees a principal's grants and tokens. A
@@ -1106,6 +1107,14 @@ Pages:
   them, and alone sees the deletions of namespaces. The deletions that
   retention made one after another by the rules of one namespace show as
   one entry, which opens to the list of them.
+
+The repositories and the namespaces are searched as one types, and the
+search is in the address, in `search`: a link and a reload keep it, and Back
+leads to the page before the search and not through what was typed.
+
+On a narrow screen the namespaces aren't columns: each is a block, with its
+prefix at the top and a label at every other value, so that nothing scrolls
+sideways and nothing is left out.
 
 A modal dialog asks before a namespace becomes public or private or is
 deleted, before a grant is removed, before a principal is disabled, enabled,

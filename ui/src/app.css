@@ -442,6 +442,63 @@ details > summary {
 	opacity: 0;
 }
 
+/* A table with this class shows each row as a block on a narrow screen: the
+   cell with the class `key` as its heading, and under it every other cell
+   with its `data-label`, the heading of the column, at its side. Such a cell
+   has one element or text in it, and one with the class `none` goes. */
+@media (max-width: 640px) {
+	.blocks,
+	.blocks :is(tbody, tr, td) {
+		display: block;
+	}
+
+	.blocks thead {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+
+	.blocks tbody {
+		border-top: 1px solid var(--border);
+	}
+
+	.blocks tr {
+		padding: 0.75rem 0;
+		border-bottom: 1px solid var(--border);
+	}
+
+	.blocks td,
+	.blocks .number {
+		padding: 0.12rem 0;
+		border: 0;
+		text-align: left;
+	}
+
+	.blocks .key {
+		padding-bottom: 0.25rem;
+	}
+
+	.blocks td[data-label] {
+		display: grid;
+		grid-template-columns: 7rem minmax(0, 1fr);
+		gap: 0.75rem;
+		align-items: baseline;
+		justify-items: start;
+	}
+
+	.blocks td[data-label]::before {
+		content: attr(data-label);
+		font-size: 0.9rem;
+		color: var(--muted);
+	}
+
+	.blocks td.none {
+		display: none;
+	}
+}
+
 @media (max-width: 640px) {
 	.wide {
 		display: none;

@@ -5,18 +5,28 @@
 
 	let {
 		label,
-		value
+		value,
+		searchable = true
 	}: {
 		/** What it searches, as in `Search repositories`. */
 		label: string;
 		/** The `search` in the address of the page, which this sets as one types. */
 		value: string;
+		/** Whether there is anything to search. The field stays once it has shown, as one may be in it. */
+		searchable?: boolean;
 	} = $props();
 
 	const id = $props.id();
 
 	let typed = $state(untrack(() => value));
+	let shown = $state(untrack(() => searchable));
 	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	$effect.pre(() => {
+		if (searchable) {
+			shown = true;
+		}
+	});
 
 	function search() {
 		clearTimeout(timer);
@@ -41,23 +51,25 @@
 	});
 </script>
 
-<form
-	role="search"
-	onsubmit={(event) => {
-		event.preventDefault();
-		search();
-	}}
->
-	<label class="offscreen" for={id}>{label}</label>
-	<input
-		{id}
-		type="search"
-		name="search"
-		placeholder={label}
-		bind:value={typed}
-		{oninput}
-		autocomplete="off"
-		autocapitalize="none"
-		spellcheck="false"
-	/>
-</form>
+{#if shown}
+	<form
+		role="search"
+		onsubmit={(event) => {
+			event.preventDefault();
+			search();
+		}}
+	>
+		<label class="offscreen" for={id}>{label}</label>
+		<input
+			{id}
+			type="search"
+			name="search"
+			placeholder={label}
+			bind:value={typed}
+			{oninput}
+			autocomplete="off"
+			autocapitalize="none"
+			spellcheck="false"
+		/>
+	</form>
+{/if}
