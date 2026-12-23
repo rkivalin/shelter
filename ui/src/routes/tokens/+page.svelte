@@ -1,13 +1,14 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import TokenList from '#lib/components/TokenList.svelte';
+	import { titleOf } from '#lib/title.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 </script>
 
 <svelte:head>
-	<title>Your tokens · shelter</title>
+	<title>{titleOf('Your tokens')}</title>
 </svelte:head>
 
 <h1>Your tokens</h1>

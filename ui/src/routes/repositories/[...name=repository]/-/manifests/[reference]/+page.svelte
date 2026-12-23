@@ -19,6 +19,8 @@
 		sentence,
 		shortDigest
 	} from '#lib/format.js';
+	import { REPOSITORIES } from '#lib/sections.js';
+	import { titleOf } from '#lib/title.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -27,6 +29,7 @@
 	let manifest = $derived(data.manifest);
 	let document = $derived(data.document);
 	let path = $derived(`/repositories/${repository.name}`);
+	let reference = $derived(data.tag === null ? `@${shortDigest(manifest.digest)}` : `:${data.tag}`);
 	let kind = $derived(kindOf(manifest.media_type, manifest.artifact_type));
 	let index = $derived(isIndex(manifest.media_type));
 	let commands = $derived(
@@ -55,9 +58,7 @@
 </script>
 
 <svelte:head>
-	<title
-		>{repository.name}{data.tag === null ? `@${shortDigest(manifest.digest)}` : `:${data.tag}`} · shelter</title
-	>
+	<title>{titleOf(`${repository.name}${reference}`, REPOSITORIES)}</title>
 </svelte:head>
 
 <Crumbs crumbs={[...crumbsOf(repository), { name: repository.name, href: path }]} />

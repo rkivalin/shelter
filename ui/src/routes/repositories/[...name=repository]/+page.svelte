@@ -15,6 +15,8 @@
 		sentence,
 		shortDigest
 	} from '#lib/format.js';
+	import { REPOSITORIES } from '#lib/sections.js';
+	import { titleOf } from '#lib/title.js';
 	import type { Tags } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -52,7 +54,7 @@
 </script>
 
 <svelte:head>
-	<title>{repository.name} · shelter</title>
+	<title>{titleOf(repository.name, REPOSITORIES)}</title>
 </svelte:head>
 
 <Crumbs crumbs={crumbsOf(repository)} />

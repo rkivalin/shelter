@@ -15,6 +15,8 @@
 	import Problem from '#lib/components/Problem.svelte';
 	import Sentence from '#lib/components/Sentence.svelte';
 	import Time from '#lib/components/Time.svelte';
+	import { ACTIVITY } from '#lib/sections.js';
+	import { titleOf } from '#lib/title.js';
 	import type { RegistryEvents } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -48,7 +50,7 @@
 </script>
 
 <svelte:head>
-	<title>Activity · shelter</title>
+	<title>{titleOf(ACTIVITY.name)}</title>
 </svelte:head>
 
 <h1>Activity</h1>

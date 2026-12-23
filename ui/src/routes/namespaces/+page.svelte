@@ -2,6 +2,8 @@
 	import NewNamespace from '#lib/components/NewNamespace.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import { dialogs } from '#lib/dialogs.svelte.js';
+	import { NAMESPACES } from '#lib/sections.js';
+	import { titleOf } from '#lib/title.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -11,7 +13,7 @@
 </script>
 
 <svelte:head>
-	<title>Namespaces · shelter</title>
+	<title>{titleOf(NAMESPACES.name)}</title>
 </svelte:head>
 
 <div class="head">

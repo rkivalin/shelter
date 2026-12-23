@@ -8,6 +8,7 @@
 	import { ALLOWS, given } from '#lib/permissions.js';
 	import { named } from '#lib/phrase.js';
 	import { PRINCIPALS } from '#lib/sections.js';
+	import { titleOf } from '#lib/title.js';
 	import type { Principal } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -88,7 +89,7 @@
 </script>
 
 <svelte:head>
-	<title>{principal.name} · Principals · shelter</title>
+	<title>{titleOf(principal.name, data.readsPrincipals ? PRINCIPALS : undefined)}</title>
 </svelte:head>
 
 {#if data.readsPrincipals}

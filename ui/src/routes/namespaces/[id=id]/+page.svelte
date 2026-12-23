@@ -7,6 +7,7 @@
 	import Time from '#lib/components/Time.svelte';
 	import { namespaceNamed } from '#lib/phrase.js';
 	import { NAMESPACES } from '#lib/sections.js';
+	import { titleOf } from '#lib/title.js';
 	import type { Namespace, Visibility } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -60,7 +61,7 @@
 </script>
 
 <svelte:head>
-	<title>{name} · Namespaces · shelter</title>
+	<title>{titleOf(name, NAMESPACES)}</title>
 </svelte:head>
 
 <Crumbs crumbs={[NAMESPACES]} />

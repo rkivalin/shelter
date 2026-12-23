@@ -1061,7 +1061,9 @@ itself. The address stays as it was.
 Over its title, the page of a repository, a manifest, a namespace or a
 principal has links to the pages that it is under. A repository is under
 its namespace, which is no link for a viewer who may not open it. A viewer
-who may not list the principals has none over its own page.
+who may not list the principals has none over its own page. The title in
+the browser names what the page shows and its section, as in
+`library/app · Repositories · shelter`.
 
 Pages:
 

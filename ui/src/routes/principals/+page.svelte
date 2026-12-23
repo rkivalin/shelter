@@ -2,6 +2,8 @@
 	import NewRobot from '#lib/components/NewRobot.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import { dialogs } from '#lib/dialogs.svelte.js';
+	import { PRINCIPALS } from '#lib/sections.js';
+	import { titleOf } from '#lib/title.js';
 	import type { Principal } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -21,7 +23,7 @@
 </script>
 
 <svelte:head>
-	<title>Principals · shelter</title>
+	<title>{titleOf(PRINCIPALS.name)}</title>
 </svelte:head>
 
 <div class="head">

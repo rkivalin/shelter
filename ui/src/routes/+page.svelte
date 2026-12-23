@@ -5,6 +5,8 @@
 	import Command from '#lib/components/Command.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import { sentence } from '#lib/format.js';
+	import { REPOSITORIES } from '#lib/sections.js';
+	import { titleOf } from '#lib/title.js';
 	import type { Repositories } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
@@ -48,7 +50,7 @@
 </script>
 
 <svelte:head>
-	<title>Repositories · shelter</title>
+	<title>{titleOf(REPOSITORIES.name)}</title>
 </svelte:head>
 
 <div class="head">

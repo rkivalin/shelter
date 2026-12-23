@@ -3,6 +3,7 @@
 	import { goto, invalidate } from '$app/navigation';
 	import { VIEWER, api } from '#lib/api.js';
 	import { sentence } from '#lib/format.js';
+	import { titleOf } from '#lib/title.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -45,7 +46,7 @@
 </script>
 
 <svelte:head>
-	<title>Sign in · shelter</title>
+	<title>{titleOf('Sign in')}</title>
 </svelte:head>
 
 <div class="sign-in">
