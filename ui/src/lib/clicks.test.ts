@@ -149,6 +149,16 @@ describe('Clicks', () => {
 		]);
 	});
 
+	it('takes no key on a dialog that has only just shown', () => {
+		const clicks = new Clicks();
+		expect(clicks.early(dialog, 100)).toBe(false);
+		clicks.shown(1000);
+		expect(clicks.early(dialog, 990)).toBe(true);
+		expect(clicks.early(dialog, 1299)).toBe(true);
+		expect(clicks.early(dialog, 1300)).toBe(false);
+		expect(clicks.early(null, 1100)).toBe(false);
+	});
+
 	it('takes a press on a dialog once one can have aimed, and on the spot of the button later', () => {
 		expect(straysTapped({ at: 0 }, { at: 1110, shown: 800, y: 400, dialog })).toEqual([
 			false,

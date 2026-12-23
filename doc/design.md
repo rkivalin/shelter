@@ -1176,10 +1176,10 @@ to the page or the dialog that the first was on, and do nothing on another,
 as on the page that a link led to, until they pause or have gone on for a
 second and a half. Nor do they press what comes in the place of the control
 that the first was on, as when a button takes its own row out of a list. A
-press on another spot counts at once, but a dialog takes none from a mouse
-or a finger until it has shown for 0.3 s, as it may open with the answer to
-a request. Enter held down presses one button only. None of these runs an
-action whose question only just showed.
+press on another spot counts at once, but a dialog takes none, from a mouse,
+a finger or a key, until it has shown for 0.3 s, as it may open with the
+answer to a request. Enter held down presses one button only. None of these
+runs an action whose question only just showed.
 
 The forms that create a namespace and a robot and that add and edit a grant
 are dialogs too. The button that adds to a list is next to its title. An

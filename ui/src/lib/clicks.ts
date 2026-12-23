@@ -20,8 +20,8 @@ const SPOT = 40;
 
 /**
  * How long a dialog takes no press after it shows, in milliseconds: nobody
- * reads it and aims in that time, and a finger may be on its way already
- * when the answer to a request opens it.
+ * reads it and aims in that time, and a finger, or a second Enter, may be on
+ * its way already when the answer to a request opens it.
  */
 const SHOWN = 300;
 
@@ -86,12 +86,20 @@ export class Clicks {
 	}
 
 	/**
+	 * Whether a press at the time `at`, by a key too, comes before anyone has
+	 * seen `dialog`, which it is on. The page is never too new for one.
+	 */
+	early(dialog: unknown, at: number): boolean {
+		return dialog !== null && at - this.#shown < SHOWN;
+	}
+
+	/**
 	 * Whether `press` strays: its row began on another dialog or page or on a
 	 * control that is gone, or the dialog that it is on has only just shown.
 	 */
 	press(press: Press): boolean {
 		const on = press.dialog ?? this.#page;
-		const early = press.dialog !== null && press.at - this.#shown < SHOWN;
+		const early = this.early(press.dialog, press.at);
 		if (this.#first === null || !this.#continues(press, this.#first)) {
 			this.#first = press;
 			// The second tap of a double tap that came early strays as well.

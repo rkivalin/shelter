@@ -9,6 +9,10 @@
 	// It comes before the new page shows.
 	onNavigate(() => clicks.navigated());
 
+	function dialogOf(event: Event): Element | null {
+		return (event.target as Element).closest('dialog');
+	}
+
 	function stop(event: Event) {
 		event.preventDefault();
 		event.stopPropagation();
@@ -22,7 +26,7 @@
 	function onmousedown(event: MouseEvent) {
 		const target = event.target as Element;
 		const press = {
-			dialog: target.closest('dialog'),
+			dialog: dialogOf(event),
 			control: target.closest(CONTROL),
 			x: event.clientX,
 			y: event.clientY,
@@ -35,9 +39,11 @@
 		}
 	}
 
-	// A click that the keyboard made has no number, and ends no press.
+	// A click that the keyboard made, as Enter in a field does on the button
+	// that submits, has no number and ends no press.
 	function onclick(event: MouseEvent) {
-		if (event.detail > 0 && clicks.click(at(event))) {
+		const time = at(event);
+		if (event.detail > 0 ? clicks.click(time) : clicks.early(dialogOf(event), time)) {
 			stop(event);
 		}
 	}
