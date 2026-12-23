@@ -20,8 +20,8 @@
 		shown?: boolean;
 		/** Whether it is wide, as for a list or a command. */
 		broad?: boolean;
-		/** Whether a screen reader reads the whole body when it opens. */
-		described?: boolean;
+		/** Whether a screen reader reads the whole body when it opens, or the ids of the parts that it reads. */
+		described?: boolean | string;
 		/** Whether Enter in a field submits. The button does so always. */
 		enters?: () => boolean;
 		/** Called for Escape and for a click outside, which close nothing by themselves. */
@@ -92,7 +92,7 @@
 	class:broad
 	closedby="none"
 	aria-labelledby={`${id}-title`}
-	aria-describedby={described ? `${id}-body` : undefined}
+	aria-describedby={described === true ? `${id}-body` : described || undefined}
 	oncancel={(event) => event.preventDefault()}
 	onfocusin={(event) => {
 		if (event.target !== dialog) {

@@ -855,8 +855,8 @@ whose rules it was: `{"by": "retention", "namespace": "team/"}`. The blobs
 that the deleted manifests used are left to garbage collection (§8.2).
 
 The API answers which tags a rule set would delete at the moment, before
-the rule set is stored (§9). That is the dry run of the UI. It names the
-first 1000 tags and counts them all.
+the rule set is stored (§9). The UI asks it before it saves rules. The
+answer names the first 1000 tags and counts them all.
 
 Races, and why they're safe:
 
@@ -1136,6 +1136,24 @@ outside asks before it is lost. While nothing is entered, Enter in a field
 doesn't submit the form, though its button does: an empty prefix is a valid
 one, and a second Enter on the button that opened the form would create the
 root namespace.
+
+Retention rules are saved only from a dialog that shows what they delete,
+as the tags don't come back. While the rules in the editor differ from the
+stored ones, a bar at the bottom of the view says that they aren't saved,
+and discards the changes or reviews them. The review asks for a dry run
+(§8.1), and the dialog lists the tags that it names, says how many more
+there are, and saves exactly the rules that the dry run was asked for. Its
+button is red when tags go. While the answer is on its way the bar says
+that the page is looking, and an edit calls the dialog off. The untagged
+manifests that would go aren't counted. Stored rules that can delete
+something show the same list without saving.
+
+Every field that is wrong is marked, with an error under it that has the
+name of the field on the page and not the one in the API, and the first of
+them gets the focus. The errors come from the dry run. The page finds only
+what it can't ask the API: a count that isn't a number, or is one that the
+API can't read. A list without a rule isn't reviewed either, and the page
+says so as soon as the last rule is gone.
 
 What an action changed shows in one status line, under the header of every
 page: "Removed the grant of deploy in team/". It is announced to a screen

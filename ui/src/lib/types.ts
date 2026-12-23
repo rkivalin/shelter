@@ -81,6 +81,16 @@ export interface Rules {
 	delete_untagged_after?: string;
 }
 
+/**
+ * What is wrong with one field of what a request sent. `rule` counts the
+ * retention rules from 1, for a field that is in one.
+ */
+export interface FieldError {
+	rule?: number;
+	field: string;
+	message: string;
+}
+
 /** The tags that retention rules would delete: the first 1000, and how many there are. */
 export interface DryRun {
 	tags: { repository: string; tag: string; digest: string; pushed_at: string }[];

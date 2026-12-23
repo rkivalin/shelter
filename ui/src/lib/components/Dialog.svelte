@@ -5,6 +5,7 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Problem from '#lib/components/Problem.svelte';
 	import { dialogs, type Done } from '#lib/dialogs.svelte.js';
+	import { focusWrong } from '#lib/focus.js';
 	import type { Phrase } from '#lib/phrase.js';
 	import { status } from '#lib/status.svelte.js';
 
@@ -19,21 +20,21 @@
 		children
 	}: {
 		title: Phrase;
-		/** The name of the action, on the button that runs it. */
-		action: string;
+		/** The name of the action, on the button that runs it. A dialog without one only shows something. */
+		action?: string;
 		/** Whether the action can't be undone. */
 		danger?: boolean;
 		/** Whether the dialog is wide, as for a list or a command. */
 		broad?: boolean;
-		/** Whether a screen reader reads the whole body when it opens, as for a question. */
-		described?: boolean;
+		/** Whether a screen reader reads the whole body when it opens, as for a question, or the ids of the parts that it reads. */
+		described?: boolean | string;
 		/** Whether only the button of the action closes it, as for what shows once. */
 		locked?: boolean;
 		/**
 		 * Runs the action. The dialog stays when it gives `null`, having marked
 		 * the fields that are wrong, and when it throws, which shows at the top.
 		 */
-		submit: () => Promise<Done | null>;
+		submit?: () => Promise<Done | null>;
 		/** The body. Each control in it has a `name`, which tells whether something was entered. */
 		children: Snippet;
 	} = $props();
@@ -77,7 +78,7 @@
 	}
 
 	async function onsubmit() {
-		if (working) {
+		if (working || submit === undefined) {
 			return;
 		}
 		working = true;
@@ -86,10 +87,10 @@
 		try {
 			const done = await submit();
 			if (done === null) {
-				await tick();
-				const wrong = top?.closest('form')?.querySelector<HTMLElement>('[aria-invalid="true"]');
-				wrong?.focus({ preventScroll: true });
-				wrong?.closest('.field')?.scrollIntoView({ block: 'nearest' });
+				const form = top?.closest('form');
+				if (form) {
+					await focusWrong(form);
+				}
 			} else {
 				await dialogs.finish(done);
 			}
@@ -126,11 +127,19 @@
 	{@render children()}
 	{#snippet foot()}
 		{#if !locked}
-			<button type="button" class="button" onclick={cancel} aria-disabled={working}>Cancel</button>
+			<button type="button" class="button" onclick={cancel} aria-disabled={working}>
+				{action === undefined ? 'Close' : 'Cancel'}
+			</button>
 		{/if}
-		<button type="submit" class={['button', danger ? 'danger' : 'primary']} aria-disabled={working}>
-			{action}
-		</button>
+		{#if action !== undefined}
+			<button
+				type="submit"
+				class={['button', danger ? 'danger' : 'primary']}
+				aria-disabled={working}
+			>
+				{action}
+			</button>
+		{/if}
 	{/snippet}
 </Modal>
 

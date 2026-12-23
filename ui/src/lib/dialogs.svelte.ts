@@ -22,18 +22,18 @@ class Dialogs {
 	opened = $state.raw<Opened | null>(null);
 
 	/**
-	 * Opens the dialog that `component` has, for the press of `button`, which
+	 * Opens the dialog that `component` has, for the press of `control`, which
 	 * gets the focus back when it closes. A dialog that opens another in its
-	 * place leaves `button` out.
+	 * place leaves `control` out.
 	 */
 	open<Props extends object>(
 		component: Component<Props>,
 		props: Props,
-		button?: HTMLButtonElement
+		control?: HTMLElement
 	): void {
-		const place = button === undefined ? this.opened?.place : placeOf(button);
+		const place = control === undefined ? this.opened?.place : placeOf(control);
 		if (place === undefined) {
-			throw new Error('a dialog is opened by a button');
+			throw new Error('a dialog is opened by a control');
 		}
 		this.opened = { component, props, place } as unknown as Opened;
 	}

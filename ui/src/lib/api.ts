@@ -1,5 +1,6 @@
 import { error, redirect } from '@sveltejs/kit';
 import type { Phrase } from './phrase.js';
+import type { FieldError } from './types.js';
 
 /** What the load of who the viewer is depends on, to be run again. */
 export const VIEWER = 'shelter:viewer';
@@ -8,7 +9,9 @@ export const VIEWER = 'shelter:viewer';
 export class ApiError extends Error {
 	constructor(
 		readonly status: number,
-		message: string
+		message: string,
+		/** What is wrong with each field that was sent, where the API says it. */
+		readonly errors: readonly FieldError[] = []
 	) {
 		super(message);
 	}
@@ -36,7 +39,7 @@ export async function api<T>(
 	}
 	const response = await fetcher(path, { ...init, method, headers, credentials: 'same-origin' });
 	if (!response.ok) {
-		throw new ApiError(response.status, await message(response));
+		throw await failure(response);
 	}
 	if (response.status === 204) {
 		return undefined as T;
@@ -44,19 +47,20 @@ export async function api<T>(
 	return (await response.json()) as T;
 }
 
-async function message(response: Response): Promise<string> {
+async function failure(response: Response): Promise<ApiError> {
+	const { status, statusText } = response;
 	try {
 		const body: unknown = await response.json();
 		if (typeof body === 'object' && body !== null && 'error' in body) {
-			const error = (body as { error: unknown }).error;
+			const { error, errors } = body as { error: unknown; errors?: FieldError[] };
 			if (typeof error === 'string') {
-				return error;
+				return new ApiError(status, error, errors);
 			}
 		}
 	} catch {
 		// The answer has no message of its own, as one from a proxy.
 	}
-	return response.statusText || `the request failed with ${response.status}`;
+	return new ApiError(status, statusText || `the request failed with ${status}`);
 }
 
 /**

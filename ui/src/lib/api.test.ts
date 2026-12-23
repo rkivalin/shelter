@@ -30,8 +30,16 @@ describe('api', () => {
 	it('throws the message of a failure', async () => {
 		const failed = api(answering(404, '{"error":"no such repository"}'), '/api/v1/x');
 		await expect(failed).rejects.toEqual(new ApiError(404, 'no such repository'));
+		await expect(failed).rejects.toMatchObject({ errors: [] });
 		const plain = api(answering(502, '<html>bad gateway</html>'), '/api/v1/x');
 		await expect(plain).rejects.toMatchObject({ status: 502 });
+	});
+
+	it('keeps what a failure says of each field', async () => {
+		const errors = [{ rule: 2, field: 'pattern', message: 'the pattern is wrong' }];
+		const body = JSON.stringify({ error: 'rule 2: the pattern is wrong', errors });
+		const failed = api(answering(400, body), '/api/v1/x');
+		await expect(failed).rejects.toMatchObject({ message: 'rule 2: the pattern is wrong', errors });
 	});
 });
 

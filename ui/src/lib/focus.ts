@@ -3,35 +3,46 @@
 
 import { tick } from 'svelte';
 
-/** The button that began an action, and the heading of the part of the page that it is in. */
+/** The control that began an action, and the heading of the part of the page that it is in. */
 export interface Place {
-	button: HTMLButtonElement;
+	control: HTMLElement;
 	heading: HTMLElement | null;
 }
 
-/** Where `button` is now, for {@link focusPlace} once the action is over. */
-export function placeOf(button: HTMLButtonElement): Place {
-	return { button, heading: button.closest('section')?.querySelector('h2') ?? null };
+/** Where `control` is now, for {@link focusPlace} once the action is over. */
+export function placeOf(control: HTMLElement): Place {
+	return { control, heading: control.closest('section')?.querySelector('h2') ?? null };
 }
 
 /**
- * Puts the focus back on the button that began an action, once the page
- * shows what it did, unless something else has taken it. Where the button
- * is gone or can't be pressed, it goes to the heading over it, and without
- * one to the title of the page.
+ * Puts the focus back on the control that began an action, once the page
+ * shows what it did, unless something else has taken it. Where the control
+ * is gone or disabled, it goes to the heading over it, and without one to
+ * the title of the page.
  */
-export async function focusPlace({ button, heading }: Place): Promise<void> {
+export async function focusPlace({ control, heading }: Place): Promise<void> {
 	await tick();
 	if (document.activeElement !== null && document.activeElement !== document.body) {
 		return;
 	}
-	if (button.isConnected && !button.disabled) {
-		button.focus();
+	if (control.isConnected && !control.matches(':disabled')) {
+		control.focus();
 	} else if (heading?.isConnected) {
 		focusOn(heading);
 	} else {
 		focusTitle();
 	}
+}
+
+/**
+ * Puts the focus on the first control in `form` that is marked as wrong,
+ * once it shows, and brings it into view with its error.
+ */
+export async function focusWrong(form: HTMLElement): Promise<void> {
+	await tick();
+	const wrong = form.querySelector<HTMLElement>('[aria-invalid="true"]');
+	wrong?.focus({ preventScroll: true });
+	wrong?.closest('.field')?.scrollIntoView({ block: 'nearest' });
 }
 
 /**
