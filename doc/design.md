@@ -1089,7 +1089,8 @@ Pages:
   when the last push was and what the viewer may do there. It lists the
   tags, newest first or by name, with their kind (image, index, chart, other
   artifact), platforms and referrers (signatures, SBOMs), digest, size, last
-  push and a pull command to copy. The list, and the links over the title of
+  push, which a button switches from the age to the time to the second, and
+  a pull command to copy. The list, and the links over the title of
   the page, name the namespace of a repository, and link to its page for a
   viewer who may open it.
 - **Manifest view:** by tag or by digest, with copyable pull commands

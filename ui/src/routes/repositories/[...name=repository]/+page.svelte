@@ -4,6 +4,7 @@
 	import Command from '#lib/components/Command.svelte';
 	import Copy from '#lib/components/Copy.svelte';
 	import Crumbs from '#lib/components/Crumbs.svelte';
+	import ExactTimes from '#lib/components/ExactTimes.svelte';
 	import More from '#lib/components/More.svelte';
 	import Name from '#lib/components/Name.svelte';
 	import Time from '#lib/components/Time.svelte';
@@ -31,6 +32,8 @@
 	let path = $derived(`/repositories/${repository.name}`);
 	let pushing = $derived(repository.permissions.includes('push'));
 
+	/** Whether the push of every tag shows to the second. */
+	let exact = $state(false);
 	let table = $state<HTMLTableElement>();
 
 	function read(after: string): Promise<Tags> {
@@ -89,6 +92,7 @@
 				By name
 			</a>
 		</nav>
+		<ExactTimes bind:exact />
 	</div>
 	<div class="scroll">
 		<table class="table blocks" bind:this={table}>
@@ -134,7 +138,9 @@
 							</a>
 						</td>
 						<td class="number" data-label="Size">{formatSize(tag.blob_size)}</td>
-						<td class="date muted" data-label="Pushed"><Time at={tag.pushed_at} /></td>
+						<td class="muted" class:date={!exact} data-label="Pushed">
+							<Time at={tag.pushed_at} {exact} />
+						</td>
 						<td class="copies">
 							<Copy text={pull} label="Copy pull" what={`command of ${tag.name}`} />
 						</td>
@@ -179,6 +185,7 @@
 	}
 
 	.sort {
+		margin-left: auto;
 		display: flex;
 		gap: 1rem;
 		font-size: 0.9rem;
