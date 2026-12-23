@@ -1,8 +1,9 @@
-import { read } from '#lib/api.js';
-import type { Tokens } from '#lib/types.js';
+import { redirect } from '@sveltejs/kit';
+import { signInPath } from '#lib/api.js';
+import { tokensPath } from '#lib/sections.js';
 import type { PageLoad } from './$types';
 
-export const load: PageLoad = async ({ fetch, url }) => {
-	const { tokens } = await read<Tokens>(fetch, '/api/v1/principals/self/tokens', url);
-	return { tokens };
+export const load: PageLoad = async ({ parent, url }) => {
+	const { viewer } = await parent();
+	redirect(307, viewer === null ? signInPath(url) : tokensPath(viewer.id));
 };

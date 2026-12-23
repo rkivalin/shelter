@@ -15,7 +15,8 @@ A principal is whoever a request comes from:
   tokens.
 - A **robot** is a principal for a machine, such as a CI pipeline. A global
   admin creates it under Principals in the web UI, grants it what it needs
-  and creates an access token for it.
+  in the namespaces, and creates an access token for it under Tokens on its
+  page.
 - A **managed robot** comes from the principals file of the configuration,
   with a password hash ([Managed robots](#managed-robots)). It is for
   credentials that the tools that set up a host know anyway, and it is
@@ -116,7 +117,8 @@ A new registry has no admin. The first one is either:
 - **a managed robot with the admin flag**, which signs in to the web UI
   with its name and its password.
 
-A global admin then makes other principals global admins under Principals.
+A global admin then makes other principals global admins, under Settings on
+their pages.
 
 ## Access tokens
 
@@ -127,8 +129,9 @@ it is created.
 
 - A user creates its own tokens under "Your tokens" in the web UI, with a
   name of its choice and a lifetime: 7, 30 or 90 days, a year or no expiry.
-  A global admin creates the tokens of robots on their pages, and may delete
-  the token of anyone, but not create one in the name of a user.
+  A global admin creates the tokens of a robot under Tokens on the page of
+  the robot, and may delete the token of anyone, but not create one in the
+  name of a user.
 - A client logs in with the name of the principal and the token as the
   password. The web UI shows the command:
 

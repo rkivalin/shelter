@@ -100,12 +100,13 @@ describe('currentLink', () => {
 
 	it("is the viewer's name on its own page, and no section", () => {
 		expect(currentLink('/principals/6', principal(6, true))).toBe('/principals/6');
-		expect(currentLink('/principals/6/tokens', principal(6))).toBe('/principals/6');
+		expect(currentLink('/principals/6/settings', principal(6))).toBe('/principals/6');
 		expect(currentLink('/principals/61', principal(6, true))).toBe('/principals');
 	});
 
-	it('is that of the tokens on their page', () => {
-		expect(currentLink('/tokens', principal(6))).toBe('/tokens');
+	it("is that of the viewer's tokens on their tab", () => {
+		expect(currentLink('/principals/6/tokens', principal(6))).toBe('/principals/6/tokens');
+		expect(currentLink('/principals/7/tokens', principal(6, true))).toBe('/principals');
 	});
 
 	it('is none on a page that the header has no link to', () => {

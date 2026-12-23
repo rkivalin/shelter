@@ -1038,9 +1038,10 @@ public, as an anonymous pull gets it.
 The header has two groups of links. After the name of the registry come the
 sections: Repositories, Namespaces, Principals and Activity. On the right
 is what is the viewer's own: "Your tokens", the page of the viewer under
-its name, and Sign out. The own page is current under the name alone, and
-not under Principals. A viewer who isn't signed in gets Repositories and
-"Sign in".
+its name, and Sign out. Both links lead to the viewer's page among the
+principals, "Your tokens" to the tab with its tokens, as `/tokens` does.
+That page is current under these links alone, and not under Principals. A
+viewer who isn't signed in gets Repositories and "Sign in".
 
 Principals shows to whoever may list them: a global admin, and an admin of
 a namespace. The UI tells the latter by the `permissions` in the list of
@@ -1106,15 +1107,25 @@ Pages:
   - **Settings**, `/namespaces/{id}/settings`: its visibility, and for a
     global admin its deletion.
 - **Principals** (global admin, admin of a namespace): users and robots. A
-  global admin creates robots, disables and deletes principals, gives and
-  takes the global admin flag, and sees a principal's grants and tokens. A
-  managed principal is read-only there. An admin of a namespace changes
-  nothing there, and sees of a principal the grants in the namespaces it
-  administers only, which the page says. The viewer's own page has all of
-  its grants.
-- **Your tokens:** your own access tokens. A new one is shown once, with the
-  command that logs in with it. Global admins manage the tokens of robots
-  on their pages, and delete those of users.
+  global admin creates robots.
+- **A principal:** its kind, whether it is a global admin or disabled, how
+  it logs in and when it was created. A managed principal says on every tab
+  that the principals file manages it, and what the file decides. The
+  viewer's own page is this one too. It has up to three tabs, and none for
+  an admin of a namespace on the page of another principal, who sees what
+  the first of them shows:
+  - **Grants**, `/principals/{id}`: the namespaces that it has a grant in,
+    with the visibility and the permissions. An admin of a namespace sees
+    the grants in the namespaces it administers only, which the page says.
+    The viewer's own page has all of its grants.
+  - **Tokens**, `/principals/{id}/tokens`, for the principal itself and for
+    a global admin: its access tokens. A new one is shown once, with the
+    command that logs in with it. A user creates its own tokens, and a
+    global admin those of robots. Both delete them.
+  - **Settings**, `/principals/{id}/settings`, for a global admin on another
+    principal: disabling and enabling it, the global admin flag and its
+    deletion. A managed principal has nothing to change there, and can be
+    deleted once it has left the principals file.
 - A change that a read-only database refuses (§10.1) keeps what was typed,
   and the page says that the registry is read-only for now.
 - **Activity** (signed in): what was pushed, deleted and changed, the most

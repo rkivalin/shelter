@@ -6,7 +6,7 @@
 	import { dialogs } from '#lib/dialogs.svelte.js';
 	import { focusContent, focusTitle } from '#lib/focus.js';
 	import { sentence } from '#lib/format.js';
-	import { OWN_TOKENS, currentLink, principalPath, sectionsFor } from '#lib/sections.js';
+	import { currentLink, principalPath, sectionsFor, tokensPath } from '#lib/sections.js';
 	import { status } from '#lib/status.svelte.js';
 	import type { Principal } from '#lib/types.js';
 	import { unsaved } from '#lib/unsaved.js';
@@ -115,7 +115,7 @@
 			{#if viewer}
 				{@const own = principalPath(viewer.id)}
 				<nav aria-label="Account">
-					{@render link(OWN_TOKENS, 'Your tokens')}
+					{@render link(tokensPath(viewer.id), 'Your tokens')}
 					<a class="viewer" href={own} aria-current={current === own ? 'page' : undefined}>
 						<span class="name" title={viewer.name}>{viewer.name}</span>
 						{#if viewer.admin}<span class="chip">admin</span>{/if}
