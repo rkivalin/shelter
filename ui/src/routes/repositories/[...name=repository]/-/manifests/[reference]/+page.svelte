@@ -4,10 +4,14 @@
 	import Copy from '#lib/components/Copy.svelte';
 	import Crumbs from '#lib/components/Crumbs.svelte';
 	import ImageConfig from '#lib/components/ImageConfig.svelte';
+	import Json from '#lib/components/Json.svelte';
+	import Name from '#lib/components/Name.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import { crumbsOf } from '#lib/crumbs.js';
 	import { attestationOf } from '#lib/document.js';
 	import {
+		formatAge,
+		formatDay,
 		formatSize,
 		formatTime,
 		isIndex,
@@ -31,6 +35,8 @@
 	let path = $derived(`/repositories/${repository.name}`);
 	let reference = $derived(data.tag === null ? `@${shortDigest(manifest.digest)}` : `:${data.tag}`);
 	let kind = $derived(kindOf(manifest.media_type, manifest.artifact_type));
+	/** Whether the age of the push is the day it was on, which the time to the second has too. */
+	let aged = $derived(formatAge(manifest.pushed_at) === formatDay(manifest.pushed_at));
 	let index = $derived(isIndex(manifest.media_type));
 	let commands = $derived(
 		pullCommands(
@@ -54,7 +60,6 @@
 	);
 	let layersSize = $derived(document.layers.reduce((sum, layer) => sum + (layer.size ?? 0), 0));
 	let annotations = $derived(Object.entries(document.annotations));
-	let raw = $derived(JSON.stringify(manifest.manifest, null, 2));
 </script>
 
 <svelte:head>
@@ -64,11 +69,9 @@
 <Crumbs crumbs={[...crumbsOf(repository), { name: repository.name, href: path }]} />
 <div class="title">
 	<h1>
-		{#if data.tag === null}
-			{repository.name}<span class="muted">@{shortDigest(manifest.digest)}</span>
-		{:else}
-			{repository.name}<span class="muted">:</span>{data.tag}
-		{/if}
+		<Name name={repository.name} />{#if data.tag === null}<wbr /><span class="muted">
+				@{shortDigest(manifest.digest)}
+			</span>{:else}<span class="muted">:</span><wbr /><Name name={data.tag} />{/if}
 	</h1>
 	<span class="chip strong">{kind}</span>
 </div>
@@ -86,11 +89,16 @@
 		<dt>Digest</dt>
 		<dd class="digest">
 			<span class="mono">{manifest.digest}</span>
-			<Copy text={manifest.digest} />
+			<Copy text={manifest.digest} what="the digest" />
 		</dd>
 		<dt>Pushed</dt>
 		<dd>
-			<Time at={manifest.pushed_at} /> <span class="muted">({formatTime(manifest.pushed_at)})</span>
+			{#if aged}
+				{formatTime(manifest.pushed_at)}
+			{:else}
+				<Time at={manifest.pushed_at} />
+				<span class="muted">({formatTime(manifest.pushed_at)})</span>
+			{/if}
 		</dd>
 		<dt>Size</dt>
 		<dd>
@@ -108,9 +116,7 @@
 		{#if manifest.subject}
 			<dt>Refers to</dt>
 			<dd class="mono">
-				<a href={`${path}/-/manifests/${manifest.subject}`} title={manifest.subject}>
-					{shortDigest(manifest.subject)}
-				</a>
+				<a href={`${path}/-/manifests/${manifest.subject}`}>{manifest.subject}</a>
 			</dd>
 		{/if}
 		{#if manifest.tags.length > 0}
@@ -136,7 +142,7 @@
 	<section>
 		<h2>Manifests</h2>
 		<div class="scroll">
-			<table class="table">
+			<table class="table blocks">
 				<thead>
 					<tr>
 						<th>Platform</th>
@@ -148,35 +154,35 @@
 				<tbody>
 					{#each listed as { entry, child, platform, attests }, position (position)}
 						<tr>
-							<td class="mono">
-								{#if attests !== null}
-									<span class="muted">attestation</span>
-									{#if attests !== ''}
-										of <a href={`${path}/-/manifests/${attests}`} title={attests}>
-											{shortDigest(attests)}
-										</a>
-									{/if}
+							<td class="key">
+								{#if attests === ''}
+									attestation
+								{:else if attests !== null}
+									attestation of
+									<a class="mono" href={`${path}/-/manifests/${attests}`} title={attests}>
+										{shortDigest(attests)}
+									</a>
 								{:else}
-									{platform ?? '—'}
+									<span class="mono">{platform ?? '—'}</span>
 								{/if}
 							</td>
-							<td>
+							<td data-label="Kind">
 								<span class="chip">
 									{attests === null
 										? kindOf(entry.mediaType ?? child?.media_type ?? '', entry.artifactType)
 										: 'attestation'}
 								</span>
 							</td>
-							<td class="mono">
+							<td data-label="Digest">
 								{#if child}
-									<a href={`${path}/-/manifests/${entry.digest}`} title={entry.digest}>
+									<a class="mono" href={`${path}/-/manifests/${entry.digest}`} title={entry.digest}>
 										{shortDigest(entry.digest)}
 									</a>
 								{:else}
-									<span title={entry.digest}>{shortDigest(entry.digest)}</span>
+									<span class="mono" title={entry.digest}>{shortDigest(entry.digest)}</span>
 								{/if}
 							</td>
-							<td class="number">
+							<td class="number" data-label="Size">
 								{#if child}
 									{formatSize(child.blob_size)}
 								{:else}
@@ -190,6 +196,12 @@
 				</tbody>
 			</table>
 		</div>
+		{#if listed.some(({ child }) => child === null)}
+			<p class="hint">
+				The JSON at the end of the page has the whole digest of a manifest that isn't in this
+				repository.
+			</p>
+		{/if}
 	</section>
 {:else}
 	{#if data.config !== null}
@@ -205,7 +217,7 @@
 				{:else if kind === 'Helm chart'}
 					<ChartConfig value={config.value} />
 				{:else}
-					<pre>{JSON.stringify(config.value, null, 2)}</pre>
+					<Json value={config.value} label="The config" />
 				{/if}
 			{/await}
 		</section>
@@ -218,10 +230,10 @@
 		</h2>
 		{#if document.layers.length > 0}
 			<div class="scroll">
-				<table class="table">
+				<table class="table blocks">
 					<thead>
 						<tr>
-							<th class="number">#</th>
+							<th>Layer</th>
 							<th>Digest</th>
 							<th>Format</th>
 							<th class="number">Size</th>
@@ -230,15 +242,26 @@
 					<tbody>
 						{#each document.layers as layer, position (position)}
 							<tr>
-								<td class="number muted">{position + 1}</td>
-								<td class="mono" title={layer.digest}>{shortDigest(layer.digest)}</td>
-								<td class="mono muted" title={layer.mediaType}>{layerFormat(layer.mediaType)}</td>
-								<td class="number">{layer.size === null ? '—' : formatSize(layer.size)}</td>
+								<td class="key position">{position + 1}</td>
+								<td data-label="Digest">
+									<span class="mono" title={layer.digest}>{shortDigest(layer.digest)}</span>
+								</td>
+								<td class="format muted" data-label="Format">
+									<span class="mono" title={layer.mediaType}>
+										<Name name={layerFormat(layer.mediaType)} />
+									</span>
+								</td>
+								<td class="number" data-label="Size">
+									{layer.size === null ? '—' : formatSize(layer.size)}
+								</td>
 							</tr>
 						{/each}
 					</tbody>
 				</table>
 			</div>
+			<p class="hint">
+				The JSON at the end of the page has the whole digest and the media type of each layer.
+			</p>
 		{/if}
 	</section>
 {/if}
@@ -246,9 +269,9 @@
 {#if annotations.length > 0}
 	<section>
 		<h2>Annotations</h2>
-		<dl class="facts">
+		<dl class="facts long">
 			{#each annotations as [key, annotation] (key)}
-				<dt class="mono">{key}</dt>
+				<dt class="mono"><Name name={key} /></dt>
 				<dd>{annotation}</dd>
 			{/each}
 		</dl>
@@ -261,7 +284,7 @@
 		<p class="muted">Nothing in this repository refers to this manifest.</p>
 	{:else}
 		<div class="scroll">
-			<table class="table">
+			<table class="table blocks">
 				<thead>
 					<tr>
 						<th>Kind</th>
@@ -273,7 +296,7 @@
 				<tbody>
 					{#each manifest.referrers as referrer (referrer.digest)}
 						<tr>
-							<td>
+							<td class="key">
 								<span class="chip" title={referrer.artifact_type ?? referrer.media_type}>
 									{referrerLabel(referrer.artifact_type, 1)}
 								</span>
@@ -285,13 +308,17 @@
 									{/each}
 								{/if}
 							</td>
-							<td class="mono">
-								<a href={`${path}/-/manifests/${referrer.digest}`} title={referrer.digest}>
+							<td data-label="Digest">
+								<a
+									class="mono"
+									href={`${path}/-/manifests/${referrer.digest}`}
+									title={referrer.digest}
+								>
 									{shortDigest(referrer.digest)}
 								</a>
 							</td>
-							<td class="number">{formatSize(referrer.size)}</td>
-							<td class="muted"><Time at={referrer.pushed_at} /></td>
+							<td class="number" data-label="Size">{formatSize(referrer.size)}</td>
+							<td class="date muted" data-label="Pushed"><Time at={referrer.pushed_at} /></td>
 						</tr>
 					{/each}
 				</tbody>
@@ -303,7 +330,7 @@
 <section>
 	<details>
 		<summary>The manifest as JSON ({formatSize(manifest.size)})</summary>
-		<pre>{raw}</pre>
+		<Json value={manifest.manifest} label="The manifest" />
 	</details>
 </section>
 
@@ -312,7 +339,11 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.6rem;
+		gap: 0.35rem 0.6rem;
+	}
+
+	h1 {
+		min-width: 0;
 	}
 
 	section {
@@ -334,6 +365,20 @@
 		font-weight: 400;
 		font-size: 0.9rem;
 		margin-left: 0.4rem;
+	}
+
+	.format {
+		overflow-wrap: anywhere;
+	}
+
+	.date {
+		white-space: nowrap;
+	}
+
+	@media (max-width: 640px) {
+		.position::before {
+			content: 'Layer ';
+		}
 	}
 
 	.annotation {

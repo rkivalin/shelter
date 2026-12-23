@@ -1092,7 +1092,7 @@ Pages:
   (docker for images and indexes, helm for charts, oras for the rest), the
   config of an image or a chart, layers with sizes, the manifests of an
   index with their platforms, annotations, referrers, the indexes that
-  list it, and the manifest as JSON.
+  list it, when it was pushed to the second, and the manifest as JSON.
 - **Namespaces:** those the viewer has a grant in, all of them for a global
   admin, with search, and with the visibility of each, how many
   repositories it has and what the viewer may do there. A global admin
@@ -1151,14 +1151,19 @@ are searched as one types, and the search is in the address, in `search`, as
 the kind of the principals is in `kind`: a link and a reload keep it, and
 Back leads to the page before the search and not through what was typed.
 
-On a narrow screen the namespaces, the repositories, the tags, the principals
-and the tokens aren't in columns: each is a block, with its name at the top
-and a label at every other value, so that nothing scrolls sideways and
-nothing is left out.
+On a narrow screen the namespaces, the repositories, the tags, what a
+manifest lists, the principals and the tokens aren't in columns: each is a
+block, with its name at the top and a label at every other value, so that
+nothing scrolls sideways and nothing is left out. A command and a digest go
+on in the next line. Only JSON scrolls, in an area of its own that takes the
+focus, so that the keyboard scrolls it, and that has a name for a screen
+reader.
 
 A name that is too long for its line breaks after a slash, a hyphen, a
 period, a colon or an underscore, and in other places only where a part
-between two of them is too long by itself.
+between two of them is too long by itself. A command breaks at its spaces
+first, and a word of it as a name does, though never between the hyphens
+that begin a flag and the name of the flag.
 
 A modal dialog asks before a namespace becomes public or private or is
 deleted, before a grant is removed, before a principal is disabled,

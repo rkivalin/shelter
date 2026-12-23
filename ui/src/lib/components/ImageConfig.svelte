@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Name from '#lib/components/Name.svelte';
 	import { readImageConfig } from '#lib/document.js';
 	import { formatTime, platformName } from '#lib/format.js';
 
@@ -57,9 +58,9 @@
 
 {#if labels.length > 0}
 	<h3>Labels</h3>
-	<dl class="facts">
+	<dl class="facts long">
 		{#each labels as [key, label] (key)}
-			<dt class="mono">{key}</dt>
+			<dt class="mono"><Name name={key} /></dt>
 			<dd>{label}</dd>
 		{/each}
 	</dl>

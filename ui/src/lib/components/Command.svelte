@@ -1,5 +1,6 @@
 <script lang="ts">
-	import Copy from './Copy.svelte';
+	import Copy from '#lib/components/Copy.svelte';
+	import Name from '#lib/components/Name.svelte';
 
 	let {
 		command,
@@ -12,7 +13,11 @@
 </script>
 
 <div class="command">
-	<code>{command}</code>
+	<code>
+		{#each command.split(' ') as word, n (n)}{#if n > 0}{' '}{/if}<span>
+				<Name name={word} />
+			</span>{/each}
+	</code>
 	<Copy text={command} {what} />
 </div>
 
@@ -33,7 +38,13 @@
 
 	code {
 		flex: 1;
-		overflow-x: auto;
-		white-space: nowrap;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
+	/* A word that fits on a line stays whole, so that a command breaks at its spaces first. */
+	span {
+		display: inline-block;
+		max-width: 100%;
 	}
 </style>

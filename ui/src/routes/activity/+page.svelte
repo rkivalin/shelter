@@ -12,6 +12,7 @@
 		rulesOf
 	} from '#lib/activity.js';
 	import { api } from '#lib/api.js';
+	import Json from '#lib/components/Json.svelte';
 	import More from '#lib/components/More.svelte';
 	import Problem from '#lib/components/Problem.svelte';
 	import Sentence from '#lib/components/Sentence.svelte';
@@ -127,7 +128,7 @@
 						{#if rules !== null}
 							<details>
 								<summary>The rules</summary>
-								<pre>{JSON.stringify(rules, null, 2)}</pre>
+								<div class="rules"><Json value={rules} label="The retention rules" /></div>
 							</details>
 						{/if}
 					</div>
@@ -239,8 +240,7 @@
 		margin-left: 0.4rem;
 	}
 
-	pre {
+	.rules {
 		margin-top: 0.4rem;
-		max-height: 20rem;
 	}
 </style>

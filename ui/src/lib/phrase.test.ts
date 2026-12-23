@@ -41,8 +41,24 @@ describe('pieces', () => {
 		expect(pieces('')).toEqual([]);
 	});
 
+	it('keeps the hyphens of a flag with its name', () => {
+		expect(pieces('--username')).toEqual(['--username']);
+		expect(pieces('--password-stdin')).toEqual(['--password-', 'stdin']);
+		expect(pieces('-u')).toEqual(['-u']);
+	});
+
 	it('loses nothing of a name', () => {
-		for (const name of ['/', '--a', 'a//b..c:', '__a', 'with a space', 'ünïcode/ñ']) {
+		for (const name of [
+			'/',
+			'-',
+			'--',
+			'--a',
+			'--a.b',
+			'a//b..c:',
+			'__a',
+			'with a space',
+			'ünïcode/ñ'
+		]) {
 			expect(pieces(name).join(''), name).toBe(name);
 		}
 	});
