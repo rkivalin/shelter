@@ -94,19 +94,6 @@
 {/if}
 
 <style>
-	.tools {
-		display: flex;
-		gap: 0.6rem;
-	}
-
-	.tools select {
-		width: auto;
-	}
-
-	.tools input {
-		width: 20rem;
-	}
-
 	.intro {
 		max-width: 48rem;
 		margin: 0.75rem 0 1.25rem;
@@ -125,27 +112,5 @@
 
 	.disabled .name {
 		color: var(--muted);
-	}
-
-	@media (max-width: 640px) {
-		.head {
-			display: grid;
-			grid-template-columns: 1fr auto;
-			gap: 0.75rem;
-		}
-
-		.tools {
-			display: contents;
-		}
-
-		.tools select,
-		.tools input {
-			grid-column: 1 / -1;
-			width: 100%;
-		}
-
-		.tools .button {
-			grid-area: 1 / 2;
-		}
 	}
 </style>

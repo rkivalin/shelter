@@ -385,6 +385,41 @@ legend {
 	gap: 1rem;
 }
 
+/* What narrows a list and adds to it, next to its heading in the `.head`. */
+.tools {
+	display: flex;
+	gap: 0.6rem;
+}
+
+.tools select {
+	width: auto;
+}
+
+.tools input {
+	width: 20rem;
+}
+
+@media (max-width: 640px) {
+	.head:has(> .tools) {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		gap: 0.75rem;
+	}
+
+	.tools {
+		display: contents;
+	}
+
+	.tools :is(form, select, input) {
+		grid-column: 1 / -1;
+		width: 100%;
+	}
+
+	.tools .button {
+		grid-area: 1 / 2;
+	}
+}
+
 .more {
 	margin-top: 1rem;
 }
