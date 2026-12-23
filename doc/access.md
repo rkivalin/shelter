@@ -14,13 +14,13 @@ A principal is whoever a request comes from:
   provider. To use the registry from a client, a user creates access
   tokens.
 - A **robot** is a principal for a machine, such as a CI pipeline. A global
-  admin creates it under Principals in the web UI, grants it what it needs
-  in the namespaces, and creates an access token for it under Tokens on its
-  page.
+  admin creates it under Principals in the web UI, and then grants it what
+  it needs under Grants on its page and creates an access token for it under
+  Tokens.
 - A **managed robot** comes from the principals file of the configuration,
   with a password hash ([Managed robots](#managed-robots)). It is for
   credentials that the tools that set up a host know anyway, and it is
-  read-only in the web UI, except for its grants.
+  read-only in the web UI, except for its grants and its tokens.
 
 A principal may be a **global admin**, who may do everything, or be
 disabled, which takes away all that it may do and ends its sessions in the
@@ -225,6 +225,10 @@ A grant gives a principal permissions in a namespace:
   `team/` allows nothing in `team/web/app` once `team/web/` is a
   namespace.
 - A global admin may do everything, whatever its grants are.
+
+A grant shows in two places in the web UI: under Access on the page of its
+namespace, and under Grants on the page of its principal. It can be added,
+edited and removed in either.
 
 Who manages what:
 

@@ -35,7 +35,7 @@
 		/** Who sets the grant, and may lose the admin right by it. */
 		viewer: Pick<Principal, 'id' | 'admin'>;
 		/** Called with the grant once it is stored. Gives where this leads, if anywhere. */
-		onstored: (grant: StoredGrant) => Next | undefined;
+		onstored: (grant: StoredGrant) => Next | undefined | Promise<Next | undefined>;
 	} = $props();
 
 	const id = $props.id();
@@ -93,7 +93,7 @@
 				' in ',
 				namespaceNamed(where.prefix)
 			],
-			...onstored({ ...grant, namespace: where })
+			...(await onstored({ ...grant, namespace: where }))
 		};
 	}
 </script>

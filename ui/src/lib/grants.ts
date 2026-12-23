@@ -3,7 +3,7 @@
 
 import { given, lost } from './permissions.js';
 import { named, type Phrase } from './phrase.js';
-import type { Grant, HeldGrant, Permission, Principal } from './types.js';
+import type { Grant, HeldGrant, Namespace, Permission, Principal } from './types.js';
 
 /** A grant as it is stored, with both of its sides. */
 export type StoredGrant = Grant & HeldGrant;
@@ -84,6 +84,19 @@ export function withoutGrant(
 	grants: readonly Grant[]
 ): Principal[] {
 	return principals.filter(({ id }) => !grants.some(({ principal }) => principal.id === id));
+}
+
+/** Those of `namespaces` that the viewer, whom the list is for, administers and may grant in. */
+export function administered(namespaces: readonly Namespace[]): Namespace[] {
+	return namespaces.filter(({ permissions }) => permissions.includes('admin'));
+}
+
+/** Those of `namespaces` where a principal has none of `grants`, which are all that the viewer sees of it. */
+export function withoutGrantIn(
+	namespaces: readonly Namespace[],
+	grants: readonly HeldGrant[]
+): Namespace[] {
+	return namespaces.filter(({ id }) => !grants.some(({ namespace }) => namespace.id === id));
 }
 
 /**

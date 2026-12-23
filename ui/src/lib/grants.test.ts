@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	administered,
 	afterRemoving,
 	endsAdmin,
 	chosenOf,
@@ -7,9 +8,10 @@ import {
 	namespacePicker,
 	principalPicker,
 	withGrant,
-	withoutGrant
+	withoutGrant,
+	withoutGrantIn
 } from './grants.js';
-import type { Grant, Permission, Principal, Visibility } from './types.js';
+import type { Grant, Namespace, Permission, Principal, Visibility } from './types.js';
 
 function principal(id: number, name: string, more: Partial<Principal> = {}): Principal {
 	return {
@@ -101,6 +103,32 @@ describe('withoutGrant', () => {
 	it('keeps who is disabled', () => {
 		const off = principal(4, 'old-ci', { disabled: true });
 		expect(withoutGrant([off], [grant(2, 'deploy', 'pull')])).toEqual([off]);
+	});
+});
+
+describe('the namespaces that a principal can get a grant in', () => {
+	const namespace = (id: number, ...permissions: Permission[]): Namespace => ({
+		id,
+		prefix: `team-${id}/`,
+		visibility: 'private',
+		created_at: '2026-01-01T00:00:00Z',
+		permissions,
+		repositories: 0
+	});
+	const all = [
+		namespace(1, 'pull', 'push', 'delete', 'admin'),
+		namespace(2, 'pull', 'push', 'delete'),
+		namespace(3, 'pull', 'push', 'delete', 'admin')
+	];
+
+	it('are those that the viewer administers', () => {
+		expect(administered(all)).toEqual([all[0], all[2]]);
+	});
+
+	it('are those where it has none', () => {
+		const held = { namespace: all[0], permissions: ['pull' as const] };
+		expect(withoutGrantIn(administered(all), [held])).toEqual([all[2]]);
+		expect(withoutGrantIn(administered(all), [])).toEqual([all[0], all[2]]);
 	});
 });
 

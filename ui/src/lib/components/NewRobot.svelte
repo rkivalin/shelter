@@ -56,5 +56,5 @@
 			<span class="hint"> May do everything in every namespace, and manage every principal. </span>
 		</span>
 	</label>
-	<p class="hint">Its page then makes the tokens that it logs in with.</p>
+	<p class="hint">Its page then gives it grants and the tokens that it logs in with.</p>
 </Dialog>
