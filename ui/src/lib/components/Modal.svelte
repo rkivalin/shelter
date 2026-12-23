@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { clicks } from '#lib/clicks.js';
 	import Words from '#lib/components/Words.svelte';
 	import type { Phrase } from '#lib/phrase.js';
 
@@ -56,6 +57,7 @@
 		if (shown) {
 			const next = focused ?? first();
 			dialog.showModal();
+			clicks.shown(performance.now());
 			next.focus();
 		} else {
 			dialog.close();

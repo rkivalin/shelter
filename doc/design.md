@@ -1082,11 +1082,16 @@ so it does when the action fails, with the error in view at its top. Escape
 and a click outside close a question, and the focus goes back to the button
 that opened it, or to the heading of its list when that button is gone.
 
-The press that opens a dialog does nothing in it: the second click of a
-double click, or a second tap, belongs to the page or the dialog that the
-first was on, and does nothing anywhere else, and Enter held down presses
-one button only. None of these runs an action whose question only just
-showed.
+The press that opens a dialog does nothing in it. Presses that follow one
+another on one spot, as those of a double click or a double tap do, belong
+to the page or the dialog that the first was on, and do nothing on another,
+as on the page that a link led to, until they pause or have gone on for a
+second and a half. Nor do they press what comes in the place of the control
+that the first was on, as when a button takes its own row out of a list. A
+press on another spot counts at once, but a dialog takes none from a mouse
+or a finger until it has shown for 0.3 s, as it may open with the answer to
+a request. Enter held down presses one button only. None of these runs an
+action whose question only just showed.
 
 The forms that create a namespace and a robot are dialogs too, which a
 button next to the title of the list opens. An error that is about a field,
