@@ -1,22 +1,18 @@
 <script lang="ts">
+	import Name from '#lib/components/Name.svelte';
 	import type { Crumb } from '#lib/crumbs.js';
-	import { pieces } from '#lib/phrase.js';
 
 	let { crumbs }: { crumbs: readonly Crumb[] } = $props();
 </script>
-
-{#snippet broken(name: string)}
-	{#each pieces(name) as piece, n (n)}{#if n > 0}<wbr />{/if}{piece}{/each}
-{/snippet}
 
 <nav aria-label="Where this page is">
 	<ol>
 		{#each crumbs as crumb, n (n)}
 			<li>
 				{#if crumb.href === null}
-					<span class:mono={crumb.code}>{@render broken(crumb.name)}</span>
+					<span class:mono={crumb.code}><Name name={crumb.name} /></span>
 				{:else}
-					<a class:mono={crumb.code} href={crumb.href}>{@render broken(crumb.name)}</a>
+					<a class:mono={crumb.code} href={crumb.href}><Name name={crumb.name} /></a>
 				{/if}
 			</li>
 		{/each}

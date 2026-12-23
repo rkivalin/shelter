@@ -35,13 +35,14 @@ describe('parts', () => {
 describe('pieces', () => {
 	it('breaks a name after its separators only', () => {
 		expect(pieces('team/web-app')).toEqual(['team/', 'web-', 'app']);
+		expect(pieces('v1.2:rc_1')).toEqual(['v1.', '2:', 'rc_', '1']);
 		expect(pieces('dave@example.com')).toEqual(['dave@example.', 'com']);
 		expect(pieces('deploy')).toEqual(['deploy']);
 		expect(pieces('')).toEqual([]);
 	});
 
 	it('loses nothing of a name', () => {
-		for (const name of ['/', '--a', 'a//b..c:', 'with a space', 'ünïcode/ñ']) {
+		for (const name of ['/', '--a', 'a//b..c:', '__a', 'with a space', 'ünïcode/ñ']) {
 			expect(pieces(name).join(''), name).toBe(name);
 		}
 	});

@@ -44,8 +44,8 @@ export function parts(phrase: Phrase): (string | Followed)[] {
 
 /**
  * `name` in the pieces between which a line may break: after a slash, a
- * hyphen, a period or a colon.
+ * hyphen, a period, a colon or an underscore.
  */
 export function pieces(name: string): string[] {
-	return name.match(/[^/\-.:]*[/\-.:]+|[^/\-.:]+/g) ?? [];
+	return name.match(/[^/\-.:_]*[/\-.:_]+|[^/\-.:_]+/g) ?? [];
 }
