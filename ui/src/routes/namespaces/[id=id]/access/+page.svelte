@@ -7,7 +7,6 @@
 
 {#if data.viewer}
 	<section>
-		<h2>Grants</h2>
 		<GrantsEditor
 			namespace={data.namespace}
 			grants={data.grants}
@@ -16,9 +15,3 @@
 		/>
 	</section>
 {/if}
-
-<style>
-	h2 {
-		margin-top: 1.4rem;
-	}
-</style>

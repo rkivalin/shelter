@@ -1167,14 +1167,26 @@ or a finger until it has shown for 0.3 s, as it may open with the answer to
 a request. Enter held down presses one button only. None of these runs an
 action whose question only just showed.
 
-The forms that create a namespace and a robot are dialogs too, which a
-button next to the title of the list opens. An error that is about a field,
-such as a prefix that is taken, shows at that field, which gets the focus,
-and any other at the top. What was entered stays, and Escape or a click
-outside asks before it is lost. While nothing is entered, Enter in a field
-doesn't submit the form, though its button does: an empty prefix is a valid
-one, and a second Enter on the button that opened the form would create the
-root namespace.
+The forms that create a namespace and a robot and that add and edit a grant
+are dialogs too. The button that adds to a list is next to its title. An
+error that is about a field, such as a prefix that is taken, shows at that
+field, which gets the focus, and any other at the top. What was entered
+stays, and Escape or a click outside asks before it is lost. While nothing
+is entered, Enter in a field doesn't submit the form, though its button
+does: an empty prefix is a valid one, and a second Enter on the button that
+opened the form would create the root namespace.
+
+The grants of a namespace are a table with everything that each of them
+gives. One dialog adds a grant, for one of the principals that have none
+there, and edits the permissions of a grant. It has a box for each
+permission, which says what that allows. A box that another checked one
+includes is checked, can't be changed and says why, as pull is included in
+push. Tab reaches it all the same. The grant gets the fewest permissions
+that give what is checked.
+
+An admin of the namespace who isn't a global admin can take admin from its
+own grant, or remove it. The first ends on the page of the namespace, which
+has no tabs for it any more, and the second on the list of namespaces.
 
 Retention rules are saved only from a dialog that shows what they delete,
 as the tags don't come back. While the rules in the editor differ from the

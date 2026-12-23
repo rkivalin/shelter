@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest';
+import {
+	endsAdmin,
+	chosenOf,
+	missing,
+	namespacePicker,
+	principalPicker,
+	withGrant,
+	withoutGrant
+} from './grants.js';
+import type { Grant, Permission, Principal } from './types.js';
+
+function principal(id: number, name: string, more: Partial<Principal> = {}): Principal {
+	return {
+		id,
+		name,
+		kind: 'robot',
+		admin: false,
+		disabled: false,
+		managed: false,
+		created_at: '2026-01-01T00:00:00Z',
+		...more
+	};
+}
+
+function grant(id: number, name: string, ...permissions: Permission[]): Grant {
+	return { principal: { id, name, kind: 'robot' }, permissions };
+}
+
+describe('principalPicker', () => {
+	it('says the kind of each principal and whether it is disabled', () => {
+		const { options } = principalPicker([
+			principal(1, 'alice@example.com', { kind: 'user' }),
+			principal(2, 'old-ci', { disabled: true })
+		]);
+		expect(options).toEqual([
+			{ id: 1, text: 'alice@example.com (user)' },
+			{ id: 2, text: 'old-ci (robot, disabled)' }
+		]);
+	});
+});
+
+describe('namespacePicker', () => {
+	it('says the visibility of each namespace, and names the root', () => {
+		const { options } = namespacePicker([
+			{ id: 1, prefix: '', visibility: 'private' },
+			{ id: 2, prefix: 'library/', visibility: 'public' }
+		]);
+		expect(options).toEqual([
+			{ id: 1, text: '(root) (private)' },
+			{ id: 2, text: 'library/ (public)' }
+		]);
+	});
+});
+
+describe('chosenOf', () => {
+	it('finds what was chosen', () => {
+		const side = [{ id: 1 }, { id: 2 }];
+		expect(chosenOf(side, 2)).toBe(side[1]);
+		expect(chosenOf(side, null)).toBeNull();
+		expect(chosenOf(side, 3)).toBeNull();
+	});
+
+	it('takes what is given without a choice', () => {
+		const given = { id: 1 };
+		expect(chosenOf(given, null)).toBe(given);
+	});
+});
+
+describe('missing', () => {
+	it('names every field that a new grant needs', () => {
+		const picker = principalPicker([principal(1, 'ci')]);
+		expect(missing(picker, null, [])).toEqual({
+			choice: 'Choose a principal.',
+			permissions: 'Choose at least one permission.'
+		});
+		expect(missing(picker, 1, ['pull'])).toEqual({ choice: null, permissions: null });
+		expect(missing(namespacePicker([]), null, ['pull'])).toEqual({
+			choice: 'Choose a namespace.',
+			permissions: null
+		});
+	});
+
+	it('leads to the removal of a grant that would be left without a permission', () => {
+		expect(missing(null, null, [])).toEqual({
+			choice: null,
+			permissions: 'A grant has at least one permission. To take them all away, remove the grant.'
+		});
+		expect(missing(null, null, ['delete'])).toEqual({ choice: null, permissions: null });
+	});
+});
+
+describe('withoutGrant', () => {
+	it('leaves out who has a grant', () => {
+		const all = [principal(1, 'ci'), principal(2, 'deploy'), principal(3, 'mirror')];
+		expect(withoutGrant(all, [grant(2, 'deploy', 'pull')])).toEqual([all[0], all[2]]);
+		expect(withoutGrant(all, [])).toEqual(all);
+	});
+
+	it('keeps who is disabled', () => {
+		const off = principal(4, 'old-ci', { disabled: true });
+		expect(withoutGrant([off], [grant(2, 'deploy', 'pull')])).toEqual([off]);
+	});
+});
+
+describe('withGrant', () => {
+	const grants = [grant(5, 'ci', 'push'), grant(3, 'mirror', 'pull')];
+
+	it('adds a grant by the name of its principal', () => {
+		expect(
+			withGrant(grants, grant(1, 'deploy', 'pull')).map((each) => each.principal.name)
+		).toEqual(['ci', 'deploy', 'mirror']);
+	});
+
+	it('takes the place of the grant that the principal had', () => {
+		expect(withGrant(grants, grant(5, 'ci', 'admin'))).toEqual([
+			grant(5, 'ci', 'admin'),
+			grants[1]
+		]);
+	});
+});
+
+describe('endsAdmin', () => {
+	it('tells when the viewer took admin from its own grant', () => {
+		const lead = { id: 1, admin: false };
+		expect(endsAdmin(lead, grant(1, 'lead', 'push'))).toBe(true);
+		expect(endsAdmin(lead, grant(1, 'lead', 'admin'))).toBe(false);
+		expect(endsAdmin(lead, grant(2, 'ci', 'push'))).toBe(false);
+	});
+
+	it('leaves a global admin what it may do', () => {
+		expect(endsAdmin({ id: 1, admin: true }, grant(1, 'root', 'pull'))).toBe(false);
+	});
+});

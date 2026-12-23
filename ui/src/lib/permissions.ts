@@ -8,12 +8,12 @@ import type { Permission, Visibility } from './types.js';
 /** Every permission, in the order that shelter documents them in. */
 export const PERMISSIONS: readonly Permission[] = ['pull', 'push', 'delete', 'admin'];
 
-/** What a grant of each permission allows, for whoever grants it. */
+/** What a grant of each permission allows, in a sentence for whoever grants it. */
 export const ALLOWS: Record<Permission, string> = {
-	pull: 'pull',
-	push: 'pull and push, which creates repositories and tags',
-	delete: 'delete manifests, tags and blobs',
-	admin: 'everything, and edit the visibility, grants and retention rules of the namespace'
+	pull: 'Pull images and other artifacts.',
+	push: 'Pull, and push, which creates repositories and tags.',
+	delete: 'Delete manifests, tags and blobs.',
+	admin: 'Everything, and edit the visibility, the grants and the retention rules of the namespace.'
 };
 
 function includes(permission: Permission): readonly Permission[] {
@@ -68,6 +68,24 @@ export function toggle(
 	return fewest(on ? [...all, permission] : all.filter((each) => each !== permission));
 }
 
+/** A box to check in a form that chooses the permissions of a grant. */
+export interface Box {
+	permission: Permission;
+	checked: boolean;
+	/** The checked permission that includes this one, which can't be changed then. */
+	by: Permission | null;
+}
+
+/** The boxes of every permission when `granted` is chosen. */
+export function boxesOf(granted: readonly Permission[]): Box[] {
+	const held = fewest(granted);
+	return PERMISSIONS.map((permission) => ({
+		permission,
+		checked: given(held).includes(permission),
+		by: givenBy(permission, held)
+	}));
+}
+
 const VERBS: Record<Permission, string> = {
 	pull: 'pull',
 	push: 'push',
@@ -89,10 +107,4 @@ export function lost(granted: readonly Permission[], visibility: Visibility): st
 		return null;
 	}
 	return verbs.length === 0 ? last : `${verbs.join(', ')} or ${last}`;
-}
-
-/** Whether two grants give the same permissions. */
-export function same(a: readonly Permission[], b: readonly Permission[]): boolean {
-	const [all, other] = [given(a), given(b)];
-	return PERMISSIONS.every((each) => all.includes(each) === other.includes(each));
 }

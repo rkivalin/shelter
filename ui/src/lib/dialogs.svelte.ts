@@ -4,10 +4,15 @@ import { focusPlace, focusTitle, placeOf, type Place } from './focus.js';
 import type { Phrase } from './phrase.js';
 import { status } from './status.svelte.js';
 
-/** What an action did, for the status line, and the path of the page that it leads to, if any. */
-export interface Done {
-	said: Phrase;
+/** Where an action leads, if anywhere. */
+export interface Next {
+	/** The path of the page that it leads to. */
 	path?: string;
+}
+
+/** What an action did, for the status line, and where it leads. */
+export interface Done extends Next {
+	said: Phrase;
 }
 
 /** A component with a `Dialog.svelte`, and its props. */

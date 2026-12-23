@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { fewest, given, givenBy, isPermission, lost, same, toggle } from './permissions.js';
+import { boxesOf, fewest, given, givenBy, isPermission, lost, toggle } from './permissions.js';
+import type { Permission } from './types.js';
 
 describe('isPermission', () => {
 	it('tells the names of permissions', () => {
@@ -62,12 +63,29 @@ describe('toggle', () => {
 	});
 });
 
-describe('same', () => {
-	it('compares what the permissions give', () => {
-		expect(same(['push', 'pull'], ['push'])).toBe(true);
-		expect(same(['pull', 'admin'], ['admin'])).toBe(true);
-		expect(same(['push'], ['pull'])).toBe(false);
-		expect(same([], [])).toBe(true);
+describe('boxesOf', () => {
+	const shown = (granted: Permission[]) =>
+		boxesOf(granted).map(({ permission, checked, by }) =>
+			[`${checked ? '+' : '-'}${permission}`, ...(by === null ? [] : [by])].join(' by ')
+		);
+
+	it('checks what is chosen', () => {
+		expect(shown([])).toEqual(['-pull', '-push', '-delete', '-admin']);
+		expect(shown(['pull', 'delete'])).toEqual(['+pull', '-push', '+delete', '-admin']);
+	});
+
+	it('fixes what another checked box includes', () => {
+		expect(shown(['push'])).toEqual(['+pull by push', '+push', '-delete', '-admin']);
+		expect(shown(['admin'])).toEqual([
+			'+pull by admin',
+			'+push by admin',
+			'+delete by admin',
+			'+admin'
+		]);
+	});
+
+	it('names the permission that is chosen, whatever the grant spells out', () => {
+		expect(shown(['pull', 'push', 'admin'])).toEqual(shown(['admin']));
 	});
 });
 
