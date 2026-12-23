@@ -1063,7 +1063,9 @@ principal has links to the pages that it is under. A repository is under
 its namespace, which is no link for a viewer who may not open it. A viewer
 who may not list the principals has none over its own page. The title in
 the browser names what the page shows and its section, as in
-`library/app · Repositories · shelter`.
+`library/app · Repositories · shelter`. An error page is under the section
+that its address belongs to and leads back there, or to the repositories
+where the header doesn't show that section to the viewer.
 
 Pages:
 

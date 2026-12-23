@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { administersAny, currentLink, sectionOf, sectionsFor } from './sections.js';
+import { administersAny, currentLink, sectionOf, sectionsFor, wayBack } from './sections.js';
 import type { Principal } from './types.js';
 
 function principal(id: number, admin = false): Principal {
@@ -67,6 +67,26 @@ describe('sectionOf', () => {
 
 	it.each(['/tokens', '/sign-in', '/namespaces-of-old', '/none'])('has %s under none', (path) => {
 		expect(sectionOf(path)).toBeNull();
+	});
+});
+
+describe('wayBack', () => {
+	it('is the section of the page', () => {
+		const shown = sectionsFor(principal(6), true);
+		expect(wayBack('/namespaces/99', shown).name).toBe('Namespaces');
+		expect(wayBack('/principals/99', shown).name).toBe('Principals');
+		expect(wayBack('/activity', shown).name).toBe('Activity');
+		expect(wayBack('/repositories/library/none', shown).name).toBe('Repositories');
+	});
+
+	it('is the repositories where the header has no link to that section', () => {
+		expect(wayBack('/principals/99', sectionsFor(principal(6), false)).name).toBe('Repositories');
+		expect(wayBack('/namespaces/99', sectionsFor(null, false)).name).toBe('Repositories');
+	});
+
+	it('is the repositories for a page of no section', () => {
+		expect(wayBack('/none', sectionsFor(principal(6), true)).name).toBe('Repositories');
+		expect(wayBack('/tokens', sectionsFor(principal(6), true)).name).toBe('Repositories');
 	});
 });
 

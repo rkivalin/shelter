@@ -47,6 +47,15 @@ export function sectionOf(path: string): Section | null {
 }
 
 /**
+ * The section that an error page at `path` leads back to: the one that the
+ * page belongs to if it is among `shown`, those that the header shows to
+ * the viewer, and the repositories otherwise.
+ */
+export function wayBack(path: string, shown: readonly Section[]): Section {
+	return shown.find((section) => section === sectionOf(path)) ?? REPOSITORIES;
+}
+
+/**
  * The path that the current link of the header leads to while `viewer` is
  * at `path`, or `null` where no link is current. The viewer's own page is
  * under its name, and not under the principals.
