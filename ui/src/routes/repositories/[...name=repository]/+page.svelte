@@ -55,7 +55,7 @@
 		{repository.visibility}
 	</span>
 	{#if data.viewer}
-		<a class="button activity" href={activityPath({ type: '', repository: repository.name })}>
+		<a class="button activity" href={activityPath({ type: '', search: repository.name })}>
 			Activity of the repository
 		</a>
 	{/if}

@@ -1,26 +1,29 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
-	import { page } from '$app/state';
-	import { addressWith } from '#lib/address.js';
+	import { navigating, page } from '$app/state';
+	import { follows, searchPath, textAfter } from '#lib/search.js';
 
 	let {
 		label,
 		value,
+		text = $bindable(untrack(() => value)),
 		searchable = true
 	}: {
 		/** What it searches, as in `Search repositories`. */
 		label: string;
 		/** The `search` in the address of the page, which this sets as one types. */
 		value: string;
+		/** What is in the field, for a link to another address of the page to carry along. */
+		text?: string;
 		/** Whether there is anything to search. The field stays once it has shown, as one may be in it. */
 		searchable?: boolean;
 	} = $props();
 
 	const id = $props.id();
 
-	let typed = $state(untrack(() => value));
 	let shown = $state(untrack(() => searchable));
+	/** Set while what is typed waits to be searched for. */
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	$effect.pre(() => {
@@ -29,30 +32,29 @@
 		}
 	});
 
-	function search() {
+	function stop() {
 		clearTimeout(timer);
-		goto(addressWith(page.url, 'search', typed.trim()), { replace: true, reset: false });
+		timer = undefined;
+	}
+
+	function search() {
+		stop();
+		goto(searchPath(page.url, navigating.to?.url, text), { replace: true, reset: false });
 	}
 
 	function oninput() {
-		clearTimeout(timer);
+		stop();
 		timer = setTimeout(search, 200);
 	}
 
-	// A link that was followed goes on, whatever was typed right before it.
-	// Another control of the list, such as a choice of what it shows, sets its
-	// own part of the address, and the search still follows.
-	beforeNavigate(({ type, from, to }) => {
-		if (type !== 'goto' || from?.url.pathname !== to?.url.pathname) {
-			clearTimeout(timer);
+	beforeNavigate((way) => {
+		if (!follows(way)) {
+			stop();
 		}
 	});
 
-	// The answer to a search may come when more is typed already.
 	afterNavigate(({ type }) => {
-		if (type !== 'goto') {
-			typed = value;
-		}
+		text = textAfter(type, value, text, timer !== undefined);
 	});
 </script>
 
@@ -70,7 +72,7 @@
 			type="search"
 			name="search"
 			placeholder={label}
-			bind:value={typed}
+			bind:value={text}
 			{oninput}
 			autocomplete="off"
 			autocapitalize="none"

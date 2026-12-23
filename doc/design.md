@@ -1138,18 +1138,22 @@ Pages:
   and the page says that the registry is read-only for now.
 - **Activity** (signed in): what was pushed, deleted and changed, the most
   recent first, all of it or of one type (pushes, deletions by clients,
-  deletions by retention, administrative changes) or of one repository,
-  which its page links to. A viewer sees the events of the repositories it
-  may pull from, the administrative changes of the namespaces it is an
-  admin of, and those of itself and its tokens. A global admin sees all of
-  them, and alone sees the deletions of namespaces. The deletions that
-  retention made one after another by the rules of one namespace show as
-  one entry, which opens to the list of them.
+  deletions by retention, administrative changes), with search by the name
+  of a repository, which the page of one leads to with its whole name. An
+  address with that name in `repository` leads to the same search. A viewer
+  sees the events of the repositories it may pull from, the administrative
+  changes of the namespaces it is an admin of, and those of itself and its
+  tokens. A global admin sees all of them, and alone sees the deletions of
+  namespaces. The deletions that retention made one after another by the
+  rules of one namespace show as one entry, which opens to the list of them.
 
-The repositories, those of one namespace, the namespaces and the principals
-are searched as one types, and the search is in the address, in `search`, as
-the kind of the principals is in `kind`: a link and a reload keep it, and
-Back leads to the page before the search and not through what was typed.
+The repositories, those of one namespace, the namespaces, the principals and
+the activity are searched as one types, and the search is in the address, in
+`search`, beside what else the address says, such as the kind of the
+principals in `kind` and the type of the activity: a link and a reload keep
+it, and Back leads to the page before the search and not through what was
+typed. A search that finds nothing says what was searched for, and no search
+is an error.
 
 On a narrow screen the namespaces, the repositories, the tags, what a
 manifest lists, the principals and the tokens aren't in columns: each is a

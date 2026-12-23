@@ -1,26 +1,20 @@
-import { isHttpError } from '@sveltejs/kit';
-import { eventsPath, gather, typeOf } from '#lib/activity.js';
+import { redirect } from '@sveltejs/kit';
+import { activityPath, eventsPath, filterOf, findsNothing, gather } from '#lib/activity.js';
 import { read } from '#lib/api.js';
 import type { RegistryEvents } from '#lib/types.js';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ fetch, url }) => {
-	const filter = {
-		type: typeOf(url.searchParams.get('type')),
-		repository: (url.searchParams.get('repository') ?? '').trim()
-	};
-	try {
-		const list = await gather(
-			(after) => read<RegistryEvents>(fetch, eventsPath(filter, after), url),
-			null
-		);
-		return { filter, list, problem: null };
-	} catch (err) {
-		// A repository name that can't be one, which the page says next to
-		// where it was typed.
-		if (isHttpError(err, 400)) {
-			return { filter, list: { events: [], next: null }, problem: err.body.message };
-		}
-		throw err;
+	const filter = filterOf(url.searchParams);
+	if (url.searchParams.has('repository')) {
+		redirect(307, activityPath(filter));
 	}
+	if (findsNothing(filter)) {
+		return { filter, list: { events: [], next: null } satisfies RegistryEvents };
+	}
+	const list = await gather(
+		(after) => read<RegistryEvents>(fetch, eventsPath(filter, after), url),
+		null
+	);
+	return { filter, list };
 };

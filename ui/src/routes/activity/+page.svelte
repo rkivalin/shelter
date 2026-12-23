@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import {
 		TYPES,
 		activityPath,
@@ -9,12 +10,13 @@
 		eventsPath,
 		fold,
 		gather,
+		nothingFound,
 		rulesOf
 	} from '#lib/activity.js';
 	import { api } from '#lib/api.js';
 	import Json from '#lib/components/Json.svelte';
 	import More from '#lib/components/More.svelte';
-	import Problem from '#lib/components/Problem.svelte';
+	import Search from '#lib/components/Search.svelte';
 	import Sentence from '#lib/components/Sentence.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import { ACTIVITY } from '#lib/sections.js';
@@ -28,6 +30,8 @@
 	let events = $derived(data.list.events);
 	let next = $derived(data.list.next);
 	let entries = $derived(fold(events));
+	/** What is in the search, which a link to another type takes along. */
+	let typed = $state(untrack(() => data.filter.search));
 	let admin = $derived(data.viewer?.admin === true);
 	let feed = $state<HTMLElement>();
 
@@ -55,48 +59,25 @@
 	{/if}
 </p>
 
-<div class="filters">
-	<nav class="types" aria-label="Type of events">
+<div class="head">
+	<nav class="types" aria-label="Type of events" data-sveltekit-reset="false">
 		{#each TYPES as type (type.value)}
 			<a
-				href={activityPath({ ...filter, type: type.value })}
+				href={activityPath({ type: type.value, search: typed })}
 				aria-current={filter.type === type.value ? 'page' : undefined}
 			>
 				{type.label}
 			</a>
 		{/each}
 	</nav>
-	<form role="search" method="GET" action="/activity">
-		{#if filter.type !== ''}<input type="hidden" name="type" value={filter.type} />{/if}
-		<label class="offscreen" for="repository">Events of a repository</label>
-		<input
-			id="repository"
-			type="search"
-			name="repository"
-			placeholder="Events of a repository"
-			value={filter.repository}
-			autocomplete="off"
-			spellcheck="false"
-		/>
-	</form>
+	<div class="tools">
+		<Search label="Search by repository" value={filter.search} bind:text={typed} />
+	</div>
 </div>
-
-{#if data.problem !== null}
-	<Problem error={data.problem} />
-{:else if filter.repository !== ''}
-	<p class="scope">
-		Of <a href={`/repositories/${filter.repository}`}><code>{filter.repository}</code></a>
-		only. <a href={activityPath({ ...filter, repository: '' })}>Show every repository</a>
-	</p>
-{/if}
 
 {#if entries.length === 0}
 	<div class="empty">
-		{#if next !== null}
-			<p>None of the most recent events concern what you may see.</p>
-		{:else if data.problem === null}
-			<p>Nothing of this kind has happened that you may see.</p>
-		{/if}
+		<p>{nothingFound(filter, next !== null)}</p>
 	</div>
 {:else}
 	<ol class="feed" bind:this={feed}>
@@ -154,13 +135,8 @@
 		max-width: 46rem;
 	}
 
-	.filters {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem 1.5rem;
-		margin: 1.25rem 0 0.5rem;
+	.head {
+		margin: 1.25rem 0 0.75rem;
 	}
 
 	.types {
@@ -174,14 +150,6 @@
 		font-weight: 600;
 	}
 
-	form {
-		flex: 0 1 20rem;
-	}
-
-	.scope {
-		color: var(--muted);
-	}
-
 	.feed,
 	.run {
 		list-style: none;
@@ -190,7 +158,6 @@
 	}
 
 	.feed {
-		margin-top: 0.75rem;
 		border-top: 1px solid var(--border);
 	}
 

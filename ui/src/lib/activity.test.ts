@@ -9,8 +9,11 @@ import {
 	describeRun,
 	entryKey,
 	eventsPath,
+	filterOf,
+	findsNothing,
 	fold,
 	gather,
+	nothingFound,
 	rulesOf,
 	typeOf,
 	type Part
@@ -74,18 +77,69 @@ describe('typeOf', () => {
 	});
 });
 
+describe('filterOf', () => {
+	const read = (query: string) => filterOf(new URLSearchParams(query));
+
+	it('reads what the page shows from its address', () => {
+		expect(read('')).toEqual({ type: '', search: '' });
+		expect(read('type=pushes&search=+app+')).toEqual({ type: 'pushes', search: 'app' });
+	});
+
+	it('takes the name of one repository for a search', () => {
+		expect(read('repository=library/app&type=retention')).toEqual({
+			type: 'retention',
+			search: 'library/app'
+		});
+		expect(read('repository=library/app&search=web').search).toBe('web');
+		expect(read('repository=library/app&search=').search).toBe('library/app');
+	});
+});
+
+describe('nothingFound', () => {
+	it('says what was searched for', () => {
+		expect(nothingFound({ type: '', search: 'not a name' }, false)).toBe(
+			'No event that you may see concerns a repository with “not a name” in its name.'
+		);
+		expect(nothingFound({ type: 'pushes', search: 'web' }, true)).toBe(
+			'No recent push that you may see concerns a repository with “web” in its name.'
+		);
+		expect(nothingFound({ type: 'deletions', search: 'web' }, false)).toMatch(/^No deletion that/);
+		expect(nothingFound({ type: 'retention', search: 'web' }, false)).toMatch(
+			/^No deletion by retention that/
+		);
+	});
+
+	it('says that no change is of a repository', () => {
+		expect(nothingFound({ type: 'changes', search: 'web' }, true)).toMatch(/^Changes concern no/);
+		expect(findsNothing({ type: 'changes', search: 'web' })).toBe(true);
+		expect(findsNothing({ type: 'changes', search: '' })).toBe(false);
+		expect(findsNothing({ type: '', search: 'web' })).toBe(false);
+	});
+
+	it('tells the end of the history from where the page stopped looking', () => {
+		const all = { type: '', search: '' } as const;
+		expect(nothingFound(all, true)).toBe(
+			'None of the most recent events concern what you may see.'
+		);
+		expect(nothingFound(all, false)).toBe('Nothing of this kind has happened that you may see.');
+	});
+});
+
 describe('activityPath and eventsPath', () => {
 	it('carry the filter of the page', () => {
-		expect(activityPath({ type: '', repository: '' })).toBe('/activity');
-		expect(activityPath({ type: 'retention', repository: 'library/app' })).toBe(
-			'/activity?type=retention&repository=library%2Fapp'
+		expect(activityPath({ type: '', search: '' })).toBe('/activity');
+		expect(activityPath({ type: 'retention', search: 'library/app' })).toBe(
+			'/activity?type=retention&search=library%2Fapp'
 		);
-		expect(eventsPath({ type: '', repository: '' }, null)).toBe('/api/v1/events');
-		expect(eventsPath({ type: 'pushes', repository: '' }, '42')).toBe(
+		expect(activityPath({ type: 'pushes', search: ' web ' })).toBe(
+			'/activity?type=pushes&search=web'
+		);
+		expect(eventsPath({ type: '', search: '' }, null)).toBe('/api/v1/events');
+		expect(eventsPath({ type: 'pushes', search: '' }, '42')).toBe(
 			'/api/v1/events?type=pushes&after=42'
 		);
-		expect(eventsPath({ type: '', repository: 'library/app' }, null)).toBe(
-			'/api/v1/events?repository=library%2Fapp'
+		expect(eventsPath({ type: '', search: 'library/app' }, null)).toBe(
+			'/api/v1/events?search=library%2Fapp'
 		);
 	});
 });

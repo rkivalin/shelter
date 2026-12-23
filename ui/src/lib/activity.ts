@@ -35,10 +35,55 @@ export function typeOf(value: string | null): Type {
 	return TYPES.find((type) => type.value === value)?.value ?? '';
 }
 
-/** What the activity page shows: events of one type, of one repository, or all. */
+/** What the activity page shows: the events of one type or all of them. */
 export interface Filter {
 	type: Type;
-	repository: string;
+	/** A part of the names of the repositories that the events are of, or nothing for every event. */
+	search: string;
+}
+
+/**
+ * What the activity page shows at an address with the parameters `query`.
+ * `repository`, the whole name of one, is a search for that name.
+ */
+export function filterOf(query: URLSearchParams): Filter {
+	const search = query.get('search') || query.get('repository') || '';
+	return { type: typeOf(query.get('type')), search: search.trim() };
+}
+
+/** The nouns for an event of each type. */
+const NOUNS: Record<Type, string> = {
+	'': 'event',
+	pushes: 'push',
+	deletions: 'deletion',
+	retention: 'deletion by retention',
+	changes: 'change'
+};
+
+/**
+ * Whether no event is ever found for `filter`: a search is for the names of
+ * repositories, and an administrative change concerns none.
+ */
+export function findsNothing({ type, search }: Filter): boolean {
+	return type === 'changes' && search !== '';
+}
+
+/**
+ * What the page says when it has no event for `filter`. `further` tells
+ * whether the history goes on where the page stopped looking.
+ */
+export function nothingFound(filter: Filter, further: boolean): string {
+	const { type, search } = filter;
+	if (findsNothing(filter)) {
+		return 'Changes concern no repository, so a search by repository finds none of them.';
+	}
+	if (search !== '') {
+		const which = further ? 'recent ' : '';
+		return `No ${which}${NOUNS[type]} that you may see concerns a repository with “${search}” in its name.`;
+	}
+	return further
+		? 'None of the most recent events concern what you may see.'
+		: 'Nothing of this kind has happened that you may see.';
 }
 
 function query(filter: Filter, after: string | null = null): string {
@@ -46,8 +91,9 @@ function query(filter: Filter, after: string | null = null): string {
 	if (filter.type !== '') {
 		query.set('type', filter.type);
 	}
-	if (filter.repository !== '') {
-		query.set('repository', filter.repository);
+	const text = filter.search.trim();
+	if (text !== '') {
+		query.set('search', text);
 	}
 	if (after !== null) {
 		query.set('after', after);
