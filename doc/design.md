@@ -1047,6 +1047,13 @@ a namespace. The UI tells the latter by the `permissions` in the list of
 namespaces, which it reads for the header right after who the viewer is,
 and not for a global admin.
 
+Where the two groups don't fit on one line, the header is the name of the
+registry and a button, Menu, which opens the links in the page: they push
+it down, and nothing lies over it. The menu closes when one of them leads
+somewhere, and on Escape, which gives the focus back to the button. In a
+field and in a dialog Escape is about that one. The two links of a viewer
+who isn't signed in fit, so they need no menu.
+
 Pages:
 
 - **Repositories:** the repositories the viewer can pull, with search. A

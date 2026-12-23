@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, signInPath } from '#lib/api.js';
 	import { bannerLines } from '#lib/banner.js';
+	import { dialogs } from '#lib/dialogs.svelte.js';
 	import { focusTitle } from '#lib/focus.js';
 	import { sentence } from '#lib/format.js';
 	import { OWN_TOKENS, currentLink, principalPath, sectionsFor } from '#lib/sections.js';
@@ -19,9 +20,27 @@
 	let { viewer, readsPrincipals, banner }: Props = $props();
 
 	let failed = $state<string | null>(null);
+	let open = $state(false);
+	let menu = $state<HTMLButtonElement>();
 
 	let lines = $derived(banner === null ? null : bannerLines(banner));
 	let current = $derived(currentLink(page.url.pathname, viewer));
+
+	// A search as it is typed goes to an address too, and stays on its page.
+	afterNavigate(({ type, from, to }) => {
+		if (type !== 'goto' || from?.url.pathname !== to?.url.pathname) {
+			open = false;
+		}
+	});
+
+	// Escape in a field or a dialog is about that one.
+	function onkeydown(event: KeyboardEvent) {
+		const field = (event.target as Element).closest('input, select, textarea');
+		if (event.key === 'Escape' && open && field === null && dialogs.opened === null) {
+			open = false;
+			menu?.focus();
+		}
+	}
 
 	async function signOut() {
 		failed = null;
@@ -33,6 +52,7 @@
 			return;
 		}
 		await goto('/', { refreshAll: true });
+		open = false;
 		focusTitle();
 		status.say(['Signed out']);
 	}
@@ -41,6 +61,8 @@
 {#snippet link(href: string, label: string)}
 	<a {href} aria-current={current === href ? 'page' : undefined}>{label}</a>
 {/snippet}
+
+<svelte:window {onkeydown} />
 
 <header>
 	{#if lines}
@@ -56,29 +78,41 @@
 		</aside>
 	{/if}
 	<div class="bar">
-		<div class="start">
-			<a class="brand" href="/">shelter</a>
+		<a class="brand" href="/">shelter</a>
+		{#if viewer}
+			<button
+				bind:this={menu}
+				type="button"
+				class="button menu"
+				aria-expanded={open}
+				aria-controls="links"
+				onclick={() => (open = !open)}
+			>
+				Menu
+			</button>
+		{/if}
+		<div id="links" class="links" class:folds={viewer !== null} class:open>
 			<nav aria-label="Sections">
 				{#each sectionsFor(viewer, readsPrincipals) as section (section.href)}
 					{@render link(section.href, section.name)}
 				{/each}
 			</nav>
+			{#if viewer}
+				{@const own = principalPath(viewer.id)}
+				<nav aria-label="Account">
+					{@render link(OWN_TOKENS, 'Your tokens')}
+					<a class="viewer" href={own} aria-current={current === own ? 'page' : undefined}>
+						<span class="name" title={viewer.name}>{viewer.name}</span>
+						{#if viewer.admin}<span class="chip">admin</span>{/if}
+					</a>
+					<button type="button" class="link" onclick={signOut}>Sign out</button>
+				</nav>
+			{:else if page.url.pathname !== '/sign-in'}
+				<nav aria-label="Account">
+					<a href={signInPath(page.url)}>Sign in</a>
+				</nav>
+			{/if}
 		</div>
-		{#if viewer}
-			{@const own = principalPath(viewer.id)}
-			<nav aria-label="Account">
-				{@render link(OWN_TOKENS, 'Your tokens')}
-				<a class="viewer" href={own} aria-current={current === own ? 'page' : undefined}>
-					{viewer.name}
-					{#if viewer.admin}<span class="chip">admin</span>{/if}
-				</a>
-				<button type="button" class="link" onclick={signOut}>Sign out</button>
-			</nav>
-		{:else if page.url.pathname !== '/sign-in'}
-			<nav aria-label="Account">
-				<a href={signInPath(page.url)}>Sign in</a>
-			</nav>
-		{/if}
 	</div>
 	{#if failed}
 		<p class="bar error" role="alert">Signing out failed. {sentence(failed)}</p>
@@ -117,20 +151,9 @@
 
 	.bar {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.25rem 1rem;
-		min-height: 3.25rem;
-		padding-top: 0.5rem;
-		padding-bottom: 0.5rem;
-	}
-
-	.start {
-		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.25rem 1.75rem;
+		min-height: 3.25rem;
 	}
 
 	.brand {
@@ -140,11 +163,35 @@
 		color: var(--text);
 	}
 
+	.menu {
+		display: none;
+		min-height: 1.95rem;
+		padding: 0.2rem 0.7rem;
+		font-size: 0.93rem;
+	}
+
+	.links {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1.1rem;
+	}
+
 	nav {
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.25rem 1.1rem;
+		gap: 1.1rem;
+		white-space: nowrap;
+	}
+
+	nav:last-child {
+		min-width: 0;
+	}
+
+	nav > * {
+		padding: 0.2rem 0;
 	}
 
 	nav a {
@@ -162,12 +209,72 @@
 	}
 
 	.viewer {
-		display: inline-flex;
+		display: flex;
 		align-items: center;
 		gap: 0.4rem;
+		min-width: 0;
 	}
 
 	.viewer .chip {
 		font-weight: 400;
+	}
+
+	.name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	@media (max-width: 800px) {
+		.bar {
+			flex-wrap: wrap;
+			justify-content: space-between;
+		}
+
+		.brand,
+		.menu {
+			margin: 0.65rem 0;
+		}
+
+		.menu {
+			display: inline-flex;
+		}
+
+		.folds {
+			display: none;
+		}
+
+		.folds.open {
+			display: block;
+			flex: 0 0 100%;
+			padding-bottom: 0.5rem;
+		}
+
+		.folds nav {
+			display: block;
+			white-space: normal;
+		}
+
+		.folds nav > * {
+			width: 100%;
+			padding: 0.55rem 0;
+			border-top: 1px solid var(--border);
+			text-align: left;
+		}
+
+		.folds nav > a {
+			display: block;
+		}
+
+		.folds nav + nav {
+			border-top: 3px solid var(--border);
+		}
+
+		.folds nav + nav > :first-child {
+			border-top: 0;
+		}
+
+		.folds .name {
+			overflow-wrap: anywhere;
+		}
 	}
 </style>
