@@ -1106,8 +1106,8 @@ Pages:
     edit, with what they would delete before they are saved.
   - **Settings**, `/namespaces/{id}/settings`: its visibility, and for a
     global admin its deletion.
-- **Principals** (global admin, admin of a namespace): users and robots. A
-  global admin creates robots.
+- **Principals** (global admin, admin of a namespace): users and robots,
+  with search and a choice of one kind. A global admin creates robots.
 - **A principal:** its kind, whether it is a global admin or disabled, how
   it logs in and when it was created. A managed principal says on every tab
   that the principals file manages it, and what the file decides. The
@@ -1142,14 +1142,15 @@ Pages:
   retention made one after another by the rules of one namespace show as
   one entry, which opens to the list of them.
 
-The repositories, those of one namespace and the namespaces are searched as
-one types, and the search is in the address, in `search`: a link and a
-reload keep it, and Back leads to the page before the search and not through
-what was typed.
+The repositories, those of one namespace, the namespaces and the principals
+are searched as one types, and the search is in the address, in `search`, as
+the kind of the principals is in `kind`: a link and a reload keep it, and
+Back leads to the page before the search and not through what was typed.
 
-On a narrow screen the namespaces and the repositories of one aren't in
-columns: each is a block, with its name at the top and a label at every
-other value, so that nothing scrolls sideways and nothing is left out.
+On a narrow screen the namespaces, the repositories of one, the principals
+and the tokens aren't in columns: each is a block, with its name at the top
+and a label at every other value, so that nothing scrolls sideways and
+nothing is left out.
 
 A modal dialog asks before a namespace becomes public or private or is
 deleted, before a grant is removed, before a principal is disabled,

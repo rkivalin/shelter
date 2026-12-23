@@ -2,6 +2,7 @@
 	import { untrack } from 'svelte';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { addressWith } from '#lib/address.js';
 
 	let {
 		label,
@@ -30,9 +31,7 @@
 
 	function search() {
 		clearTimeout(timer);
-		const text = typed.trim();
-		const query = text === '' ? '' : `?${new URLSearchParams({ search: text })}`;
-		goto(`${page.url.pathname}${query}`, { replace: true, reset: false });
+		goto(addressWith(page.url, 'search', typed.trim()), { replace: true, reset: false });
 	}
 
 	function oninput() {
@@ -41,7 +40,13 @@
 	}
 
 	// A link that was followed goes on, whatever was typed right before it.
-	beforeNavigate(() => clearTimeout(timer));
+	// Another control of the list, such as a choice of what it shows, sets its
+	// own part of the address, and the search still follows.
+	beforeNavigate(({ type, from, to }) => {
+		if (type !== 'goto' || from?.url.pathname !== to?.url.pathname) {
+			clearTimeout(timer);
+		}
+	});
 
 	// The answer to a search may come when more is typed already.
 	afterNavigate(({ type }) => {

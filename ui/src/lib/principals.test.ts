@@ -1,5 +1,43 @@
 import { describe, expect, it } from 'vitest';
-import { afterDeleting, logsIn, tabsOf } from './principals.js';
+import { afterDeleting, filterOf, logsIn, matching, noneOf, tabsOf } from './principals.js';
+import type { Principal } from './types.js';
+
+describe('the filter of the list', () => {
+	const principal = (name: string, kind: Principal['kind']): Principal => ({
+		id: 6,
+		name,
+		kind,
+		admin: false,
+		disabled: false,
+		managed: false,
+		created_at: '2026-10-18T16:26:32Z'
+	});
+	const all = [
+		principal('Ada@example.com', 'user'),
+		principal('ci', 'robot'),
+		principal('ada-ci', 'robot')
+	];
+	const found = (query: string) =>
+		matching(all, filterOf(new URLSearchParams(query))).map(({ name }) => name);
+
+	it('is in the query of the address', () => {
+		expect(found('')).toEqual(['Ada@example.com', 'ci', 'ada-ci']);
+		expect(found('search=+ADA')).toEqual(['Ada@example.com', 'ada-ci']);
+		expect(found('kind=robot')).toEqual(['ci', 'ada-ci']);
+		expect(found('kind=user&search=ci')).toEqual([]);
+	});
+
+	it('shows both kinds for one that there is not', () => {
+		expect(found('kind=group')).toHaveLength(3);
+	});
+
+	it('says what none was found of', () => {
+		const none = (query: string) => noneOf(filterOf(new URLSearchParams(query)));
+		expect(none('search=+Zoe')).toBe('No principal has “Zoe” in its name.');
+		expect(none('kind=user')).toBe('There is no user.');
+		expect(none('kind=robot&search=zoe')).toBe('No robot has “zoe” in its name.');
+	});
+});
 
 describe('tabsOf', () => {
 	const names = (id: number, viewer: { id: number; admin: boolean } | null) =>

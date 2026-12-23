@@ -7,6 +7,37 @@ import type { Principal } from './types.js';
 
 type Viewer = Pick<Principal, 'id' | 'admin'>;
 
+/** What the list of principals shows, as the query of its address has it. */
+export interface Filter {
+	search: string;
+	/** The one kind of principals that shows, or `null` for both. */
+	kind: Principal['kind'] | null;
+}
+
+/** The filter in `query`. A kind that there isn't is none. */
+export function filterOf(query: Pick<URLSearchParams, 'get'>): Filter {
+	const kind = query.get('kind');
+	return {
+		search: query.get('search') ?? '',
+		kind: kind === 'user' || kind === 'robot' ? kind : null
+	};
+}
+
+/** Those of `principals` of the kind in the filter, with its text in their names, in upper or lower case. */
+export function matching(principals: readonly Principal[], { search, kind }: Filter): Principal[] {
+	const text = search.trim().toLowerCase();
+	return principals.filter(
+		(each) => (kind === null || each.kind === kind) && each.name.toLowerCase().includes(text)
+	);
+}
+
+/** What the list says when nothing matches the filter. */
+export function noneOf({ search, kind }: Filter): string {
+	const text = search.trim();
+	const what = kind ?? 'principal';
+	return text === '' ? `There is no ${what}.` : `No ${what} has “${text}” in its name.`;
+}
+
 /**
  * The tabs of the page of `principal` for `viewer`, the one that it opens with
  * first. Its tokens are for itself and for a global admin, and its settings for
