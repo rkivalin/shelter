@@ -309,6 +309,11 @@ legend {
 	font-size: 0.9em;
 }
 
+/* As tall as the inputs beside it, whose text is larger. */
+input.mono {
+	line-height: calc(1.5 / 0.9);
+}
+
 .error {
 	color: var(--danger);
 }
