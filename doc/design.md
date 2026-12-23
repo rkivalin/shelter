@@ -1036,11 +1036,16 @@ and the password of a robot. Without signing in, the UI shows what is
 public, as an anonymous pull gets it.
 
 The header has two groups of links. After the name of the registry come the
-sections: Repositories, Namespaces, Principals for a global admin, and
-Activity. On the right is what is the viewer's own: "Your tokens", the page
-of the viewer under its name, and Sign out. The own page is current under
-the name alone, and not under Principals. A viewer who isn't signed in gets
-Repositories and "Sign in".
+sections: Repositories, Namespaces, Principals and Activity. On the right
+is what is the viewer's own: "Your tokens", the page of the viewer under
+its name, and Sign out. The own page is current under the name alone, and
+not under Principals. A viewer who isn't signed in gets Repositories and
+"Sign in".
+
+Principals shows to whoever may list them: a global admin, and an admin of
+a namespace. The UI tells the latter by the `permissions` in the list of
+namespaces, which it reads for the header right after who the viewer is,
+and not for a global admin.
 
 Pages:
 
@@ -1060,12 +1065,13 @@ Pages:
   its visibility, edits its grants and its retention rules, and sees what
   the rules would delete before saving them. A global admin creates and
   deletes namespaces.
-- **Principals** (global admin): users and robots, create robots, disable,
-  global admin flag, delete, and a principal's grants and tokens. A managed
-  principal is read-only there. An admin of a namespace opens a principal
-  from the grants of the namespace, and sees its grants in the namespaces
-  it administers only, which the page says. The viewer's own page has all
-  of its grants.
+- **Principals** (global admin, admin of a namespace): users and robots. A
+  global admin creates robots, disables and deletes principals, gives and
+  takes the global admin flag, and sees a principal's grants and tokens. A
+  managed principal is read-only there. An admin of a namespace changes
+  nothing there, and sees of a principal the grants in the namespaces it
+  administers only, which the page says. The viewer's own page has all of
+  its grants.
 - **Your tokens:** your own access tokens. A new one is shown once, with the
   command that logs in with it. Global admins manage the tokens of robots
   on their pages, and delete those of users.

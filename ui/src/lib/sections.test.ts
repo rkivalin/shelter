@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currentLink, sectionOf, sectionsFor } from './sections.js';
+import { administersAny, currentLink, sectionOf, sectionsFor } from './sections.js';
 import type { Principal } from './types.js';
 
 function principal(id: number, admin = false): Principal {
@@ -14,16 +14,35 @@ function principal(id: number, admin = false): Principal {
 	};
 }
 
-const names = (viewer: Principal | null) => sectionsFor(viewer).map((section) => section.name);
-
-describe('sectionsFor', () => {
-	it('shows the repositories alone without a viewer', () => {
-		expect(names(null)).toEqual(['Repositories']);
+describe('administersAny', () => {
+	it('is so for an admin of one namespace', () => {
+		expect(
+			administersAny([
+				{ permissions: ['pull'] },
+				{ permissions: ['pull', 'push', 'delete', 'admin'] }
+			])
+		).toBe(true);
 	});
 
-	it('shows the principals to a global admin only', () => {
-		expect(names(principal(6))).toEqual(['Repositories', 'Namespaces', 'Activity']);
-		expect(names(principal(6, true))).toEqual([
+	it("isn't for anyone else", () => {
+		expect(administersAny([])).toBe(false);
+		expect(administersAny([{ permissions: [] }, { permissions: ['pull', 'push', 'delete'] }])).toBe(
+			false
+		);
+	});
+});
+
+describe('sectionsFor', () => {
+	const names = (viewer: Principal | null, readsPrincipals: boolean) =>
+		sectionsFor(viewer, readsPrincipals).map((section) => section.name);
+
+	it('shows the repositories alone without a viewer', () => {
+		expect(names(null, false)).toEqual(['Repositories']);
+	});
+
+	it('shows the principals to who may read them only', () => {
+		expect(names(principal(6), false)).toEqual(['Repositories', 'Namespaces', 'Activity']);
+		expect(names(principal(6), true)).toEqual([
 			'Repositories',
 			'Namespaces',
 			'Principals',

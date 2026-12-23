@@ -1,6 +1,6 @@
 // What the header links to, and which of its links is the current one.
 
-import type { Principal } from './types.js';
+import type { Namespace, Principal } from './types.js';
 
 /** A section of the UI, which the header links to by its name. */
 export interface Section {
@@ -21,12 +21,21 @@ export function principalPath(id: number): string {
 	return `/principals/${id}`;
 }
 
-/** The sections that the header shows to `viewer`, in its order. */
-export function sectionsFor(viewer: Principal | null): Section[] {
+/** Whether the viewer that `namespaces` is the list for is an admin of any of them. */
+export function administersAny(namespaces: readonly Pick<Namespace, 'permissions'>[]): boolean {
+	return namespaces.some(({ permissions }) => permissions.includes('admin'));
+}
+
+/**
+ * The sections that the header shows to `viewer`, in its order.
+ * `readsPrincipals` tells whether it may list the principals, as a global
+ * admin and an admin of a namespace may.
+ */
+export function sectionsFor(viewer: Principal | null, readsPrincipals: boolean): Section[] {
 	if (viewer === null) {
 		return [REPOSITORIES];
 	}
-	return [REPOSITORIES, NAMESPACES, ...(viewer.admin ? [PRINCIPALS] : []), ACTIVITY];
+	return [REPOSITORIES, NAMESPACES, ...(readsPrincipals ? [PRINCIPALS] : []), ACTIVITY];
 }
 
 /** The section that the page at `path` belongs to, or `null` for none. */

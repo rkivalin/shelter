@@ -9,7 +9,7 @@
 	let { data, children }: LayoutProps = $props();
 </script>
 
-<Header viewer={data.viewer} banner={data.banner} />
+<Header viewer={data.viewer} readsPrincipals={data.readsPrincipals} banner={data.banner} />
 
 <StatusLine />
 

@@ -89,7 +89,7 @@
 	<title>{principal.name} · Principals · shelter</title>
 </svelte:head>
 
-{#if globalAdmin || !self}
+{#if data.readsPrincipals}
 	<div class="crumbs"><a href="/principals">Principals</a></div>
 {/if}
 <div class="title">

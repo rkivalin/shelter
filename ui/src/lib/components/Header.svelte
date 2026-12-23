@@ -9,7 +9,14 @@
 	import { status } from '#lib/status.svelte.js';
 	import type { Principal } from '#lib/types.js';
 
-	let { viewer, banner }: { viewer: Principal | null; banner: string | null } = $props();
+	interface Props {
+		viewer: Principal | null;
+		/** Whether the viewer may list the principals. */
+		readsPrincipals: boolean;
+		banner: string | null;
+	}
+
+	let { viewer, readsPrincipals, banner }: Props = $props();
 
 	let failed = $state<string | null>(null);
 
@@ -52,7 +59,7 @@
 		<div class="start">
 			<a class="brand" href="/">shelter</a>
 			<nav aria-label="Sections">
-				{#each sectionsFor(viewer) as section (section.href)}
+				{#each sectionsFor(viewer, readsPrincipals) as section (section.href)}
 					{@render link(section.href, section.name)}
 				{/each}
 			</nav>
