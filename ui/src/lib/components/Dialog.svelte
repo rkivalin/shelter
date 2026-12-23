@@ -41,6 +41,8 @@
 
 	let top = $state<HTMLElement>();
 	let working = $state(false);
+	/** Whether what the action does isn't known yet. */
+	let running = false;
 	let failed = $state.raw<unknown>(null);
 
 	let leaving = $state(false);
@@ -85,7 +87,8 @@
 		failed = null;
 		status.clear();
 		try {
-			const done = await submit();
+			running = true;
+			const done = await submit().finally(() => (running = false));
 			if (done === null) {
 				const form = top?.closest('form');
 				if (form) {
@@ -113,8 +116,10 @@
 		}
 	});
 
+	// A page that was on its way before the dialog opened takes it away, but not
+	// what shows once, nor what the action has yet to say.
 	onNavigate(({ from, to }) => {
-		if (from?.url.pathname !== to?.url.pathname) {
+		if (!locked && !running && from?.url.pathname !== to?.url.pathname) {
 			dialogs.opened = null;
 		}
 	});

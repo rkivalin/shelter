@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { onNavigate } from '$app/navigation';
 	import { clicks } from '#lib/clicks.js';
 	import Words from '#lib/components/Words.svelte';
 	import type { Phrase } from '#lib/phrase.js';
@@ -61,6 +62,13 @@
 			next.focus();
 		} else {
 			dialog.close();
+		}
+	});
+
+	// Another page under it takes the focus.
+	onNavigate(() => () => {
+		if (shown && !dialog?.contains(document.activeElement)) {
+			focused?.focus();
 		}
 	});
 

@@ -31,7 +31,7 @@
 	// Who is no admin of the namespace any more may not see its grants.
 	function onstored(grant: StoredGrant): Next | undefined {
 		if (endsAdmin(viewer, grant)) {
-			return { path: `/namespaces/${namespace.id}`, replace: true };
+			return { path: `/namespaces/${grant.namespace.id}`, replace: true };
 		}
 		saved = withGrant(saved, grant);
 	}

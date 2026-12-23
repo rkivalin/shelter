@@ -1151,14 +1151,17 @@ columns: each is a block, with its name at the top and a label at every
 other value, so that nothing scrolls sideways and nothing is left out.
 
 A modal dialog asks before a namespace becomes public or private or is
-deleted, before a grant is removed, before a principal is disabled, enabled,
-made a global admin or no longer one, or deleted, and before an access token
-is deleted. One dialog is open at a time. Its title names what the action is
-about, a sentence says what follows, and its button names the action, in red
-only for what can't be undone. While the action runs the dialog stays, and
-so it does when the action fails, with the error in view at its top. Escape
-and a click outside close a question, and the focus goes back to the button
-that opened it, or to the heading of its list when that button is gone.
+deleted, before a grant is removed, before a principal is disabled,
+enabled, made a global admin or no longer one, or deleted, and before an
+access token is deleted. One dialog is open at a time. Its title names what
+the action is about, a sentence says what follows, and its button names the
+action, in red only for what can't be undone. While the action runs the
+dialog stays, and so it does when the action fails, with the error in view
+at its top. A page that was on its way before the dialog opened comes under
+it then, and says what the action did. A dialog that waits for no answer
+closes with the page that it was on. Escape and a click outside close a
+question, and the focus goes back to the button that opened it, or to the
+heading of its list when that button is gone.
 
 The questions about a namespace say how many repositories they are about,
 and the one that deletes it says which namespace takes them then. Where that

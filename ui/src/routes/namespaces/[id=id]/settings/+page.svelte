@@ -14,14 +14,15 @@
 	let namespace = $derived(data.namespace);
 
 	function askVisibility(button: HTMLButtonElement) {
-		const where = namespaceNamed(namespace.prefix);
+		const { id, prefix } = namespace;
+		const where = namespaceNamed(prefix);
 		const visibility: Visibility = namespace.visibility === 'public' ? 'private' : 'public';
 		ask(button, {
 			title: ['Make ', where, ` ${visibility}?`],
 			text: afterMaking(visibility, namespace.repositories ?? 0),
 			action: `Make ${visibility}`,
 			async run() {
-				await api(fetch, `/api/v1/namespaces/${namespace.id}`, {
+				await api(fetch, `/api/v1/namespaces/${id}`, {
 					method: 'PATCH',
 					body: JSON.stringify({ visibility })
 				});

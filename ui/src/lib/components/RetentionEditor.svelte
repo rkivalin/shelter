@@ -178,10 +178,12 @@
 		const focused = document.activeElement;
 		const control = form.contains(focused) ? focused : event.submitter;
 		const asked = rulesOf(draft);
+		const path = base;
+		const where = namespaceNamed(namespace.prefix);
 		await look(control as HTMLElement, asked, check(draft), async () => {
-			stored = await api<Rules>(fetch, base, { method: 'PUT', body: JSON.stringify(asked) });
+			stored = await api<Rules>(fetch, path, { method: 'PUT', body: JSON.stringify(asked) });
 			draft = draftOf(stored);
-			return { said: ['Saved the rules of ', namespaceNamed(namespace.prefix)] };
+			return { said: ['Saved the rules of ', where] };
 		});
 	}
 
