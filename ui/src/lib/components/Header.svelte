@@ -28,7 +28,11 @@
 
 	// A search as it is typed goes to an address too, and stays on its page.
 	afterNavigate(({ type, from, to }) => {
-		if (type !== 'goto' || from?.url.pathname !== to?.url.pathname) {
+		const left = from?.url.pathname !== to?.url.pathname;
+		if (left) {
+			failed = null;
+		}
+		if (left || type !== 'goto') {
 			open = false;
 		}
 	});
