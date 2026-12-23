@@ -72,6 +72,23 @@ async function failure(response: Response): Promise<ApiError> {
 	return new ApiError(status, statusText || `the request failed with ${status}`);
 }
 
+/** How the browsers say that a module of the UI didn't load, and Vite that a stylesheet of one didn't. */
+const NOT_LOADED = /dynamically imported module|module script failed|unable to preload css/i;
+
+/**
+ * What a page says that failed with `err`, which nothing in it expected. The
+ * code of a page loads when it is first gone to, and doesn't come from a
+ * registry that is down.
+ */
+export function failureOf(err: unknown): string {
+	if (err instanceof ApiError) {
+		return err.message;
+	}
+	return err instanceof Error && NOT_LOADED.test(err.message)
+		? UNREACHABLE
+		: 'This page failed to show. Reload it, or try again later.';
+}
+
 /**
  * What the form that sent a request says at its field when the answer is
  * the failure `err`, from the texts in `texts` by status. Any other failure

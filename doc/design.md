@@ -1142,7 +1142,9 @@ Pages:
 - A change that a read-only database refuses (§10.1) keeps what was typed,
   and the page says that the registry is read-only for now.
 - A request that gets no answer says that the registry can't be reached, on
-  the page or in the form that sent it.
+  the page or in the form that sent it, and so does a page whose code
+  doesn't load. Any other failure that a page didn't expect says that the
+  page failed to show, and the console of the browser has the error.
 - **Activity** (signed in): what was pushed, deleted and changed, the most
   recent first, all of it or of one type (pushes, deletions by clients,
   deletions by retention, administrative changes), with search by the name

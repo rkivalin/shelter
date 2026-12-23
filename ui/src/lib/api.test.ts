@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError, api, isLocal, read, refusal, signInPath } from './api.js';
+import { ApiError, api, failureOf, isLocal, read, refusal, signInPath } from './api.js';
 
 function answering(status: number, body: string | null, seen: Request[] = []): typeof fetch {
 	return async (input, init) => {
@@ -70,6 +70,26 @@ describe('api', () => {
 		const body = JSON.stringify({ error: 'rule 2: the pattern is wrong', errors });
 		const failed = api(answering(400, body), '/api/v1/x');
 		await expect(failed).rejects.toMatchObject({ message: 'rule 2: the pattern is wrong', errors });
+	});
+});
+
+describe('failureOf', () => {
+	it('says that the registry is away when the code of a page does not load', () => {
+		for (const words of [
+			'Failed to fetch dynamically imported module: https://registry.example.com/_app/3.js',
+			'error loading dynamically imported module: https://registry.example.com/_app/3.js',
+			'Importing a module script failed.',
+			'Unable to preload CSS for https://registry.example.com/_app/3.css'
+		]) {
+			expect(failureOf(new Error(words)), words).toBe("The registry can't be reached. Try again.");
+		}
+	});
+
+	it('keeps what the API says, and no words of the browser', () => {
+		expect(failureOf(new ApiError(500, 'the database went away'))).toBe('the database went away');
+		expect(failureOf(new TypeError('x is undefined'))).toBe(
+			'This page failed to show. Reload it, or try again later.'
+		);
 	});
 });
 
