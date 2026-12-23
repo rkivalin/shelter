@@ -2,9 +2,11 @@
 	import { refreshAll } from '$app/navigation';
 	import { api } from '#lib/api.js';
 	import { ask } from '#lib/ask.js';
+	import ExactTimes from '#lib/components/ExactTimes.svelte';
 	import NewToken from '#lib/components/NewToken.svelte';
+	import Time from '#lib/components/Time.svelte';
 	import { dialogs } from '#lib/dialogs.svelte.js';
-	import { formatAge, formatDay, formatTime, formatUse } from '#lib/format.js';
+	import { formatDay, formatUse } from '#lib/format.js';
 	import { named } from '#lib/phrase.js';
 	import { hasExpired } from '#lib/tokens.js';
 	import type { Token } from '#lib/types.js';
@@ -37,15 +39,12 @@
 	}
 </script>
 
-{#snippet time(at: string, short: (at: string) => string)}
-	<time datetime={at} title={formatTime(at)}>{exact ? formatTime(at) : short(at)}</time>
-{/snippet}
-
 <section>
 	<div class="head">
 		<h2>{self ? 'Your tokens' : 'Tokens'}</h2>
-		{#if self || principal.kind === 'robot'}
-			<div class="tools">
+		<div class="tools">
+			{#if data.tokens.length > 0}<ExactTimes bind:exact />{/if}
+			{#if self || principal.kind === 'robot'}
 				<button
 					type="button"
 					class="button primary"
@@ -54,8 +53,8 @@
 				>
 					New token
 				</button>
-			</div>
-		{/if}
+			{/if}
+		</div>
 	</div>
 	<p class="hint">
 		{#if self}
@@ -90,7 +89,7 @@
 					<tr>
 						<td class="key">{token.name}</td>
 						<td class="muted" data-label="Created">
-							{@render time(token.created_at, formatAge)}
+							<Time at={token.created_at} {exact} />
 						</td>
 						<td data-label="Expires">
 							{#if token.expires_at === null}
@@ -98,17 +97,17 @@
 							{:else if hasExpired(token.expires_at)}
 								<span>
 									<span class="chip">expired</span>
-									{@render time(token.expires_at, formatDay)}
+									<Time at={token.expires_at} {exact} short={formatDay} />
 								</span>
 							{:else}
-								{@render time(token.expires_at, formatDay)}
+								<Time at={token.expires_at} {exact} short={formatDay} />
 							{/if}
 						</td>
 						<td class="muted" data-label="Last used">
 							{#if token.last_used_at === null}
 								never
 							{:else}
-								{@render time(token.last_used_at, formatUse)}
+								<Time at={token.last_used_at} {exact} short={formatUse} />
 							{/if}
 						</td>
 						<td class="change">
@@ -127,11 +126,6 @@
 				{/each}
 			</tbody>
 		</table>
-		<p class="hint">
-			<button type="button" class="link" aria-pressed={exact} onclick={() => (exact = !exact)}>
-				Exact times
-			</button>
-		</p>
 	{/if}
 </section>
 
@@ -165,8 +159,14 @@
 		width: 5.5rem;
 	}
 
-	.link[aria-pressed='true'] {
-		font-weight: 600;
-		color: var(--text);
+	/* Two buttons and no field: they stay next to each other. */
+	@media (max-width: 640px) {
+		section .head {
+			display: flex;
+		}
+
+		section .tools {
+			display: flex;
+		}
 	}
 </style>
