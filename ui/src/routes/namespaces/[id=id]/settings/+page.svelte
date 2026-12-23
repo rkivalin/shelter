@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { refreshAll } from '$app/navigation';
-	import { api } from '#lib/api.js';
+	import { api, ApiError } from '#lib/api.js';
 	import { ask } from '#lib/ask.js';
+	import NeededNamespace from '#lib/components/NeededNamespace.svelte';
+	import { dialogs } from '#lib/dialogs.svelte.js';
+	import { afterDeleting, afterMaking, isNeeded } from '#lib/namespaces.js';
 	import { namespaceNamed } from '#lib/phrase.js';
 	import type { Visibility } from '#lib/types.js';
 	import type { PageProps } from './$types';
@@ -15,15 +18,7 @@
 		const visibility: Visibility = namespace.visibility === 'public' ? 'private' : 'public';
 		ask(button, {
 			title: ['Make ', where, ` ${visibility}?`],
-			text:
-				visibility === 'public'
-					? [
-							'Anyone may then pull from its repositories without signing in, and sees them in the list of repositories.',
-							'You can make it private again. What was pulled until then stays with whoever pulled it.'
-						]
-					: [
-							'Only the principals with a grant here, and global admins, may pull from then on. Clients learn of it when they next ask for a registry token, within 5 minutes.'
-						],
+			text: afterMaking(visibility, namespace.repositories ?? 0),
 			action: `Make ${visibility}`,
 			async run() {
 				await api(fetch, `/api/v1/namespaces/${namespace.id}`, {
@@ -36,18 +31,38 @@
 		});
 	}
 
+	/** Opens the dialog that says why the namespace can't be deleted, for the press of `button` or in place of the question. */
+	function showNeeded(button?: HTMLButtonElement) {
+		const { prefix, repositories } = namespace;
+		const props = { prefix, repositories: data.needing, total: repositories ?? 0 };
+		dialogs.open(NeededNamespace, props, button);
+	}
+
 	function askDelete(button: HTMLButtonElement) {
-		const where = namespaceNamed(namespace.prefix);
+		const { id, prefix } = namespace;
+		if (isNeeded(namespace)) {
+			showNeeded(button);
+			return;
+		}
+		const where = namespaceNamed(prefix);
 		ask(button, {
 			title: ['Delete the namespace ', where, '?'],
-			text: [
-				'Its grants and its retention rules are deleted for good.',
-				'Its repositories move to the namespace that takes them next, and the grants and the rules there apply to them from then on.'
-			],
+			text: afterDeleting(namespace, data.grants, data.outerVisibility),
 			action: 'Delete namespace',
 			danger: true,
 			async run() {
-				await api(fetch, `/api/v1/namespaces/${namespace.id}`, { method: 'DELETE' });
+				try {
+					await api(fetch, `/api/v1/namespaces/${id}`, { method: 'DELETE' });
+				} catch (err) {
+					if (err instanceof ApiError && err.status === 409) {
+						await refreshAll();
+						if (isNeeded(namespace)) {
+							showNeeded();
+							return null;
+						}
+					}
+					throw err;
+				}
 				return { said: ['Deleted the namespace ', where], path: '/namespaces' };
 			}
 		});

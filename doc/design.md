@@ -1146,6 +1146,16 @@ so it does when the action fails, with the error in view at its top. Escape
 and a click outside close a question, and the focus goes back to the button
 that opened it, or to the heading of its list when that button is gone.
 
+The questions about a namespace say how many repositories they are about,
+and the one that deletes it says which namespace takes them then. Where that
+one has another visibility, it says what this means for them: that anyone
+may pull from them then, or only those with a grant there. A namespace whose
+repositories no other one takes can't be deleted (§7.2): its button opens a
+dialog that says so in place of the question, names the first of the
+repositories and offers no action. The same dialog takes the place of the
+question when the API refuses because another admin has changed something
+since the page was loaded, and any other refusal shows in the question.
+
 The press that opens a dialog does nothing in it. Presses that follow one
 another on one spot, as those of a double click or a double tap do, belong
 to the page or the dialog that the first was on, and do nothing on another,

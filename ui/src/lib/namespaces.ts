@@ -1,5 +1,6 @@
+import { counted } from './format.js';
 import { namespaceNamed, type Phrase } from './phrase.js';
-import type { Namespace } from './types.js';
+import type { Namespace, Visibility } from './types.js';
 
 /** A part of a page with an address of its own, for `Tabs.svelte`. */
 export interface Tab {
@@ -59,4 +60,96 @@ export function takes(prefix: string): Phrase {
 				where,
 				' alone. End it with a slash to take the repositories under it.'
 			];
+}
+
+/** `its` things, as in `its repository` or `its 5 repositories`. */
+function its(count: number, one: string, many: string): string {
+	return `its ${count === 1 ? one : counted(count, one, many)}`;
+}
+
+const LEARNS = 'Clients learn of it when they next ask for a registry token, within 5 minutes.';
+
+/**
+ * What follows when a namespace with that many `repositories` becomes
+ * `visibility`, in paragraphs, for the question that asks before it.
+ */
+export function afterMaking(visibility: Visibility, repositories: number): string[] {
+	const them = its(repositories, 'repository', 'repositories');
+	if (visibility === 'private') {
+		const from = repositories === 0 ? '' : ` from ${them}`;
+		return [
+			`Only the principals with a grant here, and global admins, may pull${from} from then on. ${LEARNS}`
+		];
+	}
+	return [
+		`Anyone may then pull from ${repositories === 0 ? 'the repositories it gets' : them} without signing in, and sees ${repositories === 1 ? 'it' : 'them'} in the list of repositories.`,
+		'You can make it private again. What was pulled until then stays with whoever pulled it.'
+	];
+}
+
+/** Whether `namespace` can't be deleted, as no other one takes the repositories that it has. */
+export function isNeeded({
+	repositories,
+	outer
+}: Pick<Namespace, 'repositories' | 'outer'>): boolean {
+	return outer === null && repositories !== null && repositories > 0;
+}
+
+/**
+ * What to do before the namespace with `prefix`, whose repositories no other
+ * one takes, can be deleted, where it has that many `repositories`.
+ */
+export function beforeDeleting(prefix: string, repositories: number): string {
+	const one = repositories === 1;
+	if (prefix === '') {
+		return one
+			? 'Create a namespace that takes it first.'
+			: 'Create namespaces that take them first.';
+	}
+	return `Create a namespace that takes ${one ? 'it' : 'them'} first, such as the root namespace, which has an empty prefix.`;
+}
+
+/**
+ * What follows when `namespace`, which has that many `grants`, is deleted, in
+ * paragraphs, for the question that asks before it. `outerVisibility` is that
+ * of the namespace that takes its repositories, or `null` where the page
+ * doesn't know it.
+ */
+export function afterDeleting(
+	{ visibility, repositories, outer }: Pick<Namespace, 'visibility' | 'repositories' | 'outer'>,
+	grants: number,
+	outerVisibility: Visibility | null
+): Phrase[] {
+	const lost =
+		grants === 0
+			? 'Its retention rules are'
+			: `Its ${grants === 1 ? 'grant' : `${grants} grants`} and its retention rules are`;
+	const first: Phrase = [`${lost} deleted for good.`];
+	if (!repositories || !outer) {
+		return [first, ['It has no repositories.']];
+	}
+	const [moves, them] =
+		repositories === 1 ? ['repository moves', 'it'] : [`${repositories} repositories move`, 'them'];
+	const where = namespaceNamed(outer.prefix);
+	const second: Phrase = [
+		`Its ${moves} to `,
+		where,
+		`, and the visibility, the grants and the rules there apply to ${them} from then on.`
+	];
+	if (outerVisibility === null || outerVisibility === visibility) {
+		return [first, second];
+	}
+	return [
+		first,
+		second,
+		outerVisibility === 'public'
+			? [
+					where,
+					` is public: anyone may then pull from ${them} without signing in, and sees ${them} in the list of repositories.`
+				]
+			: [
+					where,
+					` is private: only the principals with a grant there, and global admins, may pull from ${them} from then on. ${LEARNS}`
+				]
+	];
 }

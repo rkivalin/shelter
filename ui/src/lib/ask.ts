@@ -12,8 +12,11 @@ export interface Asked {
 	action: string;
 	/** Whether the action can't be undone. */
 	danger?: boolean;
-	/** Runs the action. What it throws shows in the dialog, which then stays. */
-	run: () => Promise<Done>;
+	/**
+	 * Runs the action. What it throws shows in the dialog, which then stays. It
+	 * gives `null` when it has opened another dialog in place of this one.
+	 */
+	run: () => Promise<Done | null>;
 }
 
 /** Asks before an action, for the press of `button`. */

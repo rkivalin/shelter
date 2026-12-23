@@ -38,6 +38,11 @@ export interface Namespace {
 	permissions: Permission[];
 	/** How many repositories it has, without those of the namespaces inside it: null for a viewer that may not pull. */
 	repositories: number | null;
+	/**
+	 * The namespace that takes its repositories when it is deleted: null for
+	 * none. Only a global admin gets it.
+	 */
+	outer?: Pick<Namespace, 'id' | 'prefix'> | null;
 }
 
 export interface Namespaces {
