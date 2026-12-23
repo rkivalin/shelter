@@ -72,7 +72,7 @@
 		// The second Enter on the button that opened the dialog comes here.
 		if (
 			event.key === 'Enter' &&
-			event.target instanceof HTMLInputElement &&
+			(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) &&
 			dialog.contains(event.target) &&
 			!enters()
 		) {
