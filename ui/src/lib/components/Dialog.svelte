@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, tick, type Snippet } from 'svelte';
 	import { beforeNavigate, onNavigate } from '$app/navigation';
+	import Leave from '#lib/components/Leave.svelte';
 	import Modal from '#lib/components/Modal.svelte';
 	import Problem from '#lib/components/Problem.svelte';
 	import { dialogs, type Done } from '#lib/dialogs.svelte.js';
@@ -134,13 +135,7 @@
 </Modal>
 
 {#if leaving}
-	<Modal title={['Leave without saving?']} described onleave={leave} onsubmit={cancel}>
-		<p>What you entered in the form isn't saved.</p>
-		{#snippet foot()}
-			<button type="button" class="button" onclick={leave}>Stay</button>
-			<button type="submit" class="button">Discard and leave</button>
-		{/snippet}
-	</Modal>
+	<Leave text="What you entered in the form isn't saved." onstay={leave} onleave={cancel} />
 {/if}
 
 <style>
