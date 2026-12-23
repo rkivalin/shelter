@@ -385,6 +385,49 @@ legend {
 	gap: 1rem;
 }
 
+/* What a page is about, in one line under its title. */
+.facts-line {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.15rem 0;
+	margin: 0.45rem 0 0;
+	color: var(--muted);
+}
+
+.facts-line > :first-child::first-letter {
+	text-transform: uppercase;
+}
+
+.facts-line > :not(:last-child)::after {
+	content: '·';
+	content: '·' / '';
+	margin: 0 0.5rem;
+}
+
+.facts-line .chips {
+	display: inline-flex;
+	margin-left: 0.15rem;
+}
+
+/* A setting: what it is now, and the button that changes it. */
+.block {
+	max-width: 48rem;
+	padding: 1.25rem 0;
+}
+
+.block + .block {
+	border-top: 1px solid var(--border);
+}
+
+.block h2 {
+	margin: 0 0 0.35rem;
+}
+
+.block p {
+	margin: 0 0 0.75rem;
+}
+
 /* What narrows a list and adds to it, next to its heading in the `.head`. */
 .tools {
 	display: flex;

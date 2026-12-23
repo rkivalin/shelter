@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	counted,
 	formatAge,
 	formatDay,
 	formatSize,
@@ -18,6 +19,16 @@ const DIGEST = 'sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7
 const OCI_MANIFEST = 'application/vnd.oci.image.manifest.v1+json';
 const OCI_INDEX = 'application/vnd.oci.image.index.v1+json';
 const OCI_CONFIG = 'application/vnd.oci.image.config.v1+json';
+
+describe('counted', () => {
+	it('tells one from many', () => {
+		expect([0, 1, 2].map((count) => counted(count, 'repository', 'repositories'))).toEqual([
+			'0 repositories',
+			'1 repository',
+			'2 repositories'
+		]);
+	});
+});
 
 describe('sentence', () => {
 	it('writes a message of the API as a sentence', () => {

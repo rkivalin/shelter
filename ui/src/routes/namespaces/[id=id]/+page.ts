@@ -1,20 +1,19 @@
 import { read } from '#lib/api.js';
-import type { Grants, Namespace, Principals, Rules } from '#lib/types.js';
+import { repositoriesPath } from '#lib/repositories.js';
+import type { Grants, Repositories } from '#lib/types.js';
 import type { PageLoad } from './$types';
 
-export const load: PageLoad = async ({ fetch, params, url }) => {
-	const base = `/api/v1/namespaces/${params.id}`;
-	const namespace = await read<Namespace>(fetch, base, url);
-	if (!namespace.permissions.includes('admin')) {
-		return { namespace, administered: null };
+export const load: PageLoad = async ({ fetch, parent, url }) => {
+	const search = url.searchParams.get('search') ?? '';
+	const { namespace } = await parent();
+	const list = await read<Repositories>(
+		fetch,
+		repositoriesPath({ search, namespace: namespace.id }),
+		url
+	);
+	if (namespace.repositories !== 0 || !namespace.permissions.includes('admin')) {
+		return { search, list, ungranted: false };
 	}
-	const [grants, rules, principals] = await Promise.all([
-		read<Grants>(fetch, `${base}/grants`, url),
-		read<Rules>(fetch, `${base}/retention`, url),
-		read<Principals>(fetch, '/api/v1/principals', url)
-	]);
-	return {
-		namespace,
-		administered: { grants: grants.grants, rules, principals: principals.principals }
-	};
+	const { grants } = await read<Grants>(fetch, `/api/v1/namespaces/${namespace.id}/grants`, url);
+	return { search, list, ungranted: grants.length === 0 };
 };

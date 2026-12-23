@@ -66,6 +66,19 @@ export function focusTitle(options?: FocusOptions): void {
 	}
 }
 
+/**
+ * Puts the focus on the first heading under the title of the page, or on the
+ * title where there is none, without moving the page.
+ */
+export function focusHeading(): void {
+	const heading = document.querySelector<HTMLElement>('main h2');
+	if (heading !== null) {
+		focusOn(heading, { preventScroll: true });
+	} else {
+		focusTitle({ preventScroll: true });
+	}
+}
+
 function focusOn(element: HTMLElement, options?: FocusOptions): void {
 	element.tabIndex = -1;
 	element.focus(options);

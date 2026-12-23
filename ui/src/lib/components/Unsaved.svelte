@@ -61,6 +61,14 @@
 
 	$effect(() => unsaved.register(ask));
 
+	/** Whether the link that was followed leaves the page where it is, as one to another tab does. */
+	function keepsPlace(navigation: BeforeNavigate): boolean {
+		return (
+			navigation.type === 'link' &&
+			(navigation.event.target as Element).closest('[data-sveltekit-reset="false"]') !== null
+		);
+	}
+
 	async function askThenGo(navigation: BeforeNavigate) {
 		if (!(await ask()) || navigation.to === null) {
 			return;
@@ -70,7 +78,7 @@
 		} else if (navigation.willUnload) {
 			location.href = navigation.to.url.href;
 		} else {
-			await goto(navigation.to.url);
+			await goto(navigation.to.url, { reset: !keepsPlace(navigation) });
 		}
 	}
 

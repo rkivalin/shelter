@@ -1067,6 +1067,14 @@ the browser names what the page shows and its section, as in
 that its address belongs to and leads back there, or to the repositories
 where the header doesn't show that section to the viewer.
 
+The tabs of a page are links to addresses of their own, so that a tab can be
+linked to and Back leads to the one before. The title in the browser names
+the tab first, as in `Access · team/ · Namespaces · shelter`, but not the
+one that the page opens with. A change of tab leaves the page where it is
+scrolled to and the focus on the tab, and where what had the focus is gone,
+as after Back, it goes to the heading of the tab that shows. Whoever may not
+see a tab gets the error page at its address, with what the API answers.
+
 Pages:
 
 - **Repositories:** the repositories the viewer can pull, with search. A
@@ -1082,10 +1090,21 @@ Pages:
   list it, and the manifest as JSON.
 - **Namespaces:** those the viewer has a grant in, all of them for a global
   admin, with search, and with the visibility of each, how many
-  repositories it has and what the viewer may do there. An admin of a
-  namespace sets its visibility, edits its grants and its retention rules,
-  and sees what the rules would delete before saving them. A global admin
-  creates and deletes namespaces.
+  repositories it has and what the viewer may do there. A global admin
+  creates namespaces.
+- **A namespace:** its visibility, how many repositories it has, when it was
+  created and what the viewer may do there. Under that an admin of the
+  namespace has four tabs, and anyone else sees what the first of them
+  shows, without tabs:
+  - **Repositories**, `/namespaces/{id}`: which names the namespace takes,
+    and its repositories, with search. One that has none yet shows the
+    command that pushes the first to whoever may push, and leads an admin
+    to Access while nobody has a grant.
+  - **Access**, `/namespaces/{id}/access`: its grants, to edit.
+  - **Retention**, `/namespaces/{id}/retention`: its retention rules, to
+    edit, with what they would delete before they are saved.
+  - **Settings**, `/namespaces/{id}/settings`: its visibility, and for a
+    global admin its deletion.
 - **Principals** (global admin, admin of a namespace): users and robots. A
   global admin creates robots, disables and deletes principals, gives and
   takes the global admin flag, and sees a principal's grants and tokens. A
@@ -1108,13 +1127,14 @@ Pages:
   retention made one after another by the rules of one namespace show as
   one entry, which opens to the list of them.
 
-The repositories and the namespaces are searched as one types, and the
-search is in the address, in `search`: a link and a reload keep it, and Back
-leads to the page before the search and not through what was typed.
+The repositories, those of one namespace and the namespaces are searched as
+one types, and the search is in the address, in `search`: a link and a
+reload keep it, and Back leads to the page before the search and not through
+what was typed.
 
-On a narrow screen the namespaces aren't columns: each is a block, with its
-prefix at the top and a label at every other value, so that nothing scrolls
-sideways and nothing is left out.
+On a narrow screen the namespaces and the repositories of one aren't in
+columns: each is a block, with its name at the top and a label at every
+other value, so that nothing scrolls sideways and nothing is left out.
 
 A modal dialog asks before a namespace becomes public or private or is
 deleted, before a grant is removed, before a principal is disabled, enabled,
@@ -1165,11 +1185,11 @@ API can't read. A list without a rule isn't reviewed either, and the page
 says so as soon as the last rule is gone.
 
 Leaving a page with rules that aren't saved asks the same question as a
-form that was filled in, "Leave without saving?": a link, Back and Forward,
-and signing out ask, and go on once the changes are discarded. When the tab
+form that was filled in, "Leave without saving?": a link, such as another
+tab of the namespace, Back and Forward, and signing out ask, and go on to
+where they lead once the changes are discarded. When the tab of the browser
 is closed or reloaded, the browser asks in its own words. An action of a
-dialog that leads to another page, such as deleting the namespace, doesn't
-ask.
+dialog that leads to another page doesn't ask.
 
 What an action changed shows in one status line, under the header of every
 page: "Removed the grant of deploy in team/". It is announced to a screen

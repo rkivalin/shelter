@@ -8,12 +8,15 @@
 
 	let {
 		list,
-		search
+		search,
+		namespace
 	}: {
 		/** The first page of the repositories, which has one at least. */
 		list: Repositories;
 		/** The part of their names that the list was asked for. */
 		search: string;
+		/** The id of the namespace that the list was asked for, which it then doesn't show. */
+		namespace?: number;
 	} = $props();
 
 	let repositories = $derived(list.repositories);
@@ -33,7 +36,10 @@
 		loading = of;
 		failed = null;
 		try {
-			const page = await api<Repositories>(fetch, repositoriesPath({ search, after: next }));
+			const page = await api<Repositories>(
+				fetch,
+				repositoriesPath({ search, namespace, after: next })
+			);
 			if (of !== list) {
 				return;
 			}
@@ -57,31 +63,35 @@
 </script>
 
 <div class="scroll">
-	<table class="table" bind:this={table}>
+	<table class={['table', { blocks: namespace !== undefined }]} bind:this={table}>
 		<thead>
 			<tr>
 				<th>Name</th>
-				<th class="wide">Namespace</th>
+				{#if namespace === undefined}<th class="wide">Namespace</th>{/if}
 				<th>Last push</th>
 			</tr>
 		</thead>
 		<tbody>
 			{#each repositories as repository (repository.name)}
 				<tr>
-					<td>
+					<td class="key">
 						<a class="name" href={`/repositories/${repository.name}`}>{repository.name}</a>
-						{#if repository.visibility === 'public'}<span class="chip">public</span>{/if}
+						{#if namespace === undefined && repository.visibility === 'public'}<span class="chip">
+								public
+							</span>{/if}
 					</td>
-					<td class="wide mono muted">
-						{#if repository.namespace_id === null}
-							{repository.namespace || '(root)'}
-						{:else}
-							<a href={`/namespaces/${repository.namespace_id}`}>
+					{#if namespace === undefined}
+						<td class="wide mono muted">
+							{#if repository.namespace_id === null}
 								{repository.namespace || '(root)'}
-							</a>
-						{/if}
-					</td>
-					<td class="muted"><Time at={repository.last_push_at} /></td>
+							{:else}
+								<a href={`/namespaces/${repository.namespace_id}`}>
+									{repository.namespace || '(root)'}
+								</a>
+							{/if}
+						</td>
+					{/if}
+					<td class="muted" data-label="Last push"><Time at={repository.last_push_at} /></td>
 				</tr>
 			{/each}
 		</tbody>

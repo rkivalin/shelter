@@ -12,6 +12,12 @@ describe('titleOf', () => {
 		expect(titleOf('Your tokens')).toBe('Your tokens · shelter');
 	});
 
+	it('names a tab before what the page shows', () => {
+		expect(titleOf('team/', NAMESPACES, { name: 'Access' })).toBe(
+			'Access · team/ · Namespaces · shelter'
+		);
+	});
+
 	it('names a section once on its own page', () => {
 		expect(titleOf(NAMESPACES.name)).toBe('Namespaces · shelter');
 	});

@@ -21,7 +21,7 @@ A pass of a job logs what it removed, and the metrics count it
 ## Retention rules
 
 A namespace without retention rules keeps everything. Its admin sets them
-under Retention on the page of the namespace. "Review and save" there shows
+on the Retention tab of the namespace's page. "Review and save" there shows
 which tags the changed rules would delete at the next pass, and the rules
 are saved from that list only. "Show what they delete now" shows the same
 for the rules that are saved already. Neither counts the untagged manifests

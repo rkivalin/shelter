@@ -16,6 +16,11 @@ export function sentence(message: string): string {
 	return `${text[0].toUpperCase()}${text.slice(1)}${end}`;
 }
 
+/** How many of a thing there are, as in `1 repository` or `5 repositories`. */
+export function counted(count: number, one: string, many: string): string {
+	return `${count} ${count === 1 ? one : many}`;
+}
+
 /** A number of bytes in SI units, as in `1.2 MB`, where 1 kB is 1000 bytes. */
 export function formatSize(bytes: number, locale?: string): string {
 	let value = bytes;
