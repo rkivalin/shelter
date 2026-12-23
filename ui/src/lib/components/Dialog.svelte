@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { onMount, tick, type Snippet } from 'svelte';
-	import { beforeNavigate, onNavigate } from '$app/navigation';
+	import { beforeNavigate, onNavigate, type BeforeNavigate } from '$app/navigation';
 	import Leave from '#lib/components/Leave.svelte';
 	import Modal from '#lib/components/Modal.svelte';
 	import Problem from '#lib/components/Problem.svelte';
 	import { dialogs, type Done } from '#lib/dialogs.svelte.js';
 	import { focusWrong } from '#lib/focus.js';
+	import { goOn } from '#lib/go-on.js';
 	import type { Phrase } from '#lib/phrase.js';
 	import { status } from '#lib/status.svelte.js';
 
@@ -16,6 +17,7 @@
 		broad = false,
 		described = false,
 		locked = false,
+		lost = "What you entered in the form isn't saved.",
 		submit,
 		children
 	}: {
@@ -30,6 +32,8 @@
 		described?: boolean | string;
 		/** Whether only the button of the action closes it, as for what shows once. */
 		locked?: boolean;
+		/** What leaving loses, in a sentence, for the question that asks before it. */
+		lost?: string;
 		/**
 		 * Runs the action. The dialog stays when it gives `null`, having marked
 		 * the fields that are wrong, and when it throws, which shows at the top.
@@ -46,6 +50,8 @@
 	let failed = $state.raw<unknown>(null);
 
 	let leaving = $state(false);
+	/** The way out of the page that a locked dialog asks about. */
+	let way: BeforeNavigate | null = null;
 	let untouched = $state('');
 
 	function values(): string {
@@ -79,6 +85,13 @@
 		}
 	}
 
+	async function discard() {
+		await dialogs.close();
+		if (way !== null) {
+			await goOn(way);
+		}
+	}
+
 	async function onsubmit() {
 		if (working || submit === undefined) {
 			return;
@@ -106,13 +119,21 @@
 		}
 	}
 
-	// Back leaves the dialog as Escape does, and not the page under it.
+	// Back leaves the dialog as Escape does, and not the page under it. A
+	// locked one can only be left with the page.
 	beforeNavigate((navigation) => {
-		if (navigation.type === 'popstate') {
+		if (navigation.type === 'leave') {
+			if (locked || touched()) {
+				navigation.cancel();
+			}
+		} else if (navigation.type === 'popstate' || (locked && !working)) {
 			navigation.cancel();
-			leave();
-		} else if (navigation.type === 'leave' && (locked || touched())) {
-			navigation.cancel();
+			if (locked && !working && !leaving) {
+				way = navigation;
+				leaving = true;
+			} else {
+				leave();
+			}
 		}
 	});
 
@@ -149,7 +170,7 @@
 </Modal>
 
 {#if leaving}
-	<Leave text="What you entered in the form isn't saved." onstay={leave} onleave={cancel} />
+	<Leave text={lost} onstay={leave} onleave={discard} />
 {/if}
 
 <style>

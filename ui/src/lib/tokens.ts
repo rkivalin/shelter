@@ -16,7 +16,7 @@ export const LIFETIMES: readonly Lifetime[] = [
 	{ label: 'No expiry', days: null }
 ];
 
-/** The lifetime that the form for a new token starts with. */
+/** The lifetime that the dialog for a new token starts with. */
 export const DEFAULT_LIFETIME = 2;
 
 /** When a token created at `now` with a lifetime of `days` expires, or `null` for never. */

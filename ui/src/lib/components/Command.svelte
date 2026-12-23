@@ -1,12 +1,19 @@
 <script lang="ts">
 	import Copy from './Copy.svelte';
 
-	let { command }: { command: string } = $props();
+	let {
+		command,
+		what
+	}: {
+		command: string;
+		/** What the button copies, for a screen reader, where there is more than one. */
+		what?: string;
+	} = $props();
 </script>
 
 <div class="command">
 	<code>{command}</code>
-	<Copy text={command} />
+	<Copy text={command} {what} />
 </div>
 
 <style>

@@ -108,6 +108,12 @@
 		}
 	}}
 	onpointerdown={(event) => (pressedOutside = event.target === dialog)}
+	onmousedown={(event) => {
+		// It would take the focus out of a dialog that stays.
+		if (event.target === dialog) {
+			event.preventDefault();
+		}
+	}}
 	onclick={(event) => {
 		if (pressedOutside && event.target === dialog) {
 			onleave();

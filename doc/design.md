@@ -1122,9 +1122,10 @@ Pages:
     the page says. The viewer's own page has all of its grants, and says
     what each permission allows where it can't edit them.
   - **Tokens**, `/principals/{id}/tokens`, for the principal itself and for
-    a global admin: its access tokens. A new one is shown once, with the
-    command that logs in with it. A user creates its own tokens, and a
-    global admin those of robots. Both delete them.
+    a global admin: its access tokens, with a button that switches their
+    times between the age or the day and the time to the second. A user
+    creates its own tokens, and a global admin those of robots. Both delete
+    them.
   - **Settings**, `/principals/{id}/settings`, for a global admin on another
     principal: disabling and enabling it, the global admin flag and its
     deletion. A managed principal has nothing to change there, and can be
@@ -1184,14 +1185,23 @@ a finger or a key, until it has shown for 0.3 s, as it may open with the
 answer to a request. Enter held down presses one button only. None of these
 runs an action whose question only just showed.
 
-The forms that create a namespace and a robot and that add and edit a grant
-are dialogs too. The button that adds to a list is next to its title. An
-error that is about a field, such as a prefix that is taken, shows at that
-field, which gets the focus, and any other at the top. What was entered
-stays, and Escape or a click outside asks before it is lost. While nothing
-is entered, Enter in a field doesn't submit the form, though its button
-does: an empty prefix is a valid one, and a second Enter on the button that
-opened the form would create the root namespace.
+The forms that create a namespace, a robot and an access token and that add
+and edit a grant are dialogs too. The button that adds to a list is next to
+its title. An error that is about a field, such as a prefix that is taken,
+shows at that field, which gets the focus, and any other at the top. What
+was entered stays, and Escape or a click outside asks before it is lost.
+While nothing is entered, Enter in a field doesn't submit the form, though
+its button does: an empty prefix is a valid one, and a second Enter on the
+button that opened the form would create the root namespace.
+
+A new access token shows in a dialog that takes the place of the one that
+created it, as nothing shows it again: the token and the command that logs
+in with it, each with a button that copies it, of which the first has the
+focus. Only its button, Done, closes it: neither Escape nor a click outside
+does, nor a page that was on its way and comes under it. Back or a link
+asks "Leave without saving?" and goes on once that is answered, and the
+browser asks when its tab is closed or reloaded. The status line says that
+the token was created once the dialog is closed.
 
 The grants of a namespace and those of a principal are a table with
 everything that each of them gives, and on a narrow screen a list of blocks.

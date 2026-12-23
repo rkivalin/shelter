@@ -124,8 +124,8 @@ their pages.
 
 An access token is how a user logs in to the registry from a client, and
 how a robot logs in at all. It is `shelter_` followed by 43 characters,
-so that secret scanners recognize a leaked one, and it is shown once, when
-it is created.
+so that secret scanners recognize a leaked one. It is shown once, when it is
+created: copy it before you close the dialog that shows it.
 
 - A user creates its own tokens under "Your tokens" in the web UI, with a
   name of its choice and a lifetime: 7, 30 or 90 days, a year or no expiry.
