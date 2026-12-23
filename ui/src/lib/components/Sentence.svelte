@@ -16,6 +16,10 @@
 		</code>{:else}{part.text}{/if}{/each}
 
 <style>
+	a {
+		text-decoration: underline;
+	}
+
 	code {
 		overflow-wrap: anywhere;
 	}

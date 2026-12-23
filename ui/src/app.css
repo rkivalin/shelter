@@ -65,6 +65,11 @@ a:hover {
 	text-decoration: underline;
 }
 
+/* A link among words, which its color alone doesn't tell from them. */
+p a:not(.button) {
+	text-decoration: underline;
+}
+
 :focus-visible {
 	outline: 2px solid var(--focus);
 	outline-offset: 2px;

@@ -28,6 +28,10 @@
 	</button>{#if whole}{' '}<Copy text={digest} what="the digest" />{/if}{/if}
 
 <style>
+	a {
+		text-decoration: underline;
+	}
+
 	.link {
 		text-align: left;
 		color: var(--muted);

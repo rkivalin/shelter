@@ -159,7 +159,7 @@
 									attestation
 								{:else if attests !== null}
 									attestation of
-									<a class="mono" href={`${path}/-/manifests/${attests}`} title={attests}>
+									<a class="mono among" href={`${path}/-/manifests/${attests}`} title={attests}>
 										{shortDigest(attests)}
 									</a>
 								{:else}
@@ -344,6 +344,10 @@
 
 	h1 {
 		min-width: 0;
+	}
+
+	.among {
+		text-decoration: underline;
 	}
 
 	section {

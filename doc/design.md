@@ -1174,6 +1174,10 @@ too: it links to the page of its manifest, or the JSON on the same page has
 it whole. In the activity, the digest of what was deleted has no such page:
 a press opens it in place, as text to select, with a button that copies it.
 
+A link among words is underlined, as its color alone doesn't tell it from
+them. It isn't in the header, in tabs and in a table, where a link stands by
+itself.
+
 A name that is too long for its line breaks after a slash, a hyphen, a
 period, a colon or an underscore, and in other places only where a part
 between two of them is too long by itself. A command breaks at its spaces
