@@ -361,6 +361,12 @@ input.mono {
 	vertical-align: baseline;
 }
 
+/* Chips in a cell are inline: Firefox doesn't make a row taller for a block-level
+   flex container that it moves down to the baseline of the row. */
+.table .chips {
+	display: inline-flex;
+}
+
 .table .number {
 	text-align: right;
 	white-space: nowrap;
