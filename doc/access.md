@@ -24,11 +24,7 @@ A principal is whoever a request comes from:
 
 A principal may be a **global admin**, who may do everything, or be
 disabled, which takes away all that it may do and ends its sessions in the
-web UI. A name has at most 255 characters, no colon and no control
-character, and doesn't begin or end with a space.
-
-A principal doesn't change or delete itself, so an admin can't take the
-last admin from a registry by mistake.
+web UI.
 
 ## Signing in to the web UI
 
@@ -56,10 +52,9 @@ as a confidential client (one with a secret) that:
 - authenticates with its secret, as Basic credentials
   (`client_secret_basic`), or in the form (`client_secret_post`) where the
   provider takes only that;
-- gets ID tokens signed with a key that the provider publishes: with RSA
-  (`RS256`, the default of most providers, `RS384`, `RS512`, `PS256`,
-  `PS384`, `PS512`), with ECDSA (`ES256`, `ES384`, `ES512`) or with
-  Ed25519 (`EdDSA`), not with the client secret (`HS256` and the like).
+- gets ID tokens signed with a key that the provider publishes, with
+  `RS256`, the default of most providers, or another algorithm of RSA,
+  ECDSA or Ed25519, and not with the client secret (`HS256` and the like).
 
 Then name the provider in the configuration, and put the client's
 credentials in a file of their own:
@@ -75,28 +70,20 @@ bootstrap_admin = "admin@example.com"
 { "client_id": "shelter", "client_secret": "the secret of the client" }
 ```
 
-Under systemd, the credentials file needs a `LoadCredential=` line in a
-drop-in ([Under systemd](configuration.md#under-systemd)). `issuer` is
-spelled as the provider spells it, down to a slash at its end.
+`issuer` should be an `https` URL, and is spelled as the provider spells it,
+down to a slash at its end. Under systemd, the credentials file needs a
+`LoadCredential=` line in a drop-in ([Under
+systemd](configuration.md#under-systemd)).
 
-- shelter reads the discovery document of the provider when someone signs
-  in, not when it starts, so the registry starts and serves pulls while the
-  provider is away. It keeps the document, and the keys that the provider
-  publishes at the `jwks_uri` that the document names, for an hour. An ID
-  token signed with a key that shelter doesn't have yet, as after the
-  provider rotated its keys, has it read the keys again, though not twice
-  within 30 seconds.
-- A user needs an email address. The provider names it in the ID token or
-  in its answer to the userinfo endpoint. An account without one can't
-  sign in, and neither can one whose address another principal has as its
-  name: an admin deletes one of the two.
-- shelter checks the signature of the ID token, and its issuer, audience,
-  expiry and nonce. The answer of the userinfo endpoint isn't signed: an
-  address that the provider names only there is as trustworthy as the
-  connection that brought it, which an `https` issuer keeps private.
+- shelter connects to the provider when someone signs in, not when it
+  starts, so the registry starts and serves pulls while the provider is
+  away.
+- A user needs an email address. An account without one can't sign in, and
+  neither can one whose address another principal has as its name: an admin
+  deletes one of the two.
 - A sign-in that fails sends the browser back to the sign-in page, which
-  says what went wrong. The log has the reason
-  ([Troubleshooting](monitoring.md#troubleshooting)).
+  says what went wrong ([Sign-in through the OIDC
+  provider](monitoring.md#sign-in-through-the-oidc-provider)).
 
 The users of the provider don't need to be told to the registry first.
 Each is a principal from its first sign-in, with no grants: what it may
@@ -124,8 +111,8 @@ their pages.
 
 An access token is how a user logs in to the registry from a client, and
 how a robot logs in at all. It is `shelter_` followed by 43 characters,
-so that secret scanners recognize a leaked one. It is shown once, when it is
-created: copy it before you close the dialog that shows it.
+so that secret scanners recognize a leaked one. It is shown once, when it
+is created.
 
 - A user creates its own tokens under "Your tokens" in the web UI, with a
   name of its choice and a lifetime: 7, 30 or 90 days, a year or no expiry.
@@ -133,15 +120,9 @@ created: copy it before you close the dialog that shows it.
   the robot, and may delete the token of anyone, but not create one in the
   name of a user.
 - A client logs in with the name of the principal and the token as the
-  password. The web UI shows the command:
-
-  ```sh
-  docker login registry.example.com --username admin@example.com
-  ```
-
+  password ([Clients](#clients)).
 - A token signs in to the web UI too, and authenticates requests to the
   JSON API ([Automation](#automation)).
-- The web UI shows when a token was last used, to the hour.
 
 ## Managed robots
 
@@ -168,23 +149,11 @@ admin = true
   printf '%s' 'the password' | argon2 "$(openssl rand -base64 12)" -id -t 2 -k 19456 -p 1 -e
   ```
 
-- A password that matched its hash is taken for 5 minutes without hashing
-  it again. Passwords are hashed a few at a time, as many as the machine
-  has cores, and failed logins are limited ([Failed
-  logins](#failed-logins)), so a burst of logins costs no more than that.
 - shelter reads the file at the start and on a reload, and applies all of
   it at once. A file that can't be read or applied stops a start, and a
   reload that fails is logged and changes nothing.
 - A robot that leaves the file stays, disabled, with its grants, and comes
-  back when it returns to the file. Only a robot that has left the file
-  may be deleted. Without a file, every managed robot is disabled.
-- A name that a principal outside the file has already is an error, not a
-  takeover of that principal.
-- A password of the form of an access token is always taken for one, so a
-  managed robot's password can't begin with `shelter_`.
-- Every instance of a registry reads its own copy of the file, so they all
-  need the same one. The hashes stay in memory and never reach the
-  database.
+  back when it returns to the file.
 
 ## Namespaces
 
@@ -218,26 +187,20 @@ A grant gives a principal permissions in a namespace:
 | `delete`   | deleting manifests, tags and blobs                                |
 | `admin`    | everything, and setting the visibility, the grants and the retention rules of the namespace |
 
-- A grant keeps the fewest permissions that allow what it allows: one to
-  pull and push is kept as `push`, and one with `admin` as `admin`. The
-  web UI shows every permission that a grant allows.
 - Only the grants of a repository's own namespace count for it. A grant in
   `team/` allows nothing in `team/web/app` once `team/web/` is a
   namespace.
 - A global admin may do everything, whatever its grants are.
 
-A grant shows in two places in the web UI: under Access on the page of its
-namespace, and under Grants on the page of its principal. It can be added,
-edited and removed in either.
+In the web UI, a grant is under Access on the page of its namespace, and
+under Grants on the page of its principal.
 
 Who manages what:
 
 - A **global admin** creates and deletes namespaces, manages principals
   and their tokens, and does what the admin of every namespace does.
 - The **admin of a namespace** sets its visibility, its grants and its
-  retention rules, and sees the principals, to know whom to grant what. In
-  the web UI, it sees the namespaces that it administers, and the grants
-  of a principal in those namespaces alone.
+  retention rules, and sees the principals, to know whom to grant what.
 - **Every principal** sees the namespaces that it has a grant in, its own
   grants and its own tokens.
 
@@ -269,30 +232,18 @@ oras login registry.example.com --username ci
 ```
 
 In a CI pipeline, pass the token on standard input, such as with
-`--password-stdin`, rather than on the command line. shelter implements
-the Docker token authentication: a client gets a token from `/token` with
-its credentials and sends that to the registry. Every common client does
-that, and a client that sends its credentials straight to the registry is
-refused.
+`--password-stdin`, rather than on the command line.
 
 ## Failed logins
 
-An address that sends wrong credentials 10 times in a minute gets `429`
-for whatever it sends next with credentials, until the minute that began
-with the first one is over. Wrong passwords for one name count too, from
-every address: a name with 30 of them in a minute has every password
-refused the same way. A wrong access token counts against its address
-alone, so a name whose passwords are refused still logs in with a token.
+An address that sends wrong credentials 10 times in a minute gets `429` for
+whatever it sends next with credentials, until the minute is over. A name
+that gets 30 wrong passwords in a minute, from whatever addresses, has every
+password refused the same way, and still logs in with an access token.
 
-- The instances of a registry count the failures together, in the
-  database. While it is read-only or doesn't answer, each counts its own.
-- A limit is lifted when its minute is over. Each instance also counts the
-  failures that it sees in memory, so lifting a limit sooner takes both
-  deleting the rows of the `login_failures` table and restarting the
-  instances.
-- Behind a reverse proxy, shelter has to know the address of the client,
-  or every client counts as the proxy ([The address of a
-  client](production.md#the-address-of-a-client)).
+Behind a reverse proxy, shelter has to know the address of the client, or
+every client counts as the proxy ([The address of a
+client](production.md#the-address-of-a-client)).
 
 ## Automation
 
@@ -314,8 +265,7 @@ curl -H "$auth" --json '{"name": "pipeline", "expires_at": "2027-12-31T00:00:00Z
 ```
 
 Each answers with what it created, its `id` included, and the last with
-the token in `token`. An error is `{"error": "…"}`, with a status code
-that says what kind it is: `404` for what doesn't exist or the caller may
-not know of, `403` for what it may not do, and `409` for a change that the
-state of the registry rules out, such as a name that is taken. The
-[design](design.md#9-ui) lists every endpoint.
+the token in `token`. An error is `{"error": "…"}`. The retention rules of a
+namespace are at `/api/v1/namespaces/{id}/retention`, for `GET` and `PUT`,
+and a `POST` of rules to `retention/dry-run` there answers which tags they
+would delete. The [design](design.md#9-ui) lists every endpoint.
