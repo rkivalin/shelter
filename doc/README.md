@@ -13,7 +13,7 @@ Permissions, visibility and retention are set per namespace in the web UI.
 - [Users, robots and permissions](access.md): signing in, single sign-on,
   access tokens, managed robots, namespaces and grants.
 - [Retention and cleanup](retention.md): retention rules, garbage
-  collection, stalled uploads, the scrub and the history.
+  collection, the scrub and the history.
 - [Running in production](production.md): the reverse proxy, several
   instances, the database and its standby, the bucket, certificates,
   backups and restarts.
