@@ -176,7 +176,7 @@ of `url_file` doesn't answer: a hot standby of it, such as one on the host
 of shelter, or the same database at another address. shelter serves pulls
 from it then, answers writes with `503`, and goes back to the database of
 `url_file` once it answers again
-([The database](production.md#the-database)).
+([A database to fall back to](production.md#a-database-to-fall-back-to)).
 
 ## `[storage]`
 

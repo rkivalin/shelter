@@ -97,19 +97,19 @@ rules of [Documentation](#documentation).
   distribution-spec conformance suite, `tests/clients.sh`, and the checks
   of the UI and a release build with it.
 - `doc/` holds the design, `design.md`, and the documentation for
-  operators, which `doc/README.md` lists: installing, configuring,
-  managing access, retention, running in production, monitoring,
-  upgrading and moving from another registry. It is plain Markdown with
-  relative links, so that it reads on GitHub and on a web site alike. The
-  site shows it as of the latest release and writes that release's version
-  in place of `<version>`: a command or a file name that needs a version
-  of shelter writes `<version>`, never the number of a release, and in code
-  only, as GitHub takes it for an HTML tag in prose and hides it. What only
-  a reader on GitHub needs, such as where to find the version to put in its
-  place, goes between the lines `<!-- github -->` and `<!-- /github -->`,
-  which the site leaves out. `doc/reference.json` isn't written by hand:
-  the code generates it, as described below, and the site shows reference
-  pages from it.
+  operators, which `doc/README.md` lists: installing, configuring, managing
+  access, retention, running in production, monitoring, upgrading, moving
+  from another registry and running in an isolated network. It is plain
+  Markdown with relative links, so that it reads on GitHub and on a web
+  site alike. The site shows it as of the latest release and writes that
+  release's version in place of `<version>`: a command or a file name that
+  needs a version of shelter writes `<version>`, never the number of a
+  release, and in code only, as GitHub takes it for an HTML tag in prose
+  and hides it. What only a reader on GitHub needs, such as where to find
+  the version to put in its place, goes between the lines `<!-- github -->`
+  and `<!-- /github -->`, which the site leaves out. `doc/reference.json`
+  isn't written by hand: the code generates it, as described below, and the
+  site shows reference pages from it.
 
 ## Build and test
 

@@ -77,6 +77,7 @@ docker compose up --detach --wait
 - [Monitoring](doc/monitoring.md)
 - [Upgrading](doc/upgrading.md)
 - [Moving from another registry](doc/migrating.md)
+- [An isolated network](doc/isolated-network.md)
 - [Design](doc/design.md)
 
 [AGENTS.md](AGENTS.md) describes the layout of the code and how to build
