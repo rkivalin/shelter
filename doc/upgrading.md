@@ -20,9 +20,13 @@ change of setup, and `latest` every release.
 
 1. Read the notes of the releases since the one that runs, for what they
    list under Upgrading.
-2. Check the configuration with the new release, while the old one goes on
+2. Back up the database. Once the new version has migrated it, only the
+   backup lets the old one run again ([Going back](#going-back)).
+3. Check the configuration with the new release, while the old one goes on
    serving, as below.
-3. Install the new release:
+4. Install the new release, while the database takes writes: a read-only one
+   can't be migrated ([A read-only
+   database](production.md#a-read-only-database)).
    - Debian and Ubuntu: `sudo apt install ./shelter_<version>-1_amd64.deb`,
      which restarts the unit if it runs. An example configuration that
      changed doesn't replace the one in `/etc/shelter` that was edited:
@@ -32,7 +36,7 @@ change of setup, and `latest` every release.
    - The binary: replace `/usr/bin/shelter`, then restart the unit.
    - The image: pull the new one and create the container anew, as with
      `docker compose pull && docker compose up --detach`.
-4. The new version migrates the database when it starts, and logs `the
+5. The new version migrates the database when it starts, and logs `the
    database schema is up to date` once it has.
 
 ### Checking the configuration first
@@ -61,10 +65,6 @@ If it logs an error, change the configuration and check again before going
 on. The check doesn't connect to the database, so it can't say whether the
 migrations will apply.
 
-The new version makes the same checks when it starts, before it migrates the
-database. A mistake that they find stops it with the database as it was, and
-the old version still starts on it.
-
 ## Several instances
 
 Upgrade the instances one at a time. The first to start migrates the
@@ -74,16 +74,9 @@ again, though, on a database that a newer version has migrated: once one
 instance runs the new version, upgrade the others before they restart for
 any other reason.
 
-## A read-only database
-
-shelter can't migrate a read-only database, so a version with migrations
-that the database lacks doesn't start on one: not on a standby, and not on
-a database to fall back to. Upgrade while the primary takes writes. Its
-standbys get the migrations through replication.
-
 ## Going back
 
 An older version doesn't start on a database that a newer version has
-migrated. Going back to it takes the database as it was before the
-upgrade, so back the database up before an upgrade, and restore it with
-what [Backups](production.md#backups) says about the bucket in mind.
+migrated. Going back to it takes the database as it was before the upgrade:
+restore the backup, with what [Backups](production.md#backups) says about
+the bucket in mind.
