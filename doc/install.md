@@ -26,9 +26,8 @@ writes the secrets and a first admin, and two commands start it all.
   single sign-on. Without one, people and machines use access tokens, and
   robots of a file use passwords.
 
-shelter keeps nothing on the local disk. It needs memory mostly for the
-uploads in flight, about 21 MiB for each at the default settings
-([`max_concurrent_uploads`](configuration.md#max_concurrent_uploads)).
+shelter keeps nothing on the local disk.
+[Resources](production.md#resources) says what else it takes.
 
 ## Getting shelter
 
@@ -90,9 +89,8 @@ The image is `cr.shl.dev/shelter`, for amd64 and arm64:
 docker pull cr.shl.dev/shelter:<version>
 ```
 
-Each release is tagged with its version, with the first number of it, `1`,
-and with `latest`. `1` follows every release that an upgrade can take
-without a change of setup ([Upgrading](upgrading.md)).
+The tag `1` follows every release that an upgrade can take without a change
+of setup ([Versions](upgrading.md#versions)).
 
 ### Checking a download
 
@@ -108,8 +106,6 @@ gpg --verify SHA256SUMS.asc SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-The tags of the releases are signed with the same key.
-
 ### From source
 
 A build needs Rust and Node.js 24 or later, which builds the web UI that
@@ -123,9 +119,7 @@ cargo build --release --locked
 ```
 
 The binary is `target/release/shelter`, and `examples/` has the unit and
-the configuration. A build from source reports the version of
-`Cargo.toml`, unless `SHELTER_VERSION` in the environment of the build
-names another.
+the configuration.
 
 ## Preparing the database
 
@@ -137,9 +131,8 @@ CREATE DATABASE shelter OWNER shelter;
 ```
 
 shelter creates its tables, and changes them after an upgrade, when it
-starts. Since PostgreSQL 15, only the owner of a database may create tables
-in it unless it is granted more, so the role owns the database. It needs no
-other privilege and no extension.
+starts, so the role owns the database. It needs no other privilege and no
+extension.
 
 shelter finds the database by a URL, such as
 `postgres://shelter:password@db.example.com/shelter`, with the characters of
@@ -147,9 +140,9 @@ the password that a URL doesn't take percent-encoded. To have it use TLS
 and check the certificate of the server against the certificates that the
 system trusts, add `?sslmode=verify-full`, and
 `&sslrootcert=/etc/ssl/certs/db-ca.pem` for a certificate authority of its
-own. The URL must lead to the server or to a pooler that keeps a
-connection for each client, and not to one that shares connections between
-transactions ([The database](production.md#the-database)).
+own. The URL leads to the server, or to a pooler that keeps a connection for
+each client, not to one that shares connections between transactions
+([The database](production.md#the-database)).
 
 ## Preparing the bucket
 
@@ -159,9 +152,7 @@ uploads. The bucket shouldn't be readable without credentials: every blob
 that shelter serves goes through its checks of access.
 
 Give the bucket a lifecycle rule that aborts incomplete multipart uploads
-after a few days. A process that is killed between starting such an upload
-and recording it leaves one that only the rule finds. In the terms of the
-S3 API:
+after a few days. In the terms of the S3 API:
 
 ```json
 {
@@ -268,19 +259,8 @@ shelter::server: listening address=127.0.0.1:5000
 ```
 
 and `curl http://127.0.0.1:5000/healthz` answers `ok`. What goes wrong
-before that is logged as an error, and shelter exits: a setting that the
-configuration doesn't have or can't take, a secret file that can't be read,
-a database that doesn't answer. [Monitoring](monitoring.md#troubleshooting)
-lists the common ones.
-
-A file that the configuration names and the unit doesn't load, such as the
-principals file of the next section, needs a line of its own in a drop-in,
-which `sudo systemctl edit shelter` opens:
-
-```ini
-[Service]
-LoadCredential=principals.toml:/etc/shelter/principals.toml
-```
+before that is logged as an error, and shelter exits
+([Troubleshooting](monitoring.md#shelter-doesnt-start)).
 
 ### With the image
 
@@ -331,8 +311,14 @@ A new registry has no admin, and there are two ways to make the first one
   ```
 
   The configuration names the file with `principals_file =
-  "principals.toml"` under `[auth]`, and the unit loads it with the drop-in
-  above.
+  "principals.toml"` under `[auth]`. The unit needs a line of its own for
+  it in a drop-in, as for every file that the configuration adds.
+  `sudo systemctl edit shelter` opens it:
+
+  ```ini
+  [Service]
+  LoadCredential=principals.toml:/etc/shelter/principals.toml
+  ```
 - **With single sign-on**, the configuration names the OIDC provider and
   the email address of the first admin, who becomes a global admin by
   signing in ([Single sign-on](access.md#single-sign-on)).

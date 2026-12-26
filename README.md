@@ -50,10 +50,8 @@ later, an S3-compatible object store, and a reverse proxy that terminates
 TLS. [Installing shelter](doc/install.md) goes through it all, and says
 how to [build it from source](doc/install.md#from-source).
 
-A version of shelter is `1.N`, N being the count of its commits: each
-release simply has a higher number than the one before, and the `1` goes
-up only for a release that needs a change of setup.
-[Upgrading](doc/upgrading.md) says what an upgrade needs.
+[Upgrading](doc/upgrading.md) says how the versions count and what an
+upgrade needs.
 
 To try it on one machine, [examples/compose](examples/compose) runs the
 image with PostgreSQL and an object store:
