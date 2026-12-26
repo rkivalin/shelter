@@ -8,10 +8,7 @@ those that are optional in comments and set to their defaults.
 - A key that shelter doesn't know is an error, so that a typo can't pass
   for a setting.
 - Secrets are kept in files of their own, which the configuration names. A
-  relative path is taken from the directory of the configuration. The
-  systemd unit hands the configuration and its files to shelter as
-  credentials ([Under systemd](#under-systemd)), and an image can have
-  them mounted as secrets.
+  relative path is taken from the directory of the configuration.
 - The file is read once, at the start. A reload (`SIGHUP`, or
   `systemctl reload shelter`) reads the [principals
   file](#authprincipals_file) again and nothing else, and any other change
@@ -63,15 +60,9 @@ the host, the port if it isn't the default one, and nothing after them, as
 in `"https://registry.example.com"`. shelter takes from it:
 
 - where clients get their tokens: the token service is at `/token` under
-  it, and the host and the port name the service that tokens are for;
-- the host in the commands of the web UI that pull an image;
+  it;
 - the address that the OIDC provider sends a browser back to after a
-  sign-in, `/auth/oidc/callback` under it;
-- whether a browser gets its session cookie only over https, with the
-  `__Host-` prefix that ties it to the host, which it does for an `https`
-  URL;
-- how long a repository name may be: the host, a `/` and the name together
-  have at most 255 characters, as many clients require.
+  sign-in, `/auth/oidc/callback` under it.
 
 `http` is for development, where a browser and docker accept it on
 `localhost`.
@@ -160,14 +151,9 @@ Without it, the history keeps them for good. Set it longer than
 
 Required. A file that holds the URL of the PostgreSQL database, as in
 `postgres://shelter:password@db.example.com/shelter`. `sslmode` and
-`sslrootcert` in its query set up TLS ([Preparing the
-database](install.md#preparing-the-database)). An unknown parameter there
-is ignored. A start warns that the URL has one, and names neither the
-parameter nor its value, since either can be part of a secret: a `&` or a
-`?` that isn't percent-encoded in a password can make a parameter of what
-follows it. shelter needs PostgreSQL 15 or later and a role that owns the
-database, keeps up to 10 connections to it, and creates and migrates its
-tables when it starts.
+`sslrootcert` in its query set up TLS. shelter needs PostgreSQL 15 or later
+and a role that owns the database ([Preparing the
+database](install.md#preparing-the-database)).
 
 ### `database.fallback_url_file`
 
@@ -218,11 +204,10 @@ takes more memory for each upload in flight
 ### `auth.secret_file`
 
 Required. A file that holds at least 32 bytes that tokens are signed with,
-such as the output of `openssl rand -base64 48`. White space at its ends is
-left out. Every instance of a registry has the same secret. A new secret
-makes the tokens that clients hold invalid, and they get new ones at their
-next request, unless the old one is
-[`previous_secret_file`](#authprevious_secret_file) for a while.
+such as the output of `openssl rand -base64 48`. Every instance of a
+registry has the same secret. A new secret makes the tokens that clients
+hold invalid, and they get new ones at their next request
+([Rotating the secret](production.md#rotating-the-secret)).
 
 ### `auth.previous_secret_file`
 
@@ -263,10 +248,7 @@ by:
 
 ### `auth.oidc.bootstrap_admin`
 
-The email address of a user who becomes a global admin by signing in, if
-the provider says that the address is verified. It is compared without
-regard to case, at every sign-in: for as long as the setting names a user,
-that user gets the admin flag back at its next sign-in
+The email address of a user who becomes a global admin by signing in
 ([The first admin](access.md#the-first-admin)).
 
 ## `[ui]`
@@ -274,11 +256,8 @@ that user gets the admin flag back at its next sign-in
 ### `ui.banner`
 
 A short text that the web UI shows at the top of every page, to everyone
-who opens it, signed in or not: a notice of maintenance, as in
-`"Read-only on Saturday from 10:00 to 11:00 UTC, for maintenance."`.
-Without it, there is no banner. It is plain text: an `http` or `https` URL
-in it becomes a link, and a line break starts a new line, as in a string
-between `"""`:
+who opens it, signed in or not. It is plain text, in which an `http` or
+`https` URL becomes a link and a line break starts a new line:
 
 ```toml
 [ui]
@@ -287,9 +266,6 @@ Read-only on Saturday from 10:00 to 11:00 UTC, for maintenance.
 See https://status.example.com for how it goes.
 """
 ```
-
-White space at its ends is left out, and HTML or Markdown in it shows as
-it is written. A new banner takes a restart.
 
 ## The command line and the environment
 
@@ -307,23 +283,17 @@ after `config-check`:
   `/etc/shelter/config.toml`.
 - `--log-format FORMAT`: `text`, lines for people to read, or `json`, a
   JSON object on a line of its own for each event. Default: `text`, or the
-  value of `SHELTER_LOG_FORMAT` in the environment. The configuration file
-  can't set it, because the log starts before the file is read, to report
-  what is wrong in it. In the journal, a line of text has no time and no
-  level of its own ([Logs](monitoring.md#logs)).
+  value of `SHELTER_LOG_FORMAT` in the environment
+  ([Logs](monitoring.md#logs)).
 - `--version` and `--help`.
 
-`RUST_LOG` in the environment sets which events are logged: `info` and
-above by default. `RUST_LOG=debug` logs more, and
+`RUST_LOG` in the environment sets what is logged, as a level and levels for
+modules: `info` and above by default. `RUST_LOG=debug` logs more, and
 `RUST_LOG=info,shelter::server=warn` leaves out the line that each request
-logs ([Logs](monitoring.md#logs)). systemd sets `JOURNAL_STREAM` for a
-service whose output goes to the journal, and when shelter's standard
-error is the stream that it names, shelter writes its log for the journal,
-each line with the priority of its event. It isn't meant to be set by hand.
+logs.
 
-shelter exits with 0 after a stop that it was told to make and after a
-check that found nothing wrong, with 1 after an error, which it logs, and
-with 2 when it can't take the command line.
+Under Advanced are [the log in the journal](#the-log-in-the-journal) and
+[the exit codes](#the-exit-codes).
 
 ## Checking the configuration
 
@@ -331,57 +301,24 @@ with 2 when it can't take the command line.
 sudo shelter config-check
 ```
 
-reads the configuration as a start does and exits, without listening,
-connecting to anything or writing anything. It exits with 0 if a start
-would take the configuration, and prints nothing then but the warnings
-that a start would log, such as one of an unknown parameter in the URL of
-a database. Else it logs the error that a start would, and exits with 1:
+reads the configuration as a start does and exits, while shelter goes on
+serving. If a start would take the configuration, it prints nothing but the
+warnings that a start would log. Else it logs the error, and exits with 1:
 
 ```
 ERROR shelter: reading /etc/shelter/secret: No such file or directory (os error 2)
 ```
 
-It checks:
+It checks the configuration file, its values and the files that it names,
+which it has to be allowed to read: hence `sudo`. It connects to nothing. So
+a database that can't be reached or refuses its credentials still stops the
+start, and such a bucket or OIDC provider shows once it is used.
 
-- the configuration file: that it is TOML, that shelter knows every key,
-  that the required ones are there and that each has a value that it
-  takes;
-- the files that the configuration names, which it reads as a start does:
-  the URLs of the databases, the access key of the bucket, the secrets that
-  tokens are signed with, the principals file with its password hashes, and
-  the credentials for the OIDC provider. It takes them from where the
-  configuration says, so it needs to be allowed to read them: `sudo`, as
-  in `/etc/shelter` only root may.
-
-An exit with 0 doesn't say that shelter will start. These show at a start
-only:
-
-- a database that can't be reached, refuses the role or is too old, a
-  certificate that its URL names in `sslrootcert`, and migrations that
-  fail;
-- a robot of the principals file whose name another principal of the
-  registry has;
-- an address that shelter can't listen on, such as one in use.
-
-And these don't keep shelter from starting, but show once they are used: an
-object store that doesn't answer, a bucket that isn't there, an access key
-that is refused, and an OIDC provider that can't be reached.
-
-Run from a shell, it doesn't see what the systemd unit sees. A file that
-is in `/etc/shelter` but has no `LoadCredential=` line passes the check,
-and the unit doesn't start without the line. And a file that the unit
-loads from elsewhere, or encrypted, is missing for the check. To check with
-the credentials of a unit, run it in one, with the `LoadCredential=` and
-`LoadCredentialEncrypted=` lines of `systemctl cat shelter` as properties:
-
-```sh
-sudo systemd-run --pipe --wait --quiet \
-  --property=LoadCredential=config.toml:/etc/shelter/config.toml \
-  --property=LoadCredential=database-url:/etc/shelter/database-url \
-  --property=LoadCredential=s3-credentials:/etc/shelter/s3-credentials \
-  --property=LoadCredentialEncrypted=secret:/etc/shelter/secret.cred \
-  /usr/bin/shelter --config '${CREDENTIALS_DIRECTORY}/config.toml' config-check
-```
+Nor does it look at the systemd unit: a file that the configuration names
+and the unit doesn't load passes the check, but shelter doesn't start then
+([Under systemd](#under-systemd)). For a file that the unit loads from elsewhere
+than `/etc/shelter`, or encrypted, run the check in a unit ([Checking with
+the credentials of a unit](#checking-with-the-credentials-of-a-unit)).
 
 With the image, the check takes the mount of the container that serves:
 
@@ -392,19 +329,15 @@ docker run --rm --volume /srv/shelter:/etc/shelter:ro \
 
 ## Under systemd
 
-The unit, `shelter.service`, runs shelter as a user of its own that
-exists only while it runs, and with as few privileges as it can. It can't
-read `/etc/shelter`, which only root needs to read. Instead, systemd hands
-it the configuration and the files that the configuration names as
-credentials: copies that only the service can read, in a directory of
-their own, `$CREDENTIALS_DIRECTORY`. shelter reads the configuration from
-there, and finds the files there too, since a credential keeps the name of
-its file and the configuration names its files relative to its own
-directory.
+The unit, `shelter.service`, runs shelter as a user of its own, which can't
+read `/etc/shelter`: only root needs to. Instead, systemd hands it copies of
+the configuration and of the files that the configuration names, as
+credentials, all in one directory. So name the files in the configuration
+without a directory.
 
 The unit loads `config.toml`, `database-url`, `s3-credentials` and
 `secret`. A file that the configuration adds needs a line of its own in a
-drop-in, which `systemctl edit shelter` opens:
+drop-in, which `sudo systemctl edit shelter` opens:
 
 ```ini
 [Service]
@@ -414,19 +347,8 @@ LoadCredential=secret.previous:/etc/shelter/secret.previous
 LoadCredential=database-url.fallback:/etc/shelter/database-url.fallback
 ```
 
-A line for a name that the unit loads already takes the place of the
-unit's line, so a drop-in can load that file from elsewhere too. With
-`LoadCredentialEncrypted=`, a file can be encrypted for the host with
-`systemd-creds encrypt`, which has to be given the name of the credential:
-
-```sh
-systemd-creds encrypt --name=secret /etc/shelter/secret /etc/shelter/secret.cred
-```
-
-```ini
-[Service]
-LoadCredentialEncrypted=secret:/etc/shelter/secret.cred
-```
+A file can be encrypted for the host too ([Encrypted
+credentials](#encrypted-credentials)).
 
 A reload reads the principals file again. From systemd 260 on, the unit
 copies the credentials anew before it, so a reload takes a new principals
@@ -438,3 +360,51 @@ For a JSON log, a drop-in sets `SHELTER_LOG_FORMAT`:
 [Service]
 Environment=SHELTER_LOG_FORMAT=json
 ```
+
+## Advanced
+
+### Encrypted credentials
+
+With `LoadCredentialEncrypted=` in a drop-in, a file can be encrypted for
+the host with `systemd-creds encrypt`, which has to be given the name of the
+credential. The line takes the place of the unit's own line for that name,
+as a `LoadCredential=` line that names another path does too:
+
+```sh
+systemd-creds encrypt --name=secret /etc/shelter/secret /etc/shelter/secret.cred
+```
+
+```ini
+[Service]
+LoadCredentialEncrypted=secret:/etc/shelter/secret.cred
+```
+
+### Checking with the credentials of a unit
+
+A check that runs from a shell doesn't find a file that the unit loads from
+elsewhere than `/etc/shelter`, or encrypted. Run it in a unit then, with the
+`LoadCredential=` and `LoadCredentialEncrypted=` lines of
+`systemctl cat shelter` as properties:
+
+```sh
+sudo systemd-run --pipe --wait --quiet \
+  --property=LoadCredential=config.toml:/etc/shelter/config.toml \
+  --property=LoadCredential=database-url:/etc/shelter/database-url \
+  --property=LoadCredential=s3-credentials:/etc/shelter/s3-credentials \
+  --property=LoadCredentialEncrypted=secret:/etc/shelter/secret.cred \
+  /usr/bin/shelter --config '${CREDENTIALS_DIRECTORY}/config.toml' config-check
+```
+
+### The log in the journal
+
+systemd sets `JOURNAL_STREAM` for a service whose output goes to the
+journal. When shelter's standard error is the stream that it names, shelter
+gives each line of its log the priority of its event, and a line of text has
+no time and no level of its own, as the journal keeps both. The variable
+isn't meant to be set by hand.
+
+### The exit codes
+
+shelter exits with 0 after a stop that it was told to make and after a
+check that found nothing wrong, with 1 after an error, which it logs, and
+with 2 when it can't take the command line.
