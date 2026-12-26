@@ -13,7 +13,8 @@ SvelteKit UI embedded in it. `doc/design.md` has the design and the
 milestones: read the relevant section before changing behavior, and change
 it in the same commit when a decision changes. The rest of `doc/` is the
 documentation for operators: a change that they see, such as a setting, a
-metric or what a command does, changes it in the same commit too.
+metric or what a command does, changes it in the same commit too, by the
+rules of [Documentation](#documentation).
 
 ## Layout
 
@@ -284,6 +285,44 @@ repository names such as `library/app`.
   shelter through the JSON API only, and its pages render in the browser:
   the content security policy allows no inline script or style.
 
+## Documentation
+
+`doc/` is for an operator who installs, configures, runs and upgrades
+shelter, and who scans a page for what they need. These rules are for the
+text that a change adds or touches:
+
+- A sentence stays if it helps a typical operator to do or to decide
+  something. What nobody acts on is left out, however true it is: what a
+  message or the UI says by itself, or how the code works, which
+  `doc/design.md` has.
+- A fact is told in one place, and another page has a link to it, with a
+  few words at most.
+- What only a few need, such as an unusual setup, an exact limit, a format
+  or a rare failure, goes under a heading `## Advanced` at the end of its
+  page, each topic below it with a heading of level 3. A task that is whole
+  and for a few alone, such as running without the internet, may have a
+  page of its own instead, with an entry in `doc/README.md`.
+- Every setting keeps its one heading in `doc/configuration.md`, in the
+  section of its table, however rare it is, and every variable of the
+  environment its name there, as the tests of the reference and the site
+  need them.
+- An error is under Troubleshooting only if its message, or the page of the
+  UI that shows it, doesn't say what is wrong and what to do.
+- What an upgrade asks is in the notes of the release if a typical registry
+  has to act on it, and in `doc/upgrading.md` if only a rare one has to, in
+  two or three sentences: who has to act, what they do, and how they see
+  that it is done. The first such case adds the list to the page, under
+  `After 1.N` for the last release, and corrects "Versions" and the first
+  step of "Upgrading an instance" there, which say that the notes have
+  everything.
+- A change gets new text only where the docs would be wrong without it, or
+  would lack what a typical operator needs. The fix of an edge case rarely
+  does.
+- A detail that these rules leave out isn't missing, and a review doesn't
+  ask for it.
+- `doc/design.md` is for whoever changes shelter, and these rules don't
+  apply to it.
+
 ## Commits
 
 Conventional commits: `type(scope): summary`, e.g.
@@ -301,7 +340,8 @@ Conventional commits: `type(scope): summary`, e.g.
   setting, an argument or a metric that is renamed, has a `!` after its
   type and scope: `build!: require glibc 2.34 or later`. A
   `BREAKING CHANGE:` footer may say what to do. The notes of the next
-  release list it under Upgrading.
+  release list it under Upgrading if a typical registry has to act on it,
+  and `doc/upgrading.md` lists it if only a rare one has to.
 - Add a brief body only for what would be hard to understand from the diff.
   It doesn't retell the diff or the history of the change.
 - No `Co-Authored-By` or other attribution footer.
