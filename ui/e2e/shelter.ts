@@ -7,7 +7,7 @@ import { closeSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { CreatedToken, Namespace, Permission, Principal } from '../src/lib/types.js';
+import type { CreatedToken, Namespace, Permission, Principal, Rules } from '../src/lib/types.js';
 import { OBJECT_STORE, databaseUrl, repositoryPath } from './stack.js';
 
 /** The debug build of shelter, which reads the build of the UI from the disk. */
@@ -101,6 +101,11 @@ export class Shelter {
 
 	async grant(namespace: Namespace, to: Principal, permissions: Permission[]): Promise<void> {
 		await this.#api('PUT', `namespaces/${namespace.id}/grants/${to.id}`, { permissions });
+	}
+
+	/** Gives a namespace its retention rules. */
+	async setRules(namespace: Namespace, rules: Rules): Promise<void> {
+		await this.#api('PUT', `namespaces/${namespace.id}/retention`, rules);
 	}
 
 	/** Pushes an image of one layer to `repository`, and gives the digest of its manifest. */
