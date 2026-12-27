@@ -47,6 +47,29 @@ describe('linked', () => {
 		]);
 	});
 
+	it('ends a URL at a character that turns the direction of writing', () => {
+		const turning = [
+			...['\u061c', '\u200e', '\u200f'],
+			...['\u202a', '\u202b', '\u202c', '\u202d', '\u202e'],
+			...['\u2066', '\u2067', '\u2068', '\u2069']
+		];
+		for (const turn of turning) {
+			const code = turn.charCodeAt(0).toString(16);
+			expect(linked(`https://good.example${turn}@evil.example/nigol/`), code).toEqual([
+				{ text: 'https://good.example', href: 'https://good.example/' },
+				{ text: `${turn}@evil.example/nigol/` }
+			]);
+			const none = `https://${turn}evil.example`;
+			expect(linked(none), code).toEqual([{ text: none }]);
+		}
+	});
+
+	it('keeps the user that a URL names before its host', () => {
+		expect(linked('https://good.example@evil.example/')).toEqual([
+			{ text: 'https://good.example@evil.example/', href: 'https://good.example@evil.example/' }
+		]);
+	});
+
 	it('links to nothing but http and https URLs with a host', () => {
 		for (const line of [
 			'javascript:alert(1)',

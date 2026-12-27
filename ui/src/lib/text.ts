@@ -8,7 +8,11 @@ export interface Piece {
 	href?: string;
 }
 
-const URL_PATTERN = /\bhttps?:\/\/[^\s<>"]+/gi;
+/**
+ * A URL. It ends at a character that turns the direction of writing, which
+ * would make it read as another one than it leads to.
+ */
+const URL_PATTERN = /\bhttps?:\/\/[^\s<>"\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gi;
 
 const TRAILING = '.,:;!?\'"';
 
