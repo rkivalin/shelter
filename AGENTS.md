@@ -203,8 +203,15 @@ curl http://127.0.0.1:5001/metrics      # its metrics, on their own listener
   unless the test allows that error. After a failure
   `npx playwright show-report` shows what the page did, with the log of
   shelter.
-- A dialog of the UI takes no press until it has shown for 0.3 s, from
-  Playwright neither: `pressIn` in `ui/e2e/test.ts` waits for that.
+- The UI drops some presses, those of Playwright too, and a test sees no
+  error. It drops any press on a dialog that has shown for less than 0.3 s.
+  Presses that follow one another on one spot, each within 0.5 s of the one
+  before it and 40 pixels of the first, belong to the page or dialog that
+  the first was on and to the control there: the UI drops one that falls on
+  another page or dialog, or comes when that control is gone. They belong
+  together for 1.5 s at most, and a dialog that shows starts both times
+  again. `pressIn` in `ui/e2e/test.ts` waits until a press in a dialog
+  counts wherever the one before it was.
 - CI also runs the distribution-spec conformance suite and
   `tests/clients.sh` against shelter on the dev stack, and both must pass.
   The script needs every client it names, so it mostly runs in CI. A

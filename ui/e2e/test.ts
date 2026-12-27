@@ -88,12 +88,13 @@ export async function signIn(page: Page): Promise<void> {
 }
 
 /**
- * Presses the button `name` of `dialog`, which takes no press until it has
- * shown for 0.3 s.
+ * Presses the button `name` of `dialog`. A dialog takes no press until it has
+ * shown for 0.3 s, and where the press that opened it was, none until 0.5 s
+ * have passed: the button may be there.
  */
 export async function pressIn(dialog: Locator, name: string): Promise<void> {
 	await expect(dialog).toBeVisible();
-	await dialog.page().waitForTimeout(350);
+	await dialog.page().waitForTimeout(550);
 	await dialog.getByRole('button', { name, exact: true }).click();
 }
 
