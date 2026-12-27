@@ -13,27 +13,12 @@ use sqlx::PgPool;
 use tokio::time::timeout;
 
 use crate::common::{
-    OCI_INDEX, TestServer, descriptor, events, failure, held_up, image_in, index, namespace, push,
-    put, root_namespace, sha256, sweep, with,
+    OCI_INDEX, TestServer, deletions, events, failure, held_up, image_in, index, manifest,
+    manifests, namespace, push, push_untagged, put, referrer, root_namespace, sha256, sorted,
+    sweep, tags,
 };
 
 const REPO: &str = "library/app";
-
-/// A manifest that needs no blob, another one for each `number`.
-fn manifest(number: u32) -> Vec<u8> {
-    let annotations = json!({"org.example.number": number.to_string()});
-    with(&index(&[]), "annotations", annotations)
-}
-
-/// A manifest that refers to `subject`, another one for each `number`.
-fn referrer(number: u32, subject: &[u8]) -> Vec<u8> {
-    with(&manifest(number), "subject", descriptor(subject))
-}
-
-/// Pushes a manifest by its digest alone, and returns the digest.
-async fn push_untagged(server: &TestServer, repo: &str, manifest: &[u8]) -> String {
-    push(server, repo, &sha256(manifest), manifest).await
-}
 
 async fn root(db: &PgPool) -> i64 {
     let mut connection = db.acquire().await.unwrap();
@@ -108,66 +93,6 @@ async fn age_manifests(db: &PgPool, time: &str) {
     .execute(db)
     .await
     .unwrap();
-}
-
-/// The tags of a repository, in order.
-async fn tags(db: &PgPool, repo: &str) -> Vec<String> {
-    sqlx::query_scalar!(
-        "SELECT tags.name FROM tags JOIN repos ON repos.id = tags.repo_id
-         WHERE repos.name = $1
-         ORDER BY tags.name",
-        repo
-    )
-    .fetch_all(db)
-    .await
-    .unwrap()
-}
-
-/// The digests of the manifests of a repository, in order.
-async fn manifests(db: &PgPool, repo: &str) -> Vec<String> {
-    sqlx::query_scalar!(
-        "SELECT manifests.digest FROM manifests JOIN repos ON repos.id = manifests.repo_id
-         WHERE repos.name = $1
-         ORDER BY manifests.digest",
-        repo
-    )
-    .fetch_all(db)
-    .await
-    .unwrap()
-}
-
-fn sorted<const N: usize>(mut digests: [String; N]) -> [String; N] {
-    digests.sort();
-    digests
-}
-
-/// The deletions in the history of a repository, oldest first: the kind,
-/// the tag, the digest, the actor and the detail of each.
-async fn deletions(
-    db: &PgPool,
-    repo: &str,
-) -> Vec<(String, Option<String>, String, Option<String>, Value)> {
-    let events = sqlx::query!(
-        r#"SELECT kind, tag, digest AS "digest!", actor, detail FROM events
-           WHERE repo = $1 AND kind LIKE '%.delete'
-           ORDER BY id"#,
-        repo
-    )
-    .fetch_all(db)
-    .await
-    .unwrap();
-    let events = events.into_iter();
-    events
-        .map(|event| {
-            (
-                event.kind,
-                event.tag,
-                event.digest,
-                event.actor,
-                event.detail,
-            )
-        })
-        .collect()
 }
 
 async fn status_of(server: &TestServer, repo: &str, reference: &str) -> StatusCode {

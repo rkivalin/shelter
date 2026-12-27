@@ -682,6 +682,83 @@ pub async fn all_held_up(db: &PgPool, count: i64) {
         .expect("no statement was held up by a lock");
 }
 
+/// A manifest that needs no blob, another one for each `number`.
+pub fn manifest(number: u32) -> Vec<u8> {
+    let annotations = json!({"org.example.number": number.to_string()});
+    with(&index(&[]), "annotations", annotations)
+}
+
+/// A manifest that refers to `subject`, another one for each `number`.
+pub fn referrer(number: u32, subject: &[u8]) -> Vec<u8> {
+    with(&manifest(number), "subject", descriptor(subject))
+}
+
+/// Pushes a manifest by its digest alone, and returns the digest.
+pub async fn push_untagged(server: &TestServer, repo: &str, manifest: &[u8]) -> String {
+    push(server, repo, &sha256(manifest), manifest).await
+}
+
+/// The tags of a repository, in order.
+pub async fn tags(db: &PgPool, repo: &str) -> Vec<String> {
+    sqlx::query_scalar!(
+        "SELECT tags.name FROM tags JOIN repos ON repos.id = tags.repo_id
+         WHERE repos.name = $1
+         ORDER BY tags.name",
+        repo
+    )
+    .fetch_all(db)
+    .await
+    .unwrap()
+}
+
+/// The digests of the manifests of a repository, in order.
+pub async fn manifests(db: &PgPool, repo: &str) -> Vec<String> {
+    sqlx::query_scalar!(
+        "SELECT manifests.digest FROM manifests JOIN repos ON repos.id = manifests.repo_id
+         WHERE repos.name = $1
+         ORDER BY manifests.digest",
+        repo
+    )
+    .fetch_all(db)
+    .await
+    .unwrap()
+}
+
+/// `digests` in order, as [`manifests`] has them.
+pub fn sorted<const N: usize>(mut digests: [String; N]) -> [String; N] {
+    digests.sort();
+    digests
+}
+
+/// The deletions in the history of a repository, oldest first: the kind,
+/// the tag, the digest, the actor and the detail of each.
+pub async fn deletions(
+    db: &PgPool,
+    repo: &str,
+) -> Vec<(String, Option<String>, String, Option<String>, Value)> {
+    let events = sqlx::query!(
+        r#"SELECT kind, tag, digest AS "digest!", actor, detail FROM events
+           WHERE repo = $1 AND kind LIKE '%.delete'
+           ORDER BY id"#,
+        repo
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let events = events.into_iter();
+    events
+        .map(|event| {
+            (
+                event.kind,
+                event.tag,
+                event.digest,
+                event.actor,
+                event.detail,
+            )
+        })
+        .collect()
+}
+
 /// Whether garbage collection has marked the blob in repository `repo`, or
 /// nothing if the repository doesn't have the blob.
 pub async fn marked(db: &PgPool, repo: &str, digest: &str) -> Option<bool> {
