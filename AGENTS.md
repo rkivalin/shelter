@@ -89,7 +89,10 @@ rules of [Documentation](#documentation).
   S3-compatible object store. `dev/config.toml` runs shelter on it, with a
   global admin robot, `dev-admin`, in `dev/principals.toml`.
 - `.sqlx/` holds the query metadata, and `.env` the settings of the
-  development tools. Both are described below.
+  development tools. Both are described below. `.cargo/config.toml` sets
+  `AWS_LC_SYS_USE_SYSTEM=0`, unless the environment of a build has another
+  value, so that aws-lc-sys doesn't link an AWS-LC installed on the build
+  machine, which the binary would then need wherever it runs.
 - `.github/workflows/ci.yml` runs the checks and the tests in the job
   `check`, with the dev stack and the check of `.sqlx`, and builds the
   release in the job `package`, as "Releases" says. The other jobs run the

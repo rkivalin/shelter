@@ -39,6 +39,7 @@ if [ "$TARGETARCH" != "$BUILDARCH" ]; then
 fi
 EOF
 WORKDIR /src
+COPY .cargo .cargo
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY .sqlx .sqlx
 COPY migrations migrations
