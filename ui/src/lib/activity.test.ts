@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	REMOVAL_GAP_MS,
 	ROUNDS,
 	RUN_GAP_MS,
 	SHOWN,
@@ -7,6 +8,7 @@ import {
 	activityPath,
 	describe as describeEvent,
 	describeDeletion,
+	describeRemoval,
 	describeRun,
 	entryKey,
 	eventsPath,
@@ -69,6 +71,19 @@ function gone(digest: string, along?: string, fields: Partial<RegistryEvent> = {
 /** The deletion of the tag `tag` of `team/app`, which named {@link DIGEST}. */
 function untagged(tag: string, fields: Partial<RegistryEvent> = {}): RegistryEvent {
 	return event({ kind: 'tag.delete', repository: 'team/app', tag, digest: DIGEST, ...fields });
+}
+
+/** The deletion of a tag or a manifest of `team/app` along with the repository. */
+function taken(kind: 'tag.delete' | 'manifest.delete', fields: Partial<RegistryEvent> = {}) {
+	const tag = kind === 'tag.delete' ? 'v1' : null;
+	const detail = { with: 'repository' };
+	return event({ kind, repository: 'team/app', tag, digest: DIGEST, detail, ...fields });
+}
+
+/** The end of a delete of `team/app`, which took that many tags and manifests. */
+function removed(tags: number, manifests: number, fields: Partial<RegistryEvent> = {}) {
+	const detail = { tags, manifests };
+	return event({ kind: 'repository.delete', repository: 'team/app', detail, ...fields });
 }
 
 function change(kind: string, detail: Record<string, unknown>, fields = {}): RegistryEvent {
@@ -235,6 +250,8 @@ describe('gather', () => {
 		for (const last of [
 			untagged('v1'),
 			gone(LISTED, 'team/app'),
+			taken('tag.delete'),
+			removed(0, 1),
 			retained('team/', 'manifest.delete', at)
 		]) {
 			const { asked, read } = pages({ events: [...pushes, last], next: '90' });
@@ -315,6 +332,24 @@ describe('describe', () => {
 		expect(along.at(-1)).toEqual({ text: DIGEST, kind: 'digest' });
 		expect(read(describeEvent(gone(LISTED, DIGEST), false))).toBe(from);
 		expect(read(describeEvent(gone(LISTED, 'team/app')))).toBe(from);
+	});
+
+	it('tells that a tag or a manifest went with its repository', () => {
+		const said = (kind: 'tag.delete' | 'manifest.delete', alone: boolean) =>
+			read(describeEvent(taken(kind), alone));
+		const tag = `deleted the tag team/app:v1 ${DIGEST}`;
+		expect(said('tag.delete', true)).toBe(`${tag} along with its repository`);
+		expect(said('tag.delete', false)).toBe(tag);
+		const manifest = `deleted the manifest ${DIGEST} from team/app`;
+		expect(said('manifest.delete', true)).toBe(`${manifest} along with its repository`);
+		expect(said('manifest.delete', false)).toBe(manifest);
+	});
+
+	it('tells what a delete of a repository took, unless it was nothing', () => {
+		const said = (tags: number, manifests: number) => read(describeEvent(removed(tags, manifests)));
+		expect(said(3, 2)).toBe('deleted the repository team/app, with 3 tags and 2 manifests');
+		expect(said(0, 1)).toBe('deleted the repository team/app, with 1 manifest');
+		expect(said(0, 0)).toBe('deleted the repository team/app');
 	});
 
 	it('tells what an administrative change did, with links to what still has the name', () => {
@@ -514,6 +549,77 @@ describe('fold', () => {
 			{ deletion: { digest: DIGEST, events: [named, tag] } },
 			{ run: { namespace: 'team/', events: [c, d] } }
 		]);
+	});
+
+	describe('of a delete of a repository', () => {
+		const GAP = REMOVAL_GAP_MS / 1000;
+		const before = (seconds: number) => new Date(at(0).getTime() - seconds * 1000).toISOString();
+		const lost = (seconds: number, fields: Partial<RegistryEvent> = {}) =>
+			taken('manifest.delete', { at: before(seconds), ...fields });
+		const ended = (seconds: number, fields: Partial<RegistryEvent> = {}) =>
+			removed(3, 2, { at: before(seconds), ...fields });
+
+		it('folds what went with the repository into its end, whatever lies between', () => {
+			const push = { ...pushed('library/app', 'v1'), at: before(1) };
+			const run = [2, 3].map((n) => retained('team/', 'tag.delete', before(n)));
+			const web = [ended(1, { repository: 'team/web' }), lost(2, { repository: 'team/web' })];
+			const admin = [ended(1, { actor: 'dev-admin' }), lost(2, { actor: 'dev-admin' })];
+			const app = [ended(0), lost(GAP), lost(2 * GAP)];
+			const [end, second, first] = app;
+			const entries = fold([
+				...[end, push, web[0], admin[0], run[0]],
+				...[second, run[1], web[1], admin[1], first]
+			]);
+			expect(entries).toEqual([
+				{ removal: { events: app } },
+				{ event: push },
+				{ removal: { events: web } },
+				{ removal: { events: admin } },
+				{ run: { namespace: 'team/', events: run } }
+			]);
+		});
+
+		it('gives an event to the nearest end that is newer', () => {
+			const [again, second, tried, first] = [ended(0), lost(1), ended(2), lost(3)];
+			expect(fold([again, second, tried, first])).toEqual([
+				{ removal: { events: [again, second] } },
+				{ removal: { events: [tried, first] } }
+			]);
+			expect(fold([again, tried, first])).toEqual([
+				{ event: again },
+				{ removal: { events: [tried, first] } }
+			]);
+		});
+
+		it('folds the events without an end, by the same gap', () => {
+			const push = { ...pushed('library/app', 'v1'), at: before(1) };
+			const running = [lost(0), lost(GAP)];
+			const failed = [lost(2 * GAP + 0.001), lost(3 * GAP)];
+			expect(fold([running[0], push, running[1], ...failed])).toEqual([
+				{ removal: { events: running } },
+				{ event: push },
+				{ removal: { events: failed } }
+			]);
+			const [end, late] = [ended(0), lost(GAP + 0.001)];
+			expect(fold([end, late])).toEqual([{ event: end }, { event: late }]);
+		});
+
+		it('keeps the key of an entry when more of its events arrive', () => {
+			for (const newest of [ended(0), lost(0)]) {
+				const pages = [[newest], [newest, lost(1)], [newest, lost(1), lost(2)]];
+				const keys = pages.map((events) => fold(events).map(entryKey));
+				expect(keys).toEqual([[`${newest.id}`], [`${newest.id}`], [`${newest.id}`]]);
+			}
+		});
+	});
+
+	it('tells what a delete of a repository deleted once it reached its end', () => {
+		const events = [taken('manifest.delete'), taken('tag.delete')];
+		const said = (...events: RegistryEvent[]) => read(describeRemoval({ events }));
+		expect(said(removed(3, 2), ...events)).toBe(
+			'deleted the repository team/app, with 3 tags and 2 manifests'
+		);
+		expect(said(...events)).toBe('began to delete the repository team/app');
 	});
 
 	it('tells what a delete deleted', () => {

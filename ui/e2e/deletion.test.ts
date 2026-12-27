@@ -1,4 +1,5 @@
 import { shortDigest } from '../src/lib/format.js';
+import type { RegistryEvents } from '../src/lib/types.js';
 import { test, expect, pressIn, signIn } from './test.js';
 
 test('deleting a tag takes its row alone out of the list', async ({ page, shelter }) => {
@@ -126,6 +127,78 @@ test('deleting a repository takes its tags and all of its manifests', async ({ p
 	await expect(page.getByRole('status')).toHaveText(
 		'Deleted the repository team/app, with 2 tags and 2 manifests'
 	);
+
+	await page.goto('/activity');
+	const deletions = main.getByRole('listitem').filter({ hasText: 'deleted the' });
+	await expect(deletions).toHaveCount(1);
+	await main
+		.getByText('dev-admin deleted the repository team/app, with 2 tags and 2 manifests')
+		.click();
+	const listed = deletions.getByRole('listitem');
+	await expect(listed).toHaveCount(4);
+	await expect(listed.filter({ hasText: /^deleted the tag team\/app:(latest|v1) / })).toHaveCount(
+		2
+	);
+	await expect(listed.filter({ hasText: /^deleted the manifest .* from team\/app / })).toHaveCount(
+		2
+	);
+});
+
+test('the entry of a delete of a repository counts at once and lists more with every page', async ({
+	page,
+	shelter
+}) => {
+	await shelter.createNamespace('team/');
+	const digest = await shelter.push('team/app', 'v1');
+	const more = Array.from({ length: 59 }, (_, n) => `v${n + 2}`);
+	await shelter.tag('team/app', digest, more);
+	await signIn(page);
+	await page.goto('/repositories/team/app');
+	const main = page.getByRole('main');
+	await main.getByRole('button', { name: 'Delete repository' }).click();
+	const question = page.getByRole('dialog', { name: 'Delete the repository team/app?' });
+	await pressIn(question, 'Delete repository');
+	await expect(page.getByRole('status')).toContainText('with 60 tags and 1 manifest');
+	// The first page of the events, 100 of them, ends among the deletions then.
+	const other = await shelter.push('team/other', 'v1');
+	await shelter.tag('team/other', other, more);
+
+	await page.goto('/activity');
+	const said = 'dev-admin deleted the repository team/app, with 60 tags and 1 manifest';
+	const deletions = main.getByRole('listitem').filter({ hasText: 'deleted the' });
+	const listed = deletions.getByRole('listitem');
+	await main.getByText(said).click();
+	await expect(listed).toHaveCount(39);
+	await main.getByRole('button', { name: 'Show more' }).click();
+	await expect(listed).toHaveCount(61);
+	await expect(listed.first()).toBeVisible();
+	await expect(main.locator('summary').filter({ hasText: 'the repository' })).toHaveText(said);
+});
+
+test('a delete of a repository without its end has no counts in the activity', async ({
+	page,
+	shelter
+}) => {
+	await shelter.createNamespace('team/');
+	const digest = await shelter.push('team/app', 'v1');
+	await shelter.tag('team/app', digest, ['latest']);
+	await signIn(page);
+	await page.goto('/repositories/team/app');
+	const main = page.getByRole('main');
+	await main.getByRole('button', { name: 'Delete repository' }).click();
+	const question = page.getByRole('dialog', { name: 'Delete the repository team/app?' });
+	await pressIn(question, 'Delete repository');
+	await expect(page.getByRole('status')).toContainText('Deleted the repository');
+
+	await page.route('**/api/v1/events*', async (route) => {
+		const response = await route.fetch();
+		const list: RegistryEvents = await response.json();
+		const events = list.events.filter(({ kind }) => kind !== 'repository.delete');
+		await route.fulfill({ response, json: { ...list, events } });
+	});
+	await page.goto('/activity');
+	const entry = main.locator('summary').filter({ hasText: 'the repository' });
+	await expect(entry).toHaveText('dev-admin began to delete the repository team/app');
 });
 
 test('a delete of a repository that is refused stays in its question', async ({

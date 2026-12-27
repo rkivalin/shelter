@@ -6,6 +6,7 @@
 		actorOf,
 		describe,
 		describeDeletion,
+		describeRemoval,
 		describeRun,
 		entryKey,
 		eventsPath,
@@ -13,6 +14,7 @@
 		gather,
 		nothingFound,
 		rulesOf,
+		wentWithRepository,
 		type Part
 	} from '#lib/activity.js';
 	import { api } from '#lib/api.js';
@@ -54,7 +56,7 @@
 	<title>{titleOf(ACTIVITY.name)}</title>
 </svelte:head>
 
-{#snippet folded(parts: Part[], events: RegistryEvent[])}
+{#snippet folded(parts: Part[], events: RegistryEvent[], listed = events)}
 	<div class="what">
 		<details>
 			<summary>
@@ -62,7 +64,7 @@
 				<Sentence {parts} />
 			</summary>
 			<ol class="folded">
-				{#each events as event (event.id)}
+				{#each listed as event (event.id)}
 					<li>
 						<Sentence parts={describe(event, false)} />
 						<span class="when"><Time at={event.at} {exact} /></span>
@@ -113,6 +115,12 @@
 					{@render folded(describeRun(entry.run), entry.run.events)}
 				{:else if 'deletion' in entry}
 					{@render folded(describeDeletion(entry.deletion), entry.deletion.events)}
+				{:else if 'removal' in entry}
+					{@render folded(
+						describeRemoval(entry.removal),
+						entry.removal.events,
+						entry.removal.events.filter(wentWithRepository)
+					)}
 				{:else}
 					{@const rules = rulesOf(entry.event)}
 					<div class="what">

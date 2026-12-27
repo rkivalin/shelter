@@ -1,6 +1,7 @@
 // How the activity page tells the history of the registry: a sentence for
 // each event, with links to what it names, and the deletions of a
-// retention pass, or those of one delete, folded into one entry.
+// retention pass, or those of one delete of a manifest or a repository,
+// folded into one entry.
 
 import { formatDay, isDigest, shortDigest } from './format.js';
 import { wentWith } from './manifests.js';
@@ -114,8 +115,8 @@ export function eventsPath(filter: Filter, after: string | null): string {
 
 /**
  * How many entries a page of the activity page has at least, when the
- * history has them: events, or runs of the deletions of retention and the
- * events of one delete, which show as one.
+ * history has them: events, or those that show as one, as {@link fold} makes
+ * them.
  */
 export const SHOWN = 50;
 
@@ -130,9 +131,11 @@ export const ROUNDS = 10;
  * many pages: this reads at most {@link ROUNDS} pages, and `next` says
  * where to go on from.
  *
- * It reads on while a page ends with an event of a delete, which may go on
- * in the next page, so that an entry counts all that the delete took, unless
- * the last of the {@link ROUNDS} pages ends inside one.
+ * It reads on while a page ends with an event of a delete of a manifest,
+ * which may go on in the next page, so that an entry counts all that the
+ * delete took, unless the last of the {@link ROUNDS} pages ends inside one.
+ * The delete of a repository may have far more events, and has the counts in
+ * one of its own.
  */
 export async function gather(
 	read: (after: string | null) => Promise<RegistryEvents>,
@@ -157,6 +160,10 @@ function text(value: unknown): string {
 	return typeof value === 'string' ? value : '';
 }
 
+function number(value: unknown): number {
+	return typeof value === 'number' ? value : 0;
+}
+
 /** Whether retention made the change, rather than a principal or a client. */
 export function byRetention(event: RegistryEvent): boolean {
 	return event.actor === null && event.detail.by === 'retention';
@@ -176,6 +183,16 @@ function name(value: string, href?: string): Part {
 
 function digest(value: string, href?: string): Part {
 	return { text: value, kind: 'digest', href };
+}
+
+/** Whether `event` tells that a delete of a repository reached its end. */
+function endsRemoval({ kind }: RegistryEvent): boolean {
+	return kind === 'repository.delete';
+}
+
+/** Whether `event` is of a tag or a manifest that a delete of its repository took. */
+export function wentWithRepository({ kind, detail }: RegistryEvent): boolean {
+	return (kind === 'tag.delete' || kind === 'manifest.delete') && detail.with === 'repository';
 }
 
 function repositoryHref(repository: string): string {
@@ -213,20 +230,33 @@ function counted(count: number, one: string, many = `${one}s`): string {
 	return `${count} ${count === 1 ? one : many}`;
 }
 
+/** Why `event`, a deletion, deleted what it did, for the end of its sentence, or nothing. */
+function reasonOf(event: RegistryEvent): Part[] {
+	const { kind, detail } = event;
+	const along = text(detail.with);
+	if (byRetention(event)) {
+		return [{ text: ' by the rules of ' }, name(prefixName(text(detail.namespace)))];
+	}
+	if (wentWithRepository(event)) {
+		return [{ text: ' along with its repository' }];
+	}
+	if (kind === 'manifest.delete' && isDigest(along)) {
+		return [{ text: ' along with the manifest ' }, digest(along)];
+	}
+	return [];
+}
+
 /**
  * What `event` did, as the rest of a sentence that {@link actorOf} begins.
  * Unless it is `alone`, it is in an entry that says why it was deleted: by
- * the rules of a namespace, or along with another manifest.
+ * the rules of a namespace, or along with another manifest or its repository.
  */
 export function describe(event: RegistryEvent, alone = true): Part[] {
 	const { detail } = event;
 	const repository = event.repository ?? '';
 	const manifest = event.digest ?? '';
-	const rules: Part[] =
-		alone && byRetention(event)
-			? [{ text: ' by the rules of ' }, name(prefixName(text(detail.namespace)))]
-			: [];
-	const along = text(detail.with);
+	const home = wentWithRepository(event) ? undefined : repositoryHref(repository);
+	const why = alone ? reasonOf(event) : [];
 	switch (event.kind) {
 		case 'tag.push': {
 			const href = `${repositoryHref(repository)}/-/manifests/${manifest}`;
@@ -240,19 +270,24 @@ export function describe(event: RegistryEvent, alone = true): Part[] {
 		case 'tag.delete':
 			return [
 				{ text: 'deleted the tag ' },
-				name(`${repository}:${event.tag ?? ''}`, repositoryHref(repository)),
+				name(`${repository}:${event.tag ?? ''}`, home),
 				{ text: ' ' },
 				digest(manifest),
-				...rules
+				...why
 			];
 		case 'manifest.delete':
 			return [
 				{ text: 'deleted the manifest ' },
 				digest(manifest),
 				{ text: ' from ' },
-				name(repository, repositoryHref(repository)),
-				...(alone && isDigest(along) ? [{ text: ' along with the manifest ' }, digest(along)] : []),
-				...rules
+				name(repository, home),
+				...why
+			];
+		case 'repository.delete':
+			return [
+				{ text: 'deleted the repository ' },
+				name(repository),
+				{ text: wentWith(number(detail.tags), number(detail.manifests), 'manifest') }
 			];
 		case 'blob.delete':
 			return [
@@ -400,10 +435,26 @@ export interface Deletion {
 }
 
 /**
- * An entry of the activity page: an event, a run of retention deletions, or
- * the events of one delete.
+ * The events that the page has of a delete of a repository, the most recent
+ * first: the one that tells that it reached its end, unless it is running or
+ * failed, and those of the tags and the manifests that it took.
  */
-export type Entry = { event: RegistryEvent } | { run: Run } | { deletion: Deletion };
+export interface Removal {
+	events: RegistryEvent[];
+}
+
+/**
+ * An entry of the activity page: an event, a run of retention deletions, the
+ * events of one delete of a manifest, or those of the delete of a repository.
+ */
+export type Entry =
+	{ event: RegistryEvent } | { run: Run } | { deletion: Deletion } | { removal: Removal };
+
+/**
+ * The longest time between two events of the delete of one repository. It
+ * deletes in batches that follow each other within seconds.
+ */
+export const REMOVAL_GAP_MS = 60 * 1000;
 
 /**
  * The longest time between two deletions of retention in one run. A pass
@@ -414,12 +465,14 @@ export const RUN_GAP_MS = 15 * 60 * 1000;
 /**
  * `events`, the most recent first, as the entries of the page: deletions
  * of retention that follow each other by the rules of the same namespace
- * are folded into a run, and the events of one delete into a deletion, when
- * there are at least two of them.
+ * are folded into a run, the events of one delete of a manifest into a
+ * deletion, and those of a delete of a repository into a removal, when there
+ * are at least two of them.
  */
 export function fold(events: RegistryEvent[]): Entry[] {
 	const entries: Entry[] = [];
 	const deletions = deletionsIn(events);
+	const removals = removalsIn(events);
 	let run: Run | null = null;
 	const close = () => {
 		if (run !== null) {
@@ -430,12 +483,19 @@ export function fold(events: RegistryEvent[]): Entry[] {
 	for (const event of events) {
 		if (!byRetention(event)) {
 			const deletion = deletions.get(event);
-			if (deletion !== undefined && deletion.events[0] !== event) {
+			const removal = removals.get(event);
+			const together = (deletion ?? removal)?.events ?? [event];
+			if (together[0] !== event) {
 				continue;
 			}
 			close();
-			const alone = deletion === undefined || deletion.events.length === 1;
-			entries.push(alone ? { event } : { deletion });
+			if (together.length === 1) {
+				entries.push({ event });
+			} else if (deletion !== undefined) {
+				entries.push({ deletion });
+			} else if (removal !== undefined) {
+				entries.push({ removal });
+			}
 			continue;
 		}
 		const prefix = text(event.detail.namespace);
@@ -452,8 +512,12 @@ export function fold(events: RegistryEvent[]): Entry[] {
 /** Whether a deletion of retention by the rules of `prefix` goes on `run`. */
 function continues(run: Run, prefix: string, event: RegistryEvent): boolean {
 	const last = run.events[run.events.length - 1];
-	const gap = new Date(last.at).getTime() - new Date(event.at).getTime();
-	return prefix === run.namespace && gap <= RUN_GAP_MS;
+	return prefix === run.namespace && between(event, last) <= RUN_GAP_MS;
+}
+
+/** The time from `earlier` to `later`, in milliseconds. */
+function between(earlier: RegistryEvent, later: RegistryEvent): number {
+	return new Date(later.at).getTime() - new Date(earlier.at).getTime();
 }
 
 /**
@@ -482,6 +546,38 @@ function deletionsIn(events: RegistryEvent[]): Map<RegistryEvent, Deletion> {
 }
 
 /**
+ * The deletes of a repository in `events`, by each event that they have
+ * there. Each event is at most {@link REMOVAL_GAP_MS} older than the one
+ * before it of the same actor and repository, as the batches of a delete have
+ * times of their own, and the events of other requests may lie between them.
+ * The event that tells of the end of a delete is the newest of it.
+ */
+function removalsIn(events: RegistryEvent[]): Map<RegistryEvent, Removal> {
+	const removals = new Map<RegistryEvent, Removal>();
+	const latest = new Map<string, Removal>();
+	for (const event of events) {
+		const ends = endsRemoval(event);
+		if (!ends && !wentWithRepository(event)) {
+			continue;
+		}
+		const key = JSON.stringify([event.actor, event.repository]);
+		let removal = latest.get(key);
+		if (removal === undefined || ends || !reaches(removal, event)) {
+			removal = { events: [] };
+			latest.set(key, removal);
+		}
+		removal.events.push(event);
+		removals.set(event, removal);
+	}
+	return removals;
+}
+
+/** Whether `event` is near enough to the oldest event of `removal` to go on it. */
+function reaches({ events }: Removal, event: RegistryEvent): boolean {
+	return between(event, events[events.length - 1]) <= REMOVAL_GAP_MS;
+}
+
+/**
  * The digest of the manifest whose delete deleted what `event` tells of, or
  * `null` for an event that no such delete has. What went along with
  * something that is no manifest is one of those.
@@ -494,13 +590,20 @@ function deletedWith({ kind, digest, detail }: RegistryEvent): string | null {
 	return isDigest(named) ? named : null;
 }
 
-/** The key of an entry in a list that grows at its end. */
+/**
+ * The key of an entry in a list that grows at its end. That of a removal is
+ * the one of its first event, which is an entry of its own until the page has
+ * the others.
+ */
 export function entryKey(entry: Entry): string {
 	if ('run' in entry) {
 		return `run-${entry.run.events[0].id}`;
 	}
 	if ('deletion' in entry) {
 		return `deletion-${entry.deletion.events[0].id}`;
+	}
+	if ('removal' in entry) {
+		return `${entry.removal.events[0].id}`;
 	}
 	return `${entry.event.id}`;
 }
@@ -538,6 +641,18 @@ export function describeDeletion({ digest, events }: Deletion): Part[] {
 		name(events[0].repository ?? ''),
 		{ text: wentWith(tags, others, 'other manifest') }
 	];
+}
+
+/**
+ * What a delete of a repository did, as the rest of a sentence that who did it
+ * begins. Without the event of its end it is running or failed, and what the
+ * page has of it says nothing of how much it deletes.
+ */
+export function describeRemoval({ events }: Removal): Part[] {
+	const [newest] = events;
+	return endsRemoval(newest)
+		? describe(newest)
+		: [{ text: 'began to delete the repository ' }, name(newest.repository ?? '')];
 }
 
 /** The retention rules that a `retention.set` event set, when it set any. */

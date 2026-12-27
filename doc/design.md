@@ -1211,8 +1211,25 @@ Pages:
   time, as one transaction wrote them, the same actor and the same
   repository. The entry counts what went with the manifest. An event that
   shows alone, and has the digest of a manifest in `with`, names that
-  manifest. A time shows how long ago it was, and one button switches all of
-  them to the time to the second.
+  manifest. The delete of a repository shows as one entry too, which rests
+  on the event of its end, `repository.delete`. The entry says who deleted
+  which repository, with the counts of that event, however few of the other
+  events the page has, and without them where both are zero. It opens to the
+  events of the tags and the manifests that the page has, those with
+  `repository` in `with`, and later pages add to them. They were written in
+  batches, so what belongs together goes by the actor, the repository and
+  the time: each is at most a minute older than the one after it, beginning
+  with the end, and belongs to the nearest end that is newer. Others may lie
+  between them. The counts are those of the request that reached the end, so
+  the list can have more than they say: after a try that failed, or with
+  another delete of the repository at the same time. Events without an end
+  that belong together in the same way are one entry, which says that
+  someone began to delete the repository, and counts nothing: that delete is
+  still running or didn't reach its end, or it paused for more than a minute
+  before its end, which is an entry of its own then. One that shows alone
+  says that the tag or the manifest went with its repository. A time shows
+  how long ago it was, and one button switches all of them to the time to
+  the second.
 
 The repositories, those of one namespace, the namespaces, the principals and
 the activity are searched as one types, and the search is in the address, in
