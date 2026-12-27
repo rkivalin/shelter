@@ -100,8 +100,8 @@ rules of [Documentation](#documentation).
   `check`, with the dev stack and the check of `.sqlx`, and builds the
   release in the job `package`, as "Releases" says. The other jobs run the
   tests again on the oldest PostgreSQL that shelter supports, the
-  distribution-spec conformance suite, `tests/clients.sh`, and the checks
-  of the UI and a release build with it.
+  distribution-spec conformance suite, `tests/clients.sh`, the tests of the
+  UI in a browser, and the checks of the UI and a release build with it.
 - `doc/` holds the design, `design.md`, and the documentation for
   operators, which `doc/README.md` lists: installing, configuring, managing
   access, retention, running in production, monitoring, upgrading, moving
