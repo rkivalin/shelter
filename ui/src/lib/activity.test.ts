@@ -10,10 +10,10 @@ import {
 	describeDeletion,
 	describeRemoval,
 	describeRun,
+	descriptionOf,
 	entryKey,
 	eventsPath,
 	filterOf,
-	findsNothing,
 	fold,
 	gather,
 	nothingFound,
@@ -137,11 +137,13 @@ describe('nothingFound', () => {
 		);
 	});
 
-	it('says that no change is of a repository', () => {
-		expect(nothingFound({ type: 'changes', search: 'web' }, true)).toMatch(/^Changes concern no/);
-		expect(findsNothing({ type: 'changes', search: 'web' })).toBe(true);
-		expect(findsNothing({ type: 'changes', search: '' })).toBe(false);
-		expect(findsNothing({ type: '', search: 'web' })).toBe(false);
+	it('says which changes a search finds', () => {
+		expect(nothingFound({ type: 'changes', search: 'web' }, false)).toBe(
+			'No change that you may see concerns a repository with “web” in its name. Of the changes, only those of descriptions concern one.'
+		);
+		expect(nothingFound({ type: 'changes', search: 'web' }, true)).toMatch(
+			/^No recent change that/
+		);
 	});
 
 	it('tells the end of the history from where the page stopped looking', () => {
@@ -350,6 +352,14 @@ describe('describe', () => {
 		expect(said(3, 2)).toBe('deleted the repository team/app, with 3 tags and 2 manifests');
 		expect(said(0, 1)).toBe('deleted the repository team/app, with 1 manifest');
 		expect(said(0, 0)).toBe('deleted the repository team/app');
+	});
+
+	it('tells whether a description was changed or removed', () => {
+		const said = (detail: Record<string, unknown>) =>
+			read(describeEvent(change('repository.update', detail, { repository: 'team/app' })));
+		const of = 'the description of team/app [/repositories/team/app]';
+		expect(said({ description: 'The app.' })).toBe(`changed ${of}`);
+		expect(said({ description: '' })).toBe(`removed ${of}`);
 	});
 
 	it('tells what an administrative change did, with links to what still has the name', () => {
@@ -648,6 +658,18 @@ describe('fold', () => {
 		expect(
 			read(describeRun({ ...run(['manifest.delete', 'manifest.delete'], ['a']), namespace: '' }))
 		).toBe('deleted 2 manifests in 1 repository by the rules of (root)');
+	});
+});
+
+describe('descriptionOf', () => {
+	it('gives the text that a change of a description set', () => {
+		const text = 'The app.\n\n<b>And more</b>';
+		const of = (kind: string, detail: Record<string, unknown>) =>
+			descriptionOf(change(kind, detail, { repository: 'team/app' }));
+		expect(of('repository.update', { description: text })).toBe(text);
+		expect(of('repository.update', { description: '' })).toBeNull();
+		expect(of('repository.update', {})).toBeNull();
+		expect(of('repository.delete', { description: text })).toBeNull();
 	});
 });
 

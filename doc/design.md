@@ -1221,7 +1221,11 @@ Pages:
   A viewer sees the events of the repositories it may pull from, the
   administrative changes of the namespaces it is an admin of, and those of
   itself and its tokens. A global admin sees all of them, and alone sees the
-  deletions of namespaces. The deletions that retention made one after
+  deletions of namespaces. The entry of new retention rules opens to the
+  rules, and that of a new description to its text, with its line breaks and
+  without links. Of the changes, only those of descriptions name a
+  repository, so a search among the changes finds no others, and says so when
+  it finds nothing. The deletions that retention made one after
   another by the rules of one namespace show as one entry, which opens to
   the list of them. So do the events of one delete of a manifest by its
   digest, through either API: the manifest, its tags and the manifests that

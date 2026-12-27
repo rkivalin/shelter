@@ -218,7 +218,9 @@ export interface Deleted {
  * An entry of the history of the registry. `detail` names, by prefix and by
  * name, the namespace and the principal of an administrative change, and
  * says how it changed them. Their ids are those of the namespace and the
- * principal that have that prefix and that name now.
+ * principal that have that prefix and that name now. The change of a
+ * description is the only administrative one of a `repository`, and `detail`
+ * has the new text.
  */
 export interface RegistryEvent {
 	id: number;

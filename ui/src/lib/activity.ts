@@ -62,25 +62,16 @@ const NOUNS: Record<Type, string> = {
 };
 
 /**
- * Whether no event is ever found for `filter`: a search is for the names of
- * repositories, and an administrative change concerns none.
- */
-export function findsNothing({ type, search }: Filter): boolean {
-	return type === 'changes' && search !== '';
-}
-
-/**
  * What the page says when it has no event for `filter`. `further` tells
  * whether the history goes on where the page stopped looking.
  */
-export function nothingFound(filter: Filter, further: boolean): string {
-	const { type, search } = filter;
-	if (findsNothing(filter)) {
-		return 'Changes concern no repository, so a search by repository finds none of them.';
-	}
+export function nothingFound({ type, search }: Filter, further: boolean): string {
 	if (search !== '') {
 		const which = further ? 'recent ' : '';
-		return `No ${which}${NOUNS[type]} that you may see concerns a repository with “${search}” in its name.`;
+		const none = `No ${which}${NOUNS[type]} that you may see concerns a repository with “${search}” in its name.`;
+		return type === 'changes'
+			? `${none} Of the changes, only those of descriptions concern one.`
+			: none;
 	}
 	return further
 		? 'None of the most recent events concern what you may see.'
@@ -288,6 +279,11 @@ export function describe(event: RegistryEvent, alone = true): Part[] {
 				{ text: 'deleted the repository ' },
 				name(repository),
 				{ text: wentWith(number(detail.tags), number(detail.manifests), 'manifest') }
+			];
+		case 'repository.update':
+			return [
+				{ text: `${descriptionOf(event) === null ? 'removed' : 'changed'} the description of ` },
+				name(repository, repositoryHref(repository))
 			];
 		case 'blob.delete':
 			return [
@@ -662,4 +658,9 @@ export function rulesOf(event: RegistryEvent): unknown {
 		return null;
 	}
 	return Object.keys(rules).length === 0 ? null : rules;
+}
+
+/** The description that a `repository.update` event gave its repository, unless it removed it. */
+export function descriptionOf({ kind, detail }: RegistryEvent): string | null {
+	return (kind === 'repository.update' && text(detail.description)) || null;
 }

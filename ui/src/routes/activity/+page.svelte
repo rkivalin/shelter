@@ -8,6 +8,7 @@
 		describeDeletion,
 		describeRemoval,
 		describeRun,
+		descriptionOf,
 		entryKey,
 		eventsPath,
 		fold,
@@ -81,7 +82,7 @@
 	{#if admin}
 		What was pushed, deleted and changed in the registry, the most recent first.
 	{:else}
-		What was pushed and deleted in the repositories you may pull from, what changed in the
+		What was pushed, deleted and changed in the repositories you may pull from, what changed in the
 		namespaces you are an admin of, and what changed of you and your tokens, the most recent first.
 	{/if}
 </p>
@@ -123,6 +124,7 @@
 					)}
 				{:else}
 					{@const rules = rulesOf(entry.event)}
+					{@const description = descriptionOf(entry.event)}
 					<div class="what">
 						<strong>{actorOf(entry.event)}</strong>
 						<Sentence parts={describe(entry.event)} />
@@ -130,6 +132,12 @@
 							<details>
 								<summary>The rules</summary>
 								<div class="rules"><Json value={rules} label="The retention rules" /></div>
+							</details>
+						{/if}
+						{#if description !== null}
+							<details>
+								<summary>The description</summary>
+								<p class="description"><bdi>{description}</bdi></p>
 							</details>
 						{/if}
 					</div>
@@ -229,5 +237,15 @@
 
 	.rules {
 		margin-top: 0.4rem;
+	}
+
+	/* Marks stacked on a letter draw over nothing around the text. */
+	.description {
+		clip-path: inset(0);
+		max-width: 48rem;
+		margin: 0.4rem 0 0;
+		padding-left: 0.9rem;
+		border-left: 2px solid var(--border);
+		white-space: pre-wrap;
 	}
 </style>

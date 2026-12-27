@@ -467,3 +467,46 @@ test('the lists cut a right-to-left line off at its end, and keep it under the n
 		expect(short.first.right).toBeLessThan(short.box.right);
 	}
 });
+
+test('the activity shows the changes of a description, and a search among the changes finds them', async ({
+	page,
+	shelter
+}) => {
+	await signInWith(page, shelter, ['pull']);
+	await shelter.push('team/app', 'v1');
+	const text = '\u202eThe <b>app</b>.\n\n\tSee https://example.com';
+	await shelter.describe('team/app', text);
+	await shelter.describe('team/app', '');
+	const main = page.getByRole('main');
+	const entries = main.getByRole('listitem');
+
+	await page.goto('/activity');
+	const own = main.getByText('created the robot deploy');
+	await expect(own).toBeVisible();
+	await expect(entries.nth(0)).toHaveText(/^dev-admin removed the description of team\/app /);
+	await expect(entries.nth(1)).toHaveText(/^dev-admin changed the description of team\/app /);
+	await expect(entries.nth(2)).toHaveText(/^dev-admin pushed team\/app:v1 /);
+	await expect(entries.first().locator('details')).toHaveCount(0);
+	const changed = entries.nth(1);
+	const shown = changed.locator('bdi');
+	await expect(shown).toBeHidden();
+	await changed.getByText('The description', { exact: true }).click();
+	await expect(shown).toBeVisible();
+	expect(await shown.innerText()).toBe(text);
+	await expect(shown.locator('*')).toHaveCount(0);
+
+	await main.getByRole('link', { name: 'Changes' }).click();
+	await expect(main.getByText('pushed team/app')).toBeHidden();
+	await expect(own).toBeVisible();
+	const search = main.getByRole('searchbox', { name: 'Search by repository' });
+	await search.fill('APP');
+	await expect(entries).toHaveText([/removed the description/, /changed the description/]);
+	await search.fill('web');
+	await expect(main).toContainText(
+		'No change that you may see concerns a repository with “web” in its name. Of the changes, only those of descriptions concern one.'
+	);
+	await search.fill('team/app');
+	await expect(entries).toHaveCount(2);
+	await changed.getByRole('link', { name: 'team/app' }).click();
+	await expect(page).toHaveURL(PATH);
+});
