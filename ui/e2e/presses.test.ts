@@ -326,3 +326,18 @@ test('a second Enter on the button that opened a form submits nothing', async ({
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('(root)');
 	expect(await changes()).toEqual(['POST /api/v1/namespaces']);
 });
+
+test('Enter in a field submits the form once something is entered', async ({ page }) => {
+	await page.clock.install();
+	await signIn(page);
+	const changes = changesOf(page);
+	await page.goto('/namespaces');
+	await page.getByRole('button', { name: 'New namespace' }).click();
+	const field = page.getByRole('dialog', { name: 'New namespace' }).getByLabel('Prefix');
+	await field.fill('team/');
+	await page.clock.runFor(1000);
+
+	await field.press('Enter');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('team/');
+	expect(await changes()).toEqual(['POST /api/v1/namespaces']);
+});
