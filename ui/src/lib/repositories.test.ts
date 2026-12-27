@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { afterDeleting, descriptionLength, repositoriesPath } from './repositories.js';
+import { afterDeleting, descriptionLength, firstLine, repositoriesPath } from './repositories.js';
 
 describe('repositoriesPath', () => {
 	it('asks for what the list has', () => {
@@ -22,6 +22,14 @@ describe('afterDeleting', () => {
 
 	it('tells of a repository without tags', () => {
 		expect(afterDeleting(0)).toBe("It has no tags. All of its manifests go. This can't be undone.");
+	});
+});
+
+describe('firstLine', () => {
+	it('gives the text up to its first line break', () => {
+		expect(firstLine('The app.\n\nAnd more.\nAnd more.')).toBe('The app.');
+		expect(firstLine('The app.')).toBe('The app.');
+		expect(firstLine('')).toBe('');
 	});
 });
 

@@ -3,7 +3,7 @@
 	import More from '#lib/components/More.svelte';
 	import Name from '#lib/components/Name.svelte';
 	import Time from '#lib/components/Time.svelte';
-	import { repositoriesPath } from '#lib/repositories.js';
+	import { firstLine, repositoriesPath } from '#lib/repositories.js';
 	import type { Repositories } from '#lib/types.js';
 
 	let {
@@ -47,10 +47,13 @@
 		</thead>
 		<tbody>
 			{#each repositories as repository (repository.name)}
-				{@const { name, namespace_id, visibility } = repository}
+				{@const { name, description, namespace_id, visibility } = repository}
 				<tr>
 					<td class="key name">
 						<a href={`/repositories/${name}`}><Name {name} /></a>
+						{#if description !== ''}
+							<div class="description" dir="auto">{firstLine(description)}</div>
+						{/if}
 					</td>
 					{#if namespace === undefined}
 						<td class="prefix" data-label="Namespace">
@@ -86,6 +89,19 @@
 		min-width: 14rem;
 		font-weight: 500;
 		overflow-wrap: anywhere;
+	}
+
+	/* It takes the width that the column has without it, and is cut off there, at
+	   the end of the text in either direction of writing. */
+	.description {
+		contain: inline-size;
+		overflow: hidden;
+		text-align: left;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 0.9rem;
+		font-weight: 400;
+		color: var(--muted);
 	}
 
 	.prefix {

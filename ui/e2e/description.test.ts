@@ -384,3 +384,86 @@ test('the Enter that opens the dialog writes nothing in it', async ({ page, shel
 	await page.keyboard.press('Enter');
 	await expect(field).toHaveValue('');
 });
+
+test('the lists show the first line of a description, cut off where it is too long', async ({
+	page,
+	shelter
+}) => {
+	const namespace = await shelter.createNamespace('team/');
+	for (const name of ['team/app', 'team/long', 'team/none', 'team/turned']) {
+		await shelter.push(name, 'v1');
+	}
+	await shelter.describe('team/app', 'The <b>app</b>.\n\nMore of it.');
+	const long = `${'The long app of the team. '.repeat(10)}${'x'.repeat(1000)}`;
+	await shelter.describe('team/long', long);
+	await shelter.describe('team/turned', '\u202eTurned');
+	await signIn(page);
+	const row = (name: string) => page.getByRole('row').filter({ hasText: name });
+	const line = (name: string) => row(name).locator('.description');
+
+	for (const path of ['/', `/namespaces/${namespace.id}`]) {
+		for (const width of [390, 641, 1200]) {
+			await page.setViewportSize({ width, height: 900 });
+			await page.goto(path);
+			await expect(line('team/app')).toHaveText('The <b>app</b>.');
+			await expect(line('team/turned')).toHaveText('\u202eTurned');
+			await expect(line('team/turned')).toHaveCSS('unicode-bidi', 'isolate');
+			await expect(line('team/none')).toHaveCount(0);
+
+			const cut = line('team/long');
+			await expect(cut).toHaveText(long);
+			expect(await cut.evaluate((line) => line.scrollWidth > line.clientWidth)).toBe(true);
+			const heights = [await cut.boundingBox(), await line('team/app').boundingBox()];
+			expect(heights[0]?.height).toBe(heights[1]?.height);
+			const scrolls = await page.evaluate(() =>
+				[document.documentElement, ...document.querySelectorAll('.scroll')].map(
+					(element) => element.scrollWidth - element.clientWidth
+				)
+			);
+			expect(scrolls, `${path} at ${width}`).toEqual([0, 0]);
+		}
+	}
+});
+
+test('the lists cut a right-to-left line off at its end, and keep it under the name', async ({
+	page,
+	shelter
+}) => {
+	await shelter.createNamespace('team/');
+	await shelter.push('team/long', 'v1');
+	await shelter.push('team/short', 'v1');
+	await shelter.describe('team/long', 'שלום עולם '.repeat(100).trim());
+	await shelter.describe('team/short', 'שלום עולם');
+	await signIn(page);
+	/** Where the box of the line of `name` is, and the first and the last letter of its text. */
+	const places = (name: string) =>
+		page
+			.getByRole('row')
+			.filter({ hasText: name })
+			.locator('.description')
+			.evaluate((line) => {
+				const text = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode()!;
+				const letter = (at: number) => {
+					const range = document.createRange();
+					range.setStart(text, at);
+					range.setEnd(text, at + 1);
+					const { left, right } = range.getBoundingClientRect();
+					return { left, right };
+				};
+				const { left, right } = line.getBoundingClientRect();
+				const end = text.textContent!.length - 1;
+				return { box: { left, right }, first: letter(0), last: letter(end) };
+			});
+
+	for (const width of [390, 700, 1200]) {
+		await page.setViewportSize({ width, height: 900 });
+		await page.goto('/');
+		await expect(page.getByRole('link', { name: 'team/long' })).toBeVisible();
+		const long = await places('team/long');
+		expect(long.first.right, `the beginning at ${width}`).toBeCloseTo(long.box.right, 0);
+		expect(long.last.right, `the end at ${width}`).toBeLessThan(long.box.left);
+		const short = await places('team/short');
+		expect(short.last.left, `the end of the short one at ${width}`).toBeCloseTo(short.box.left, 0);
+		expect(short.first.right).toBeLessThan(short.box.right);
+	}
+});

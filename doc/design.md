@@ -1136,7 +1136,10 @@ see a tab gets the error page at its address, with what the API answers.
 Pages:
 
 - **Repositories:** the repositories the viewer can pull, with search, and
-  with the namespace, the visibility and the last push of each. A
+  with the namespace, the visibility and the last push of each. The first
+  line of its description is under its name, here and in the list of a
+  namespace, on one line that is cut off where the column of the names ends.
+  It makes that column no wider, so nothing scrolls sideways for it. A
   repository page has a button that leads to the activity of the repository
   for a viewer who is signed in, one that edits the description for a viewer
   who may push in the namespace, and one that deletes the repository for a

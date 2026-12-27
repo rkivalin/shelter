@@ -29,6 +29,11 @@ export function afterDeleting(tags: number): string {
 	return `Its ${named} and all of its manifests go, also those that no tag names. This can't be undone.`;
 }
 
+/** The first line of the description of a repository, which a list shows. */
+export function firstLine(description: string): string {
+	return description.split('\n', 1)[0];
+}
+
 /** The most characters that the API takes for the description of a repository. */
 export const MAX_DESCRIPTION = 2000;
 
