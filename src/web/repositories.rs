@@ -13,7 +13,9 @@
 //! A repository is named by its name, as in
 //! `/api/v1/repositories/library/app`, and what it holds by a path after
 //! `/-/`, which no name has: `…/-/tags`, `…/-/manifests/<reference>` and
-//! `…/-/manifests/<reference>/config`.
+//! `…/-/manifests/<reference>/config`. A manifest is also deleted at its
+//! path, by a principal with the permission to delete in the namespace,
+//! whether or not it may pull there.
 //!
 //! A list comes in pages: see [`super::page`].
 
@@ -23,7 +25,7 @@ use anyhow::{Context, anyhow};
 use axum::Json;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::HeaderValue;
-use axum::http::header::CONTENT_TYPE;
+use axum::http::header::{ALLOW, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use bytes::BytesMut;
 use chrono::{DateTime, Utc};
@@ -36,10 +38,11 @@ use tokio::task::spawn_blocking;
 
 use super::namespaces::require_known;
 use super::page::{Params, cut, name_part};
-use super::{Error, Viewer, id};
+use super::{Caller, Error, Viewer, id, wrong_method};
 use crate::access::{self, Permission, Permissions};
 use crate::api;
 use crate::name::{Digest, Reference, RepoName, Tag};
+use crate::removal::{self, Removed};
 use crate::server::AppState;
 use crate::storage::Key;
 
@@ -161,6 +164,74 @@ pub async fn read(
         }
         Target::Config(reference) => config(&state, &repo, &reference).await,
     }
+}
+
+/// What a delete took out of a repository, as a response has it.
+#[derive(Serialize)]
+pub struct Deleted {
+    tags: u64,
+    manifests: u64,
+}
+
+/// `DELETE /api/v1/repositories/{name}/-/manifests/{reference}` by a tag
+/// deletes the tag and leaves the manifest. By a digest it deletes the
+/// manifest with the tags that name it, its place in the indexes that list
+/// it and what it alone kept: see [`removal::delete_with_kept`].
+///
+/// The caller needs the permission to delete in the namespace, and not the
+/// one to pull. Without it, a caller that may pull from the repository gets
+/// `403`, and any other the `404` of a repository that doesn't exist.
+pub async fn delete(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(path): Path<String>,
+) -> Result<Json<Deleted>, Error> {
+    let (name, target) = Target::parse(&path, state.max_name_len)?;
+    let Target::Manifest(reference) = target else {
+        return Err(wrong_method().with_header(ALLOW, HeaderValue::from_static("GET,HEAD")));
+    };
+    let db = state.db.pool();
+    let permissions = access::permissions(db, Some(&caller), &name).await?;
+    let may_delete = permissions.has(Permission::Delete);
+    if !may_delete && !permissions.has(Permission::Pull) {
+        return Err(unknown());
+    }
+    let exists = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT FROM repos WHERE name = $1) AS "exists!""#,
+        name.as_str()
+    )
+    .fetch_one(db)
+    .await?;
+    if !exists {
+        return Err(unknown());
+    }
+    if !may_delete {
+        return Err(Error::forbidden(
+            "only a principal with the permission to delete in the namespace may do this",
+        ));
+    }
+    let actor = Some(caller.name.as_str());
+    let removed = match &reference {
+        Reference::Tag(tag) => {
+            let manifest = removal::delete_tag(db, actor, &name, tag).await?;
+            manifest.ok_or_else(|| Error::not_found("no such tag"))?;
+            Removed {
+                tags: 1,
+                manifests: 0,
+            }
+        }
+        Reference::Digest(digest) => {
+            let mut tx = db.begin().await?;
+            let removed = removal::delete_with_kept(&mut tx, actor, &name, digest).await?;
+            let removed = removed.ok_or_else(unknown_manifest)?;
+            tx.commit().await?;
+            removed
+        }
+    };
+    Ok(Json(Deleted {
+        tags: removed.tags,
+        manifests: removed.manifests,
+    }))
 }
 
 /// What a path under `/api/v1/repositories/` names.

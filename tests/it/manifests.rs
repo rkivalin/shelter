@@ -751,6 +751,26 @@ async fn deletes_a_manifest_with_its_tags_and_its_place_in_an_index(db: PgPool) 
 }
 
 #[sqlx::test(migrations = false)]
+async fn deletes_an_index_and_leaves_what_it_lists_and_its_referrers(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let child = index(&[]);
+    let child_digest = push(&server, REPO, &sha256(&child), &child).await;
+    let listing = index(&[&child]);
+    let digest = push(&server, REPO, "multi", &listing).await;
+    let signature = with(&index(&[]), "subject", descriptor(&listing));
+    let signature_digest = push(&server, REPO, &sha256(&signature), &signature).await;
+
+    let response = request(&server, Method::DELETE, REPO, &digest).await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    assert_eq!(served(&server, REPO, &digest).await, None);
+    assert_eq!(served(&server, REPO, &child_digest).await, Some(child));
+    assert_eq!(
+        served(&server, REPO, &signature_digest).await,
+        Some(signature)
+    );
+}
+
+#[sqlx::test(migrations = false)]
 async fn refuses_a_manifest_whose_blob_is_deleted_meanwhile(db: PgPool) {
     let server = TestServer::start(&db).await;
     let config = blob(&server, REPO, OCI_CONFIG, 28).await;

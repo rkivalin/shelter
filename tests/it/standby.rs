@@ -24,8 +24,8 @@ use tokio::time::{sleep, timeout};
 
 use crate::common::{
     self, ADMIN, OCI_MANIFEST, Switch, TestServer, client, content, dev_config, dev_store,
-    eventually, failure, grant, image_in, push, push_blob, robot, root_namespace, sample, sha256,
-    standby, standby_config, token,
+    eventually, failure, grant, image_in, index, push, push_blob, robot, root_namespace, sample,
+    sha256, standby, standby_config, token,
 };
 
 const REPO: &str = "library/app";
@@ -309,6 +309,8 @@ async fn answers_a_change_through_the_api_on_a_standby_with_503(db: PgPool) {
     let primary = TestServer::start(&db).await;
     let ci = robot(&db, "ci", false).await;
     let root = root_namespace(&mut db.acquire().await.unwrap()).await;
+    common::namespace(&db, "library/", "private").await;
+    let image = push(&primary, REPO, "latest", &index(&[])).await;
     standby(&db).await;
     let server = TestServer::serve(standby_config(&db)).await;
     let url = |path: &str| format!("{}/api/v1/{path}", server.url);
@@ -346,7 +348,12 @@ async fn answers_a_change_through_the_api_on_a_standby_with_503(db: PgPool) {
         let request = admin(client().patch(url(path)));
         assert_eq!(refusal(request, Some(body)).await, read_only(), "{path}");
     }
-    for path in [&namespace, &principal] {
+    let manifests = format!("repositories/{REPO}/-/manifests");
+    let (tag, manifest) = (
+        format!("{manifests}/latest"),
+        format!("{manifests}/{image}"),
+    );
+    for path in [&namespace, &principal, &tag, &manifest] {
         let request = admin(client().delete(url(path)));
         assert_eq!(refusal(request, None).await, read_only(), "{path}");
     }

@@ -38,9 +38,10 @@ rules of [Documentation](#documentation).
   users that sign in through it and the sessions of the UI in `access/`.
   `token.rs` serves that token service at `/token`. `web.rs` serves the
   JSON API under `/api/v1/`, which manages namespaces, grants, retention
-  rules, principals and access tokens and reads the repositories, the
-  history and the banner of the configuration for the UI, with a file for
-  each of them in `web/`, and the sign-in of the UI under `/auth/`.
+  rules, principals and access tokens, reads the repositories and deletes
+  what they hold, and reads the history and the banner of the
+  configuration for the UI, with a file for each of them in `web/`, and
+  the sign-in of the UI under `/auth/`.
   `ui.rs` serves the UI on every path that the APIs leave. `hash.rs`
   computes a digest over several requests. `storage.rs` reads, writes and
   lists the objects in the bucket, `removal.rs` deletes a tag or a

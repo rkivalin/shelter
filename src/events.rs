@@ -29,7 +29,8 @@ pub enum Kind {
     TagPush,
     /// A tag was deleted, alone or with the manifest it named.
     TagDelete,
-    /// A manifest was deleted by its digest.
+    /// A manifest was deleted: by its digest, with another one that kept
+    /// it, or by retention.
     ManifestDelete,
     /// A blob was taken out of a repository.
     BlobDelete,

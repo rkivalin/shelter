@@ -192,19 +192,20 @@ Notes:
 - **`events` is the history.** Pushes, deletes, retention runs and
   administrative changes append a row in the transaction that makes the
   change. The UI's activity page reads it, and it is the outbox that webhooks
-  will later be delivered from. A push is recorded by its tag: every push
-  and every delete of a tag appends a row (`tag.push`, `tag.delete`), so
-  the history of a tag is complete, and a manifest pushed by digest alone
-  appends none. A manifest or a blob deleted through the API appends one
-  too (`manifest.delete`, `blob.delete`). The actor is the name of the
-  principal whose token allowed the change. What retention deletes appends
-  the rows of a delete through the API, with no actor and a `detail` that
-  names retention (§8.1). An administrative change is named after what it
-  changed, as in `namespace.create`, `grant.set`, `retention.set`,
-  `principal.update` or `token.delete`, and `detail` says which one and
-  how. A token itself is never part of an event. An index on
-  `(repo, id)` lists the events of a repository. The history is kept for
-  good, unless the config file says for how long (§8.4).
+  will later be delivered from. A push is recorded by its tag: every push and
+  every delete of a tag appends a row (`tag.push`, `tag.delete`), so the
+  history of a tag is complete, and a manifest pushed by digest alone appends
+  none. A manifest or a blob deleted through the API appends one too
+  (`manifest.delete`, `blob.delete`). The actor is the name of the principal
+  who made the change. A manifest that the JSON API deletes along with the
+  one that was named (§9) names that one in `detail`: `{"with": "sha256:…"}`.
+  What retention deletes appends the rows of a delete through the API, with
+  no actor and a `detail` that names retention (§8.1). An administrative
+  change is named after what it changed, as in `namespace.create`,
+  `grant.set`, `retention.set`, `principal.update` or `token.delete`, and
+  `detail` says which one and how. A token itself is never part of an event.
+  An index on `(repo, id)` lists the events of a repository. The history is
+  kept for good, unless the config file says for how long (§8.4).
 
 ## 4. Distribution API
 
@@ -256,6 +257,8 @@ Details that clients actually depend on:
   the reference rows of manifests that used it. All three take effect at
   once. An index that lost a manifest, and a manifest that lost a blob, are
   still served, and get their references back when they are pushed again.
+  The manifests that a deleted index listed stay, and so do the referrers
+  of a deleted subject: only the JSON API deletes them along with it (§9).
   The blobs of a deleted manifest stay in the repository, and the bytes of
   a deleted blob in the store: garbage collection removes both once
   nothing uses them (§8.2).
@@ -1345,7 +1348,7 @@ The API speaks JSON and names what it manages by id:
 | `principals/{id}/tokens`, `…/tokens/{token}` | list, create and delete tokens |
 | `repositories`                         | list the repositories that the caller may pull, by name, with `search` for a part of the name and `namespace` for the id of the namespace that they belong to |
 | `repositories/{name}`, `…/-/tags`      | read a repository, and list its tags newest first or by name (`sort=name`) |
-| `…/-/manifests/{reference}`, `…/-/manifests/{reference}/config` | read a manifest by tag or digest, and the config of an image |
+| `…/-/manifests/{reference}`, `…/-/manifests/{reference}/config` | read a manifest by tag or digest and the config of an image, and delete a tag or a manifest |
 | `events`                               | list the history that the caller may see, the most recent first, of one `repository`, of those with `search` for a part of their names, or of one `type`: `pushes`, `deletions`, `retention` or `changes` |
 | `ui`                                   | read the banner of the configuration, `{"banner": "…"}` or `{"banner": null}`, which takes no credentials |
 
@@ -1381,6 +1384,31 @@ The API speaks JSON and names what it manages by id:
   namespace is for such a caller only. It has those that belong to the
   namespace itself (§7.2), not those of the namespaces inside it, and any
   other caller gets the `404` of a namespace that doesn't exist.
+- `DELETE` on `…/-/manifests/{reference}` is for who may delete in the
+  namespace. That is enough without `pull`, as it is for the registry API,
+  so such a caller learns here which repositories exist, though it can't
+  read them. The answer is how much went: `{"tags": 2, "manifests": 6}`.
+  By a tag it deletes the tag alone, as the registry API does (§4). By a
+  digest it deletes the manifest with its tags and its place in the
+  indexes that list it, as the registry API does too, and then what that
+  manifest alone kept, which the registry API leaves: whoever deletes an
+  image here means its platforms and its signatures too, and without
+  retention rules nothing else would delete them. Those are the manifests
+  that it listed as an index and those that refer to it as their subject,
+  if nothing else keeps them, then what these alone kept, and so on.
+  Something else keeps a manifest when a tag names it, an index that stays
+  lists it or the repository has the subject that it refers to. These are
+  the conditions of retention (§8.1) without the age. A manifest without a
+  tag that the deleted one didn't lead to stays.
+- All of it is one transaction. The manifests that go along are locked and
+  looked at again as those that retention deletes are, so a push at the
+  same moment is as safe (§8.1): one that tags such a manifest or lists it
+  in an index keeps it, or finds it gone. The deletes by digest of this
+  API take turns in a repository, by an advisory lock. Of two at the same
+  moment, each would otherwise still see the manifest that the other
+  deletes, and what both kept, such as a platform that two indexes list,
+  would stay. The deletes by tag and those of the registry API take
+  nothing along, and don't take the lock.
 - The repositories, the tags and the events come in pages of at most 100,
   which `limit` makes smaller. A page that isn't the last has `next`,
   which `after` takes to read the page after it. A page of events looks

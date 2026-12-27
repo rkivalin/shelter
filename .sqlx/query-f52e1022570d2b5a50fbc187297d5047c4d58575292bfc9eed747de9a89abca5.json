@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT FROM tags WHERE name = 'next' FOR UPDATE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "f52e1022570d2b5a50fbc187297d5047c4d58575292bfc9eed747de9a89abca5"
+}

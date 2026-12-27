@@ -1,9 +1,9 @@
 //! The JSON API under `/api/v1/`, which the UI and automation manage the
 //! registry with: its namespaces with their grants and retention rules,
 //! its principals and their access tokens. The UI reads the repositories
-//! and the history of the registry there too, and the banner that the
-//! configuration gives it. With it comes `/auth/`,
-//! where a browser signs in to the UI and out of it.
+//! there too and deletes what they hold, and it reads the history of the
+//! registry and the banner that the configuration gives it. With it comes
+//! `/auth/`, where a browser signs in to the UI and out of it.
 //!
 //! A request carries the credentials of a principal, or the cookie of a
 //! session that a sign-in gave a browser: see [`Caller`]. A
@@ -96,7 +96,10 @@ pub fn router() -> Router<AppState> {
             delete(tokens::delete),
         )
         .route("/repositories", get(repositories::list))
-        .route("/repositories/{*path}", get(repositories::read))
+        .route(
+            "/repositories/{*path}",
+            get(repositories::read).delete(repositories::delete),
+        )
         .route("/ui", get(ui::read));
     Router::new()
         .nest("/api", complete(Router::new().nest("/v1", v1)))
@@ -108,17 +111,20 @@ pub fn router() -> Router<AppState> {
 fn complete(router: Router<AppState>) -> Router<AppState> {
     router
         .fallback(async || Error::not_found("no such endpoint"))
-        .method_not_allowed_fallback(async || {
-            Error::new(
-                StatusCode::METHOD_NOT_ALLOWED,
-                "the endpoint doesn't take this method",
-            )
-        })
+        .method_not_allowed_fallback(async || wrong_method())
         .layer(map_response(async |mut response: Response| {
             let headers = response.headers_mut();
             headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             response
         }))
+}
+
+/// The answer to a request with a method that its endpoint doesn't take.
+fn wrong_method() -> Error {
+    Error::new(
+        StatusCode::METHOD_NOT_ALLOWED,
+        "the endpoint doesn't take this method",
+    )
 }
 
 /// The id that `text`, a segment of a path, spells. Nothing else names a

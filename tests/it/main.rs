@@ -23,6 +23,7 @@ mod manifests;
 mod metrics;
 mod namespaces;
 mod referrers;
+mod removal;
 mod repositories;
 mod retention;
 mod schema;
