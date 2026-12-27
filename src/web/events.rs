@@ -1,13 +1,13 @@
 //! The history of the registry: `/api/v1/events`.
 //!
 //! A caller sees the events that concern what it may see now: those of
-//! the repositories it may pull from, the administrative events of the
-//! namespaces it is an admin of, and those of itself and its access
-//! tokens. A global admin sees them all, and alone sees the deletions of
-//! namespaces. The names in an event decide, as the registry has them
-//! now, for an event of the past as well: one that names a repository, a
-//! namespace or a principal goes to whoever may see what has that name
-//! today.
+//! the repositories it may pull from, their descriptions included, the
+//! administrative events of the namespaces it is an admin of, and those of
+//! itself and its access tokens. A global admin sees them all, and alone
+//! sees the deletions of namespaces. The names in an event decide, as the
+//! registry has them now, for an event of the past as well: one that names a
+//! repository, a namespace or a principal goes to whoever may see what has
+//! that name today.
 //!
 //! The list has the most recent events first, in pages: see
 //! [`super::page`]. A page looks through at most [`SCAN`] events of the
@@ -60,7 +60,7 @@ enum Type {
     /// Tags and manifests that retention deleted.
     Retention,
     /// Administrative changes: of namespaces, grants, retention rules,
-    /// principals and access tokens.
+    /// principals, access tokens and the descriptions of repositories.
     Changes,
 }
 
@@ -96,12 +96,7 @@ impl Type {
                 Some(false),
             ),
             Self::Retention => (vec![Kind::TagDelete, Kind::ManifestDelete], Some(true)),
-            Self::Changes => {
-                let mut kinds = vec![Kind::NamespaceDelete];
-                kinds.extend(NAMESPACE_KINDS);
-                kinds.extend(PRINCIPAL_KINDS);
-                (kinds, None)
-            }
+            Self::Changes => (Kind::CHANGES.to_vec(), None),
         }
     }
 }
@@ -128,10 +123,6 @@ pub struct Events {
     next: Option<String>,
 }
 
-fn names(kinds: &[Kind]) -> Vec<&'static str> {
-    kinds.iter().map(|kind| kind.as_str()).collect()
-}
-
 /// `GET /api/v1/events` lists the events that the caller may see, the
 /// most recent first. With `repository` it lists those of that
 /// repository, with `search` those of the repositories whose names have
@@ -139,10 +130,10 @@ fn names(kinds: &[Kind]) -> Vec<&'static str> {
 /// `deletions`, `retention` for what retention deleted, or `changes` for
 /// the administrative ones.
 ///
-/// An event has the prefix of the namespace or the name of the principal
-/// that it concerns in `detail`, and with them the id of the namespace
-/// and of the principal that have that prefix and that name now, if the
-/// registry has them.
+/// An event that concerns no repository has the prefix of the namespace or
+/// the name of the principal that it concerns in `detail`, and with them the
+/// id of the namespace and of the principal that have that prefix and that
+/// name now, if the registry has them.
 pub async fn list(
     State(state): State<AppState>,
     caller: Caller,
@@ -167,7 +158,7 @@ pub async fn list(
     let (kinds, by_retention) = match Type::parse(params.r#type.as_deref())? {
         Some(asked) => {
             let (kinds, by_retention) = asked.kinds();
-            (Some(names(&kinds)), by_retention)
+            (Some(Kind::names(&kinds)), by_retention)
         }
         None => (None, None),
     };
@@ -254,8 +245,8 @@ pub async fn list(
         by_retention,
         SCAN,
         params.limit as i64 + 1,
-        &names(&NAMESPACE_KINDS) as &[&str],
-        &names(&PRINCIPAL_KINDS) as &[&str],
+        &Kind::names(&NAMESPACE_KINDS) as &[&str],
+        &Kind::names(&PRINCIPAL_KINDS) as &[&str],
         search
     )
     .fetch_all(state.db.pool())
@@ -312,8 +303,11 @@ mod tests {
     fn has_each_administrative_kind_in_the_changes() {
         let (changes, by_retention) = Type::Changes.kinds();
         assert_eq!(by_retention, None);
-        assert_eq!(changes.len(), 11);
-        for kind in NAMESPACE_KINDS.iter().chain(&PRINCIPAL_KINDS) {
+        let others = [Kind::NamespaceDelete, Kind::RepositoryUpdate];
+        let expected = NAMESPACE_KINDS.iter().chain(&PRINCIPAL_KINDS);
+        let expected: Vec<_> = expected.chain(&others).collect();
+        assert_eq!(changes.len(), expected.len());
+        for kind in expected {
             assert!(changes.contains(kind), "{kind:?}");
         }
         for asked in [Type::Pushes, Type::Deletions, Type::Retention] {

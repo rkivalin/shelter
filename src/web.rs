@@ -1,9 +1,10 @@
 //! The JSON API under `/api/v1/`, which the UI and automation manage the
 //! registry with: its namespaces with their grants and retention rules,
 //! its principals and their access tokens. The repositories are read and
-//! deleted there too, with what they hold, and the UI reads the history of
-//! the registry and the banner that the configuration gives it. With it
-//! comes `/auth/`, where a browser signs in to the UI and out of it.
+//! deleted there too, with what they hold, and get their descriptions, and
+//! the UI reads the history of the registry and the banner that the
+//! configuration gives it. With it comes `/auth/`, where a browser signs in
+//! to the UI and out of it.
 //!
 //! A request carries the credentials of a principal, or the cookie of a
 //! session that a sign-in gave a browser: see [`Caller`]. A
@@ -98,7 +99,9 @@ pub fn router() -> Router<AppState> {
         .route("/repositories", get(repositories::list))
         .route(
             "/repositories/{*path}",
-            get(repositories::read).delete(repositories::delete),
+            get(repositories::read)
+                .patch(repositories::update)
+                .delete(repositories::delete),
         )
         .route("/ui", get(ui::read));
     Router::new()

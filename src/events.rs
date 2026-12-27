@@ -35,6 +35,8 @@ pub enum Kind {
     /// A repository was deleted by a request, which has come to its end.
     /// Garbage collection removes an empty one without an event.
     RepositoryDelete,
+    /// A repository got a description, another one than it had, or none.
+    RepositoryUpdate,
     /// A blob was taken out of a repository.
     BlobDelete,
     /// A namespace was created.
@@ -64,6 +66,23 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The kinds of the administrative changes, which the history keeps for
+    /// [`Keep::changes`]. Every other kind is about content.
+    pub const CHANGES: [Self; 12] = [
+        Self::RepositoryUpdate,
+        Self::NamespaceCreate,
+        Self::NamespaceUpdate,
+        Self::NamespaceDelete,
+        Self::GrantSet,
+        Self::GrantDelete,
+        Self::PrincipalCreate,
+        Self::PrincipalUpdate,
+        Self::PrincipalDelete,
+        Self::TokenCreate,
+        Self::TokenDelete,
+        Self::RetentionSet,
+    ];
+
     /// The kind as the `events` table has it, such as `tag.push`.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -71,6 +90,7 @@ impl Kind {
             Self::TagDelete => "tag.delete",
             Self::ManifestDelete => "manifest.delete",
             Self::RepositoryDelete => "repository.delete",
+            Self::RepositoryUpdate => "repository.update",
             Self::BlobDelete => "blob.delete",
             Self::NamespaceCreate => "namespace.create",
             Self::NamespaceUpdate => "namespace.update",
@@ -84,6 +104,11 @@ impl Kind {
             Self::TokenDelete => "token.delete",
             Self::RetentionSet => "retention.set",
         }
+    }
+
+    /// The kinds as the `events` table has them.
+    pub fn names(kinds: &[Self]) -> Vec<&'static str> {
+        kinds.iter().map(|kind| kind.as_str()).collect()
     }
 }
 
@@ -136,10 +161,11 @@ pub async fn record_repo(
     Ok(())
 }
 
-/// Appends an event about an administrative change: one to a namespace, a
-/// grant, a principal, an access token or the retention rules of a
-/// namespace. `actor` is the name of the principal who made the change,
-/// and `detail` a JSON object that names what changed and how, such as
+/// Appends an event about an administrative change that concerns no
+/// repository: one to a namespace, a grant, a principal, an access token or
+/// the retention rules of a namespace. `actor` is the name of the principal
+/// who made the change, `kind` one of [`Kind::CHANGES`], and `detail` a JSON
+/// object that names what changed and how, such as
 /// `{"namespace": "team/", "visibility": "public"}`. Do it in the
 /// transaction that makes the change.
 pub async fn record_change(
@@ -148,6 +174,10 @@ pub async fn record_change(
     kind: Kind,
     detail: Value,
 ) -> sqlx::Result<()> {
+    debug_assert!(
+        Kind::CHANGES.contains(&kind),
+        "{kind:?} is missing from the kinds of administrative changes"
+    );
     sqlx::query!(
         "INSERT INTO events (actor, kind, detail) VALUES ($1, $2, $3)",
         actor,
@@ -164,10 +194,10 @@ pub async fn record_change(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Keep {
     /// How long it keeps an event about content: a push, or a delete of a
-    /// tag, a manifest, a blob or a repository, which names the repository.
+    /// tag, a manifest, a blob or a repository.
     pub content: Option<Duration>,
-    /// How long it keeps an administrative change, which names no
-    /// repository.
+    /// How long it keeps an administrative change: an event of one of the
+    /// kinds in [`Kind::CHANGES`].
     pub changes: Option<Duration>,
 }
 
@@ -205,6 +235,7 @@ pub async fn prune(db: &PgPool, keep: Keep) -> Result<Pruned> {
     let changes = cut(db, keep.changes).await;
     let changes = changes.context("finding the oldest administrative change to keep")?;
     let seconds = |kept: Option<Duration>| kept.map(|kept| kept.as_secs_f64());
+    let kinds = Kind::names(&Kind::CHANGES);
     let mut after = 0;
     loop {
         let batch = sqlx::query!(
@@ -214,7 +245,7 @@ pub async fn prune(db: &PgPool, keep: Keep) -> Result<Pruned> {
                        SELECT id FROM events
                        WHERE id > $1
                          AND id < GREATEST($2::bigint, $3::bigint)
-                         AND CASE WHEN repo IS NULL
+                         AND CASE WHEN kind = ANY($7)
                                   THEN id < $3 AND at < now() - make_interval(secs => $5)
                                   ELSE id < $2 AND at < now() - make_interval(secs => $4)
                              END
@@ -222,7 +253,7 @@ pub async fn prune(db: &PgPool, keep: Keep) -> Result<Pruned> {
                        LIMIT $6
                        FOR UPDATE SKIP LOCKED
                    )
-                   RETURNING id, repo IS NULL AS change
+                   RETURNING id, kind = ANY($7) AS change
                )
                SELECT count(*) FILTER (WHERE NOT change) AS "content!",
                       count(*) FILTER (WHERE change) AS "changes!",
@@ -233,7 +264,8 @@ pub async fn prune(db: &PgPool, keep: Keep) -> Result<Pruned> {
             changes,
             seconds(keep.content),
             seconds(keep.changes),
-            BATCH
+            BATCH,
+            &kinds as &[&str]
         )
         .fetch_one(db)
         .await

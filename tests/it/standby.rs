@@ -341,19 +341,20 @@ async fn answers_a_change_through_the_api_on_a_standby_with_503(db: PgPool) {
         let request = admin(client().put(url(&path)));
         assert_eq!(refusal(request, Some(body)).await, read_only(), "{path}");
     }
+    let repository = format!("repositories/{REPO}");
     for (path, body) in [
         (&namespace, json!({"visibility": "public"})),
         (&principal, json!({"disabled": true})),
+        (&repository, json!({"description": "The app."})),
     ] {
         let request = admin(client().patch(url(path)));
         assert_eq!(refusal(request, Some(body)).await, read_only(), "{path}");
     }
-    let manifests = format!("repositories/{REPO}/-/manifests");
+    let manifests = format!("{repository}/-/manifests");
     let (tag, manifest) = (
         format!("{manifests}/latest"),
         format!("{manifests}/{image}"),
     );
-    let repository = format!("repositories/{REPO}");
     for path in [&namespace, &principal, &tag, &manifest, &repository] {
         let request = admin(client().delete(url(path)));
         assert_eq!(refusal(request, None).await, read_only(), "{path}");

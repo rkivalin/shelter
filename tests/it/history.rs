@@ -47,13 +47,28 @@ async fn delete_of_repo(db: &PgPool, age: &str) -> i64 {
     .unwrap()
 }
 
-/// Appends an administrative change that happened `age` ago and returns
-/// its id.
+/// Appends an administrative change that happened `age` ago and concerns no
+/// repository, and returns its id.
 async fn change(db: &PgPool, age: &str) -> i64 {
     sqlx::query_scalar!(
         r#"INSERT INTO events (at, actor, kind, detail)
            VALUES (now() - $1::text::interval, 'admin', 'grant.set',
                    '{"namespace": "library/", "principal": "ci", "permissions": ["pull"]}')
+           RETURNING id"#,
+        age
+    )
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+/// Appends a change of the description of a repository that happened `age`
+/// ago and returns its id.
+async fn description(db: &PgPool, age: &str) -> i64 {
+    sqlx::query_scalar!(
+        r#"INSERT INTO events (at, actor, kind, repo, detail)
+           VALUES (now() - $1::text::interval, 'ci', 'repository.update', 'library/app',
+                   '{"description": "The app."}')
            RETURNING id"#,
         age
     )
@@ -102,10 +117,12 @@ fn pruned(content: u64, changes: u64) -> Pruned {
 async fn deletes_the_events_that_are_older_than_the_history_keeps_them(db: PgPool) {
     content(&db, "40 days").await;
     change(&db, "40 days").await;
+    description(&db, "40 days").await;
     content(&db, "10 days").await;
     delete_of_repo(&db, "10 days").await;
     let kept = [
         change(&db, "10 days").await,
+        description(&db, "10 days").await,
         content(&db, "1 hour").await,
         delete_of_repo(&db, "1 hour").await,
         change(&db, "1 hour").await,
@@ -114,7 +131,7 @@ async fn deletes_the_events_that_are_older_than_the_history_keeps_them(db: PgPoo
     let month = Duration::from_secs(30 * 24 * 60 * 60);
     assert_eq!(
         prune(&db, keep(Some(WEEK), Some(month))).await,
-        pruned(3, 1)
+        pruned(3, 2)
     );
     assert_eq!(ids(&db).await, kept);
     assert_eq!(

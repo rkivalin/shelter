@@ -77,8 +77,9 @@ pub struct Config {
     /// good.
     pub content_events_ttl: Option<Duration>,
     /// How long the history keeps an administrative change: one to a
-    /// namespace, a grant, a principal, an access token or the retention
-    /// rules of a namespace. Without it, for good.
+    /// namespace, a grant, a principal, an access token, the retention
+    /// rules of a namespace or the description of a repository. Without it,
+    /// for good.
     pub change_events_ttl: Option<Duration>,
     /// The PostgreSQL database.
     pub database: Database,
@@ -455,8 +456,9 @@ struct ConfigFile {
     #[serde(default)]
     content_events_ttl: Option<SpelledDuration>,
     /// How long the history keeps an administrative change: one to a
-    /// namespace, a grant, the retention rules of a namespace, a principal
-    /// or an access token. Without it, the history keeps them for good.
+    /// namespace, a grant, the retention rules of a namespace, a principal,
+    /// an access token or the description of a repository. Without it, the
+    /// history keeps them for good.
     #[serde(default)]
     change_events_ttl: Option<SpelledDuration>,
     /// The PostgreSQL database.

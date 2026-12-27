@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT repos.name, namespaces.prefix AS namespace,\n                  CASE WHEN $3 OR grants.principal_id IS NOT NULL\n                       THEN namespaces.id END AS \"namespace_id?\",\n                  namespaces.visibility, repos.last_push_at\n           FROM repos\n           JOIN namespaces ON namespaces.id = repos.namespace_id\n           LEFT JOIN grants ON grants.namespace_id = namespaces.id AND grants.principal_id = $4\n           WHERE repos.name > $1 AND strpos(repos.name, $2) > 0\n             AND ($5::bigint IS NULL OR repos.namespace_id = $5)\n             AND (namespaces.visibility = 'public' OR $3\n                  OR grants.perms && ARRAY['pull', 'push', 'admin'])\n           ORDER BY repos.name\n           LIMIT $6",
+  "query": "SELECT repos.name, repos.description, namespaces.prefix AS namespace,\n                  CASE WHEN $3 OR grants.principal_id IS NOT NULL\n                       THEN namespaces.id END AS \"namespace_id?\",\n                  namespaces.visibility, repos.last_push_at\n           FROM repos\n           JOIN namespaces ON namespaces.id = repos.namespace_id\n           LEFT JOIN grants ON grants.namespace_id = namespaces.id AND grants.principal_id = $4\n           WHERE repos.name > $1 AND strpos(repos.name, $2) > 0\n             AND ($5::bigint IS NULL OR repos.namespace_id = $5)\n             AND (namespaces.visibility = 'public' OR $3\n                  OR grants.perms && ARRAY['pull', 'push', 'admin'])\n           ORDER BY repos.name\n           LIMIT $6",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repos",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "namespace",
         "type_info": "Text",
         "origin": {
@@ -26,13 +37,13 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "namespace_id?",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "visibility",
         "type_info": "Text",
         "origin": {
@@ -43,7 +54,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "last_push_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -67,10 +78,11 @@
     "nullable": [
       false,
       false,
+      false,
       null,
       false,
       false
     ]
   },
-  "hash": "f21e61a41836268d44a3b13ef8a4693a3b8bc6799e5397c79485536eee20914b"
+  "hash": "61a90243212b345218fb7b59936de2ed166d2558db7cef2d86ab62d7e8cc0e2a"
 }

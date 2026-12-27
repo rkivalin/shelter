@@ -49,7 +49,8 @@ pub fn is_principal_name(name: &str) -> bool {
 pub enum Permission {
     /// Reading manifests, blobs and lists.
     Pull,
-    /// Pushing blobs, manifests and tags, and creating repositories.
+    /// Pushing blobs, manifests and tags, and creating and describing
+    /// repositories.
     Push,
     /// Deleting manifests, tags and blobs.
     Delete,

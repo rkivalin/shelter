@@ -121,7 +121,7 @@
       },
       "change_events_ttl": {
         "$ref": "#/$defs/duration",
-        "description": "How long the history keeps an administrative change: one to a namespace, a grant, the retention rules of a namespace, a principal or an access token. Without it, the history keeps them for good."
+        "description": "How long the history keeps an administrative change: one to a namespace, a grant, the retention rules of a namespace, a principal, an access token or the description of a repository. Without it, the history keeps them for good."
       },
       "content_events_ttl": {
         "$ref": "#/$defs/duration",

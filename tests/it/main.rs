@@ -11,6 +11,7 @@ mod common;
 mod config_check;
 mod db;
 mod deletions;
+mod descriptions;
 mod events;
 mod fallback;
 mod gc;

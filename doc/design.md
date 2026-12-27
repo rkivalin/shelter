@@ -91,7 +91,8 @@ durability.
 ```sql
 -- content
 blobs          (digest PK, size, storage_key, created_at)
-repos          (id PK, name UNIQUE, namespace_id, created_at, last_push_at)
+repos          (id PK, name UNIQUE, namespace_id, description, created_at,
+                last_push_at)
 repo_blobs     (repo_id, digest REFERENCES blobs, linked_at, orphaned_at NULL,
                 PRIMARY KEY (repo_id, digest))
 manifests      (repo_id, digest, media_type, artifact_type NULL,
@@ -185,6 +186,11 @@ Notes:
   the database's locale is. Listing tags costs the same whether a repo has
   10 tags or 50 000, and so does the UI's list of them by push time, which
   an index on `(repo_id, pushed_at, name)` keeps in order.
+- **A repository has a description**, a plain text that whoever may push to
+  it sets (§9) and that is never read from an image. The empty text is none.
+  It goes with the row of the repository, whether a request deletes that or
+  GC removes it, and a delete that has to leave the row takes it too (§9). So
+  a push to a repository that was deleted starts without one.
 - **Digests are text** with their algorithm prefix. `sha256` and `sha512` are
   accepted, in lower-case hex only, and check constraints keep any other
   spelling out. Digests and storage keys use the `C` collation as names do:
@@ -209,9 +215,12 @@ Notes:
   An administrative change is named after what it changed, as in
   `namespace.create`, `grant.set`, `retention.set`, `principal.update` or
   `token.delete`, and `detail` says which one and how. A token itself is
-  never part of an event. An index on `(repo, id)` lists the events of a
-  repository. The history is kept for good, unless the config file says for
-  how long (§8.4).
+  never part of an event. A new description of a repository is such a change
+  too, `repository.update`, and the only one that names a repository as the
+  events about content do. Its `detail` is the new text,
+  `{"description": "…"}`, empty when the description was removed. An index
+  on `(repo, id)` lists the events of a repository. The history is kept for
+  good, unless the config file says for how long (§8.4).
 
 ## 4. Distribution API
 
@@ -675,16 +684,16 @@ meanwhile waits for the change, and the change for it, so
 `repos.namespace_id` always names the longest match.
 
 Permissions are a set: `pull`, `push` (includes `pull`, and creating repos
-and tags), `delete` (repositories, manifests, tags, blobs) and `admin`
-(everything, plus editing the namespace's grants, visibility and retention).
-Global admins are a principal flag. A grant holds the fewest permissions
-that give what it allows: `push` alone for a grant to pull and push, `admin`
-alone for one with `admin`. The API takes any set, keeps the fewest that
-give it, and answers and records them in `grant.set` that way. The UI shows
-every permission that a grant allows, in the history too, so grants that
-allow the same read the same. Only the grants of a repository's own
-namespace count for it: one on `team/` says nothing about `team/sub/app`
-once `team/sub/` is a namespace.
+and tags, and describing repos), `delete` (repositories, manifests, tags,
+blobs) and `admin` (everything, plus editing the namespace's grants,
+visibility and retention). Global admins are a principal flag. A grant holds
+the fewest permissions that give what it allows: `push` alone for a grant to
+pull and push, `admin` alone for one with `admin`. The API takes any set,
+keeps the fewest that give it, and answers and records them in `grant.set`
+that way. The UI shows every permission that a grant allows, in the history
+too, so grants that allow the same read the same. Only the grants of a
+repository's own namespace count for it: one on `team/` says nothing about
+`team/sub/app` once `team/sub/` is a namespace.
 
 `public` visibility grants `pull` to everyone, anonymous included.
 
@@ -970,16 +979,16 @@ Races, and why they're safe:
   The delete takes the manifests in batches, then ends the uploads that no
   request has, then removes the links and the row (§9). A manifest that
   comes before the last batch goes with the rest, and one that comes after
-  it stays, with the row and the blobs that it uses. A push that uploaded
-  its blobs before that last step and sends its manifest after it creates
-  the repository anew and misses the blobs: it fails with
-  `MANIFEST_BLOB_UNKNOWN`, as one slower than `gc_grace` does, and the client
-  pushes again. So does an upload fail that was ended between two of its
-  requests, or in a push in one request between opening the session and
-  claiming it: with `BLOB_UPLOAD_UNKNOWN`, or with `409` while the delete
-  still has the claim (§5.5). One that a request is working on stays and
-  keeps the row: the repository is empty then, until the upload ends and GC
-  removes what is left.
+  it stays, with the row and the blobs that it uses, but without the
+  description of the repository. A push that uploaded its blobs before that
+  last step and sends its manifest after it creates the repository anew and
+  misses the blobs: it fails with `MANIFEST_BLOB_UNKNOWN`, as one slower than
+  `gc_grace` does, and the client pushes again. So does an upload fail that
+  was ended between two of its requests, or in a push in one request between
+  opening the session and claiming it: with `BLOB_UPLOAD_UNKNOWN`, or with
+  `409` while the delete still has the claim (§5.5). One that a request is
+  working on stays and keeps the row: the repository is empty then, until the
+  upload ends and GC removes what is left.
 - **Push while a step of that delete runs.** A batch and the last step lock
   the `repos` row before any other row of the repository, as a manifest `PUT`
   does, so they take turns and neither holds what the other waits for. The
@@ -1030,11 +1039,13 @@ orphans, and its scrub queues them.
 
 The history (§3) is kept for good, unless the config file limits it.
 `content_events_ttl` is how long it keeps an event about content: a push,
-or a delete of a tag, a manifest, a blob or a repository, which names the
-repository, retention's deletions included. `change_events_ttl` is how long
-it keeps an administrative change, which names none, so that changes to
-access can stay on record for longer than the churn of pushes. Both are
-durations as `gc_grace` is, and without one the events of its kind stay.
+or a delete of a tag, a manifest, a blob or a repository, retention's
+deletions included. `change_events_ttl` is how long it keeps an
+administrative change, so that changes to access can stay on record for
+longer than the churn of pushes. The kind of an event decides which of the
+two it is, and not whether it names a repository: a new description of one
+is an administrative change (§3). Both are durations as `gc_grace` is, and
+without one the events of its kind stay.
 
 Every instance with either setting prunes the history once an hour, in
 batches of 10 000 events, each in a transaction of its own that locks its
@@ -1439,7 +1450,7 @@ The API speaks JSON and names what it manages by id:
 | `principals/{id}/grants`               | list the grants of a principal, by the prefixes of their namespaces |
 | `principals/{id}/tokens`, `…/tokens/{token}` | list, create and delete tokens |
 | `repositories`                         | list the repositories that the caller may pull, by name, with `search` for a part of the name and `namespace` for the id of the namespace that they belong to |
-| `repositories/{name}`, `…/-/tags`      | read a repository and delete it with all that it has, and list its tags newest first or by name (`sort=name`) |
+| `repositories/{name}`, `…/-/tags`      | read a repository, set its description and delete it with all that it has, and list its tags newest first or by name (`sort=name`) |
 | `…/-/manifests/{reference}`, `…/-/manifests/{reference}/config` | read a manifest by tag or digest and the config of an image, and delete a tag or a manifest |
 | `events`                               | list the history that the caller may see, the most recent first, of one `repository`, of those with `search` for a part of their names, or of one `type`: `pushes`, `deletions`, `retention` or `changes` |
 | `ui`                                   | read the banner of the configuration, `{"banner": "…"}` or `{"banner": null}`, which takes no credentials |
@@ -1476,6 +1487,14 @@ The API speaks JSON and names what it manages by id:
   namespace is for such a caller only. It has those that belong to the
   namespace itself (§7.2), not those of the namespaces inside it, and any
   other caller gets the `404` of a namespace that doesn't exist.
+- `PATCH` on `repositories/{name}` with `{"description": "…"}` is for who may
+  push in the namespace, and answers with the repository as `GET` does. A
+  description is plain text of at most 2000 characters. The API makes every
+  line break a `\n`, removes the white space at both ends, and refuses a
+  control character other than a line break or a tab. The empty text removes
+  the description. The last write wins, and one that changes nothing records
+  nothing. A description doesn't create a repository: one that the registry
+  doesn't have gets `404`.
 - `DELETE` on `repositories/{name}` and on `…/-/manifests/{reference}` is for
   who may delete in the namespace. That is enough without `pull`, as it is
   for the registry API, so such a caller learns here which repositories
@@ -1509,15 +1528,16 @@ The API speaks JSON and names what it manages by id:
   all of it goes. Then the upload sessions end that no request has, whatever
   their age, as the janitor ends stale ones (§5.5). In one last transaction
   go the links to the blobs that no manifest uses, and the row if the
-  repository has nothing left (§8.2, which has the races with a push). It
-  takes its turn as the batches do. A session that the store didn't end
-  keeps the row too, and the janitor and GC remove both later. That is
-  logged, and is no error: what the repository held is gone.
+  repository has nothing left (§8.2, which has the races with a push), or
+  else its description, which `repository.delete` tells of alone. It takes its
+  turn as the batches do. A session that the store didn't end keeps the row
+  too, and the janitor and GC remove both later. That is logged, and is no
+  error: what the repository held is gone.
 - The last transaction of that delete appends `repository.delete` (§3), with
   the counts of the answer, if the request deleted a tag or a manifest or
-  removed the row. So the event says that the delete reached its end, also
-  where an upload keeps the row, and the history has none for a request
-  that failed before.
+  removed the row or the description. So the event says that the delete
+  reached its end, also where an upload keeps the row, and the history has
+  none for a request that failed before.
 - The delete of a repository runs to its end when its client goes away, as
   a request to the registry API does (§5.3), so a proxy that gives up on a
   long one doesn't stop it. One that fails half-way, or that a restart cuts
@@ -1537,11 +1557,12 @@ The API speaks JSON and names what it manages by id:
   looked through.
 - `search` is a text that a name of a repository has in it, in upper or
   lower case, and one that no name can have finds nothing. The events
-  that have no repository, the administrative ones, are in no search.
+  that have no repository, which are the administrative ones but for a new
+  description, are in no search.
 - The names in an event decide who sees it, as the registry has them now:
   an event of the past goes to whoever may see what has its names today.
-  An administrative event has, next to the prefix and the name in its
-  `detail`, the ids of the namespace and of the principal that have them
+  An event that has no repository has, next to the prefix and the name in
+  its `detail`, the ids of the namespace and of the principal that have them
   now, if there are any.
 - The size of a manifest is that of the blobs it uses, and for an index
   that of the blobs of the manifests it lists as well, each blob counted

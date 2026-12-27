@@ -183,7 +183,7 @@ A grant gives a principal permissions in a namespace:
 | Permission | What it allows                                                    |
 | ---------- | ----------------------------------------------------------------- |
 | `pull`     | reading manifests, blobs and the lists of tags and referrers      |
-| `push`     | `pull`, pushing blobs, manifests and tags, and creating repositories |
+| `push`     | `pull`, pushing blobs, manifests and tags, and creating and describing repositories |
 | `delete`   | deleting repositories, manifests, tags and blobs                  |
 | `admin`    | everything, and setting the visibility, the grants and the retention rules of the namespace |
 

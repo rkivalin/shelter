@@ -122,8 +122,8 @@ pub async fn delete_with_kept(
 /// its `detail`. The last transaction appends the event of the repository,
 /// with what was deleted in its `detail`, as in `{"tags": 2, "manifests": 6}`,
 /// so the history tells a delete that reached its end from one that didn't.
-/// A delete that found nothing left to delete, not even the repository,
-/// appends none.
+/// A delete that found nothing left to delete, not even the repository or
+/// its description, appends none.
 ///
 /// It goes in batches of [`BATCH`] manifests, each in a transaction of its
 /// own. After a failure, what the batches before it deleted is gone, and
@@ -134,7 +134,7 @@ pub async fn delete_with_kept(
 /// uses in the end is gone from the repository, however lately it was
 /// uploaded. The repository stays with what comes later, and for as long as
 /// it has an upload session: one that a request is working on, or one that
-/// the store couldn't end.
+/// the store couldn't end. It has no description then.
 pub async fn delete_repo(
     db: &PgPool,
     store: &Store,
@@ -176,7 +176,15 @@ pub async fn delete_repo(
     take_turn(&mut tx, repo).await?;
     let cleared = gc::clear_repo(&mut tx, repo_id).await;
     let cleared = cleared.context("removing a repository whose manifests were deleted")?;
-    if cleared || removed != Removed::default() {
+    let undescribed = sqlx::query!(
+        "UPDATE repos SET description = '' WHERE id = $1 AND description <> ''",
+        repo_id
+    )
+    .execute(&mut *tx)
+    .await
+    .context("removing the description of a deleted repository")?
+    .rows_affected();
+    if cleared || undescribed > 0 || removed != Removed::default() {
         let detail = json!({"tags": removed.tags, "manifests": removed.manifests});
         let kind = Kind::RepositoryDelete;
         let recorded = events::record_repo(&mut *tx, actor, kind, repo, detail).await;

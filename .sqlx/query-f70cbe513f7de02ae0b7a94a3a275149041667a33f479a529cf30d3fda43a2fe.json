@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE repos SET description = 'The app.'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "f70cbe513f7de02ae0b7a94a3a275149041667a33f479a529cf30d3fda43a2fe"
+}

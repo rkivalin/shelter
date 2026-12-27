@@ -139,6 +139,25 @@ async fn ends(db: &PgPool, repo: &str) -> Vec<Value> {
     ends.map(|(.., detail)| detail).collect()
 }
 
+/// Gives repository `repo` a description.
+async fn describe(db: &PgPool, repo: &str) {
+    sqlx::query!(
+        "UPDATE repos SET description = 'The app.' WHERE name = $1",
+        repo
+    )
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+/// The description of repository `repo`, which the registry has to have.
+async fn description(db: &PgPool, repo: &str) -> String {
+    sqlx::query_scalar!("SELECT description FROM repos WHERE name = $1", repo)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
 /// Whether the store still takes parts for a multipart upload.
 async fn takes_parts((key, id): &(Key, String)) -> bool {
     let part = Bytes::from_static(b"more");
@@ -832,6 +851,73 @@ async fn ends_the_uploads_to_a_repository_that_no_request_has(db: PgPool) {
     assert_eq!(uploads(&db).await, [elsewhere]);
     assert!(!takes_parts(&kept).await);
     sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn takes_the_description_of_a_repository_that_an_upload_keeps(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let (tagged, empty) = (REPO, "library/empty");
+    push(&server, tagged, "v1", &manifest(1)).await;
+    let mut claims = Vec::new();
+    for repo in [tagged, empty] {
+        let id = upload(&server, repo, 1000).await;
+        let name = RepoName::parse(repo).unwrap();
+        claims.push(Claim::take(&db, &name, id, DAY, DAY).await.unwrap());
+        describe(&db, repo).await;
+    }
+
+    for (repo, count) in [(tagged, 1), (empty, 0)] {
+        let answer = send(whole(&server, repo)).await;
+        assert_eq!(answer, deleted(count, count), "{repo}");
+        assert_eq!(description(&db, repo).await, "", "{repo}");
+        let recorded = [json!({"tags": count, "manifests": count})];
+        assert_eq!(ends(&db, repo).await, recorded, "{repo}");
+
+        assert_eq!(send(whole(&server, repo)).await, deleted(0, 0), "{repo}");
+        assert!(id_of(&db, repo).await.is_some(), "{repo}");
+        assert_eq!(ends(&db, repo).await, recorded, "{repo}");
+        push(&server, repo, "v2", &manifest(2)).await;
+        assert_eq!(description(&db, repo).await, "", "{repo}");
+    }
+    let updates = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "count!" FROM events WHERE kind = 'repository.update'"#
+    );
+    assert_eq!(updates.fetch_one(&db).await.unwrap(), 0);
+    for claim in claims {
+        claim.release(&db).await;
+    }
+    sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn takes_the_description_of_a_repository_that_a_push_keeps(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    push(&server, REPO, "v1", &manifest(1)).await;
+    describe(&db, REPO).await;
+    let repo_id = id_of(&db, REPO).await;
+
+    // The turn goes from the batch to `between` and then to the last step.
+    let mut before = db.begin().await.unwrap();
+    take_turn(&mut before).await;
+    let mut between = db.begin().await.unwrap();
+    let push_between = async {
+        held_up(&db).await;
+        let free = async {
+            all_held_up(&db, 2).await;
+            before.commit().await.unwrap();
+        };
+        tokio::join!(take_turn(&mut between), free);
+        assert_eq!(tags(&db, REPO).await, [""; 0]);
+        push(&server, REPO, "v2", &manifest(2)).await;
+        assert_eq!(description(&db, REPO).await, "The app.");
+        between.commit().await.unwrap();
+    };
+    let (answer, ()) = tokio::join!(send(whole(&server, REPO)), push_between);
+    assert_eq!(answer, deleted(1, 1));
+    assert_eq!(id_of(&db, REPO).await, repo_id);
+    assert_eq!(tags(&db, REPO).await, ["v2"]);
+    assert_eq!(description(&db, REPO).await, "");
+    assert_eq!(ends(&db, REPO).await, [json!({"tags": 1, "manifests": 1})]);
 }
 
 #[sqlx::test(migrations = false)]

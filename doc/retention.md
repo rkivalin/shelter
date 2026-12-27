@@ -124,4 +124,5 @@ kind:
 - [`content_events_ttl`](configuration.md#content_events_ttl) for pushes and
   deletes;
 - [`change_events_ttl`](configuration.md#change_events_ttl) for changes to
-  namespaces, grants, retention rules, principals and access tokens.
+  namespaces, grants, retention rules, principals, access tokens and the
+  descriptions of repositories.

@@ -15,7 +15,8 @@
 //! `/-/`, which no name has: `…/-/tags`, `…/-/manifests/<reference>` and
 //! `…/-/manifests/<reference>/config`. A repository and a manifest are also
 //! deleted at their paths, by a principal with the permission to delete in
-//! the namespace, whether or not it may pull there.
+//! the namespace, whether or not it may pull there. A principal with the
+//! permission to push there gives the repository its description.
 //!
 //! A list comes in pages: see [`super::page`].
 
@@ -32,16 +33,19 @@ use chrono::{DateTime, Utc};
 use futures_util::TryStreamExt;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use serde_json::value::RawValue;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use tokio::task::spawn_blocking;
 use tracing::Instrument;
 
+use super::input::Input;
 use super::namespaces::require_known;
 use super::page::{Params, cut, name_part};
 use super::{Caller, Error, Viewer, id, wrong_method};
-use crate::access::{self, Permission, Permissions};
+use crate::access::{self, Permission, Permissions, Principal};
 use crate::api;
+use crate::events::{self, Kind};
 use crate::name::{Digest, Reference, RepoName, Tag};
 use crate::removal::{self, Removed};
 use crate::server::AppState;
@@ -58,6 +62,9 @@ const MAX_READ: i64 = 256 * 1024;
 /// The largest config that is shown.
 const MAX_CONFIG: i64 = 1024 * 1024;
 
+/// The most characters the description of a repository has.
+const MAX_DESCRIPTION_LEN: usize = 2000;
+
 fn unknown() -> Error {
     Error::not_found("no such repository")
 }
@@ -70,6 +77,7 @@ fn unknown_manifest() -> Error {
 #[derive(Serialize)]
 pub struct Listed {
     name: String,
+    description: String,
     namespace: String,
     namespace_id: Option<i64>,
     visibility: String,
@@ -119,7 +127,7 @@ pub async fn list(
     };
     let mut repositories = sqlx::query_as!(
         Listed,
-        r#"SELECT repos.name, namespaces.prefix AS namespace,
+        r#"SELECT repos.name, repos.description, namespaces.prefix AS namespace,
                   CASE WHEN $3 OR grants.principal_id IS NOT NULL
                        THEN namespaces.id END AS "namespace_id?",
                   namespaces.visibility, repos.last_push_at
@@ -154,9 +162,15 @@ pub async fn read(
     RawQuery(query): RawQuery,
 ) -> Result<Response, Error> {
     let (name, target) = Target::parse(&path, state.max_name_len)?;
-    let repo = find(state.db.pool(), &viewer, &name).await?;
+    let mut db = state.db.pool().acquire().await?;
+    let repo = find(&mut db, viewer.principal(), &name).await?;
+    drop(db);
     match target {
-        Target::Repository => Ok(Json(repository(&state, &name, repo).await?).into_response()),
+        Target::Repository => {
+            let registry = state.signer.service();
+            let repo = repository(state.db.pool(), registry, &name, repo).await?;
+            Ok(Json(repo).into_response())
+        }
         Target::Tags => {
             Ok(Json(tags(state.db.pool(), &repo, query.as_deref()).await?).into_response())
         }
@@ -165,6 +179,83 @@ pub async fn read(
         }
         Target::Config(reference) => config(&state, &repo, &reference).await,
     }
+}
+
+/// The body of a request that changes a repository.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Update {
+    description: String,
+}
+
+/// `PATCH /api/v1/repositories/{name}` sets the description of a repository,
+/// and the empty text takes it away: see [`description`]. It answers with
+/// the repository as [`read`] does.
+///
+/// The caller needs the permission to push in the namespace. Without it, a
+/// caller that may pull from the repository gets `403`, and any other the
+/// `404` of a repository that doesn't exist.
+pub async fn update(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(path): Path<String>,
+    input: Result<Input<Update>, Error>,
+) -> Result<Json<Repository>, Error> {
+    let (name, target) = Target::parse(&path, state.max_name_len)?;
+    if target != Target::Repository {
+        return Err(target.wrong_method());
+    }
+    let Input(input) = input?;
+    let description = description(&input.description)?;
+    require(state.db.pool(), &caller, &name, Permission::Push).await?;
+
+    let mut tx = state.db.pool().begin().await?;
+    let former = sqlx::query!(
+        "SELECT id, description FROM repos WHERE name = $1 FOR NO KEY UPDATE",
+        name.as_str()
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    let former = former.ok_or_else(unknown)?;
+    if former.description != description {
+        sqlx::query!(
+            "UPDATE repos SET description = $2 WHERE id = $1",
+            former.id,
+            description
+        )
+        .execute(&mut *tx)
+        .await?;
+        let (actor, kind) = (Some(caller.name.as_str()), Kind::RepositoryUpdate);
+        let detail = json!({"description": description});
+        events::record_repo(&mut *tx, actor, kind, &name, detail).await?;
+    }
+    let repo = find(&mut tx, Some(&caller), &name).await?;
+    let repo = repository(&mut *tx, state.signer.service(), &name, repo).await?;
+    tx.commit().await?;
+    Ok(Json(repo))
+}
+
+/// The description that `text` gives a repository: plain text of at most
+/// [`MAX_DESCRIPTION_LEN`] characters, with `\n` for every line break and no
+/// white space at its ends. A text that is longer is refused, and so is one
+/// with a control character other than a line break or a tab.
+fn description(text: &str) -> Result<String, Error> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    if text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err(Error::invalid(
+            "the description has a control character other than a line break or a tab",
+        ));
+    }
+    let text = text.trim();
+    if text.chars().count() > MAX_DESCRIPTION_LEN {
+        return Err(Error::invalid(format!(
+            "the description has more than {MAX_DESCRIPTION_LEN} characters"
+        )));
+    }
+    Ok(text.to_owned())
 }
 
 /// What a delete took out of a repository, as a response has it.
@@ -194,7 +285,7 @@ pub async fn delete(
     let (name, target) = Target::parse(&path, state.max_name_len)?;
     let removed = match target {
         Target::Repository => {
-            require_delete(state.db.pool(), &caller, &name).await?;
+            require(state.db.pool(), &caller, &name, Permission::Delete).await?;
             let delete = async move {
                 let actor = Some(caller.name.as_str());
                 removal::delete_repo(state.db.pool(), &state.store, actor, &name).await
@@ -203,12 +294,10 @@ pub async fn delete(
             removed.ok_or_else(unknown)?
         }
         Target::Manifest(reference) => {
-            require_delete(state.db.pool(), &caller, &name).await?;
+            require(state.db.pool(), &caller, &name, Permission::Delete).await?;
             delete_reference(state.db.pool(), &caller, &name, &reference).await?
         }
-        Target::Tags | Target::Config(_) => {
-            return Err(wrong_method().with_header(ALLOW, HeaderValue::from_static("GET,HEAD")));
-        }
+        Target::Tags | Target::Config(_) => return Err(target.wrong_method()),
     };
     Ok(Json(Deleted {
         tags: removed.tags,
@@ -217,11 +306,16 @@ pub async fn delete(
 }
 
 /// Refuses the request unless the registry has repository `name` and
-/// `caller` may delete in its namespace.
-async fn require_delete(db: &PgPool, caller: &Caller, name: &RepoName) -> Result<(), Error> {
+/// `caller` has `permission` in its namespace.
+async fn require(
+    db: &PgPool,
+    caller: &Caller,
+    name: &RepoName,
+    permission: Permission,
+) -> Result<(), Error> {
     let permissions = access::permissions(db, Some(caller), name).await?;
-    let may_delete = permissions.has(Permission::Delete);
-    if !may_delete && !permissions.has(Permission::Pull) {
+    let allowed = permissions.has(permission);
+    if !allowed && !permissions.has(Permission::Pull) {
         return Err(unknown());
     }
     let exists = sqlx::query_scalar!(
@@ -233,10 +327,11 @@ async fn require_delete(db: &PgPool, caller: &Caller, name: &RepoName) -> Result
     if !exists {
         return Err(unknown());
     }
-    if !may_delete {
-        return Err(Error::forbidden(
-            "only a principal with the permission to delete in the namespace may do this",
-        ));
+    if !allowed {
+        return Err(Error::forbidden(format!(
+            "only a principal with the permission to {} in the namespace may do this",
+            permission.as_str()
+        )));
     }
     Ok(())
 }
@@ -307,11 +402,23 @@ impl Target {
         };
         Ok((name, target))
     }
+
+    /// The answer to a request with a method that the path of the target
+    /// doesn't take, though another path under `/api/v1/repositories/` does.
+    fn wrong_method(&self) -> Error {
+        let allow = match self {
+            Self::Repository => "GET,HEAD,PATCH,DELETE",
+            Self::Manifest(_) => "GET,HEAD,DELETE",
+            Self::Tags | Self::Config(_) => "GET,HEAD",
+        };
+        wrong_method().with_header(ALLOW, HeaderValue::from_static(allow))
+    }
 }
 
 /// A repository that the viewer may pull from.
 struct Found {
     id: i64,
+    description: String,
     namespace: String,
     namespace_id: Option<i64>,
     visibility: String,
@@ -320,15 +427,19 @@ struct Found {
     permissions: Permissions,
 }
 
-/// Repository `name`, unless the registry hasn't got it or the viewer may
-/// not pull from it.
-async fn find(db: &PgPool, viewer: &Viewer, name: &RepoName) -> Result<Found, Error> {
-    let permissions = access::permissions(db, viewer.principal(), name).await?;
+/// Repository `name` for `viewer`, or for a client without credentials,
+/// unless the registry hasn't got it or the viewer may not pull from it.
+async fn find(
+    db: &mut PgConnection,
+    viewer: Option<&Principal>,
+    name: &RepoName,
+) -> Result<Found, Error> {
+    let permissions = access::permissions(&mut *db, viewer, name).await?;
     if !permissions.has(Permission::Pull) {
         return Err(unknown());
     }
     let found = sqlx::query!(
-        r#"SELECT repos.id, namespaces.prefix,
+        r#"SELECT repos.id, repos.description, namespaces.prefix,
                   CASE WHEN $2 OR grants.principal_id IS NOT NULL
                        THEN namespaces.id END AS "namespace_id?",
                   namespaces.visibility, repos.created_at, repos.last_push_at
@@ -337,14 +448,15 @@ async fn find(db: &PgPool, viewer: &Viewer, name: &RepoName) -> Result<Found, Er
            LEFT JOIN grants ON grants.namespace_id = namespaces.id AND grants.principal_id = $3
            WHERE repos.name = $1"#,
         name.as_str(),
-        viewer.admin(),
-        viewer.id()
+        viewer.is_some_and(|viewer| viewer.admin),
+        viewer.map(|viewer| viewer.id)
     )
     .fetch_optional(db)
     .await?;
     let found = found.ok_or_else(unknown)?;
     Ok(Found {
         id: found.id,
+        description: found.description,
         namespace: found.prefix,
         namespace_id: found.namespace_id,
         visibility: found.visibility,
@@ -358,6 +470,7 @@ async fn find(db: &PgPool, viewer: &Viewer, name: &RepoName) -> Result<Found, Er
 #[derive(Serialize)]
 pub struct Repository {
     name: String,
+    description: String,
     registry: String,
     namespace: String,
     namespace_id: Option<i64>,
@@ -368,18 +481,24 @@ pub struct Repository {
     permissions: Vec<&'static str>,
 }
 
-/// A repository with the host that clients pull from it at, how many
-/// tags it has and what the viewer may do in it.
-async fn repository(state: &AppState, name: &RepoName, repo: Found) -> Result<Repository, Error> {
+/// A repository with `registry`, the host that clients pull from it at, how
+/// many tags it has and what the viewer may do in it.
+async fn repository(
+    db: impl PgExecutor<'_>,
+    registry: &str,
+    name: &RepoName,
+    repo: Found,
+) -> Result<Repository, Error> {
     let tags = sqlx::query_scalar!(
         r#"SELECT count(*) AS "count!" FROM tags WHERE repo_id = $1"#,
         repo.id
     )
-    .fetch_one(state.db.pool())
+    .fetch_one(db)
     .await?;
     Ok(Repository {
         name: name.as_str().to_owned(),
-        registry: state.signer.service().to_owned(),
+        description: repo.description,
+        registry: registry.to_owned(),
         namespace: repo.namespace,
         namespace_id: repo.namespace_id,
         visibility: repo.visibility,
@@ -896,8 +1015,6 @@ async fn config(state: &AppState, repo: &Found, reference: &Reference) -> Result
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     const DIGEST: &str = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";

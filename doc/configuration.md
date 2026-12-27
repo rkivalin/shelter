@@ -141,9 +141,10 @@ the history keeps them for good ([The history](retention.md#the-history)).
 ### `change_events_ttl`
 
 How long the history keeps an administrative change: one to a namespace, a
-grant, the retention rules of a namespace, a principal or an access token.
-Without it, the history keeps them for good. Set it longer than
-`content_events_ttl` to keep a record of who changed access, for audits.
+grant, the retention rules of a namespace, a principal, an access token or
+the description of a repository. Without it, the history keeps them for
+good. Set it longer than `content_events_ttl` to keep a record of who
+changed access, for audits.
 
 ## `[database]`
 

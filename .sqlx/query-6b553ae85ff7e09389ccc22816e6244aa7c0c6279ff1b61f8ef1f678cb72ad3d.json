@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO events (at, actor, kind, repo, detail)\n           VALUES (now() - $1::text::interval, 'ci', 'repository.update', 'library/app',\n                   '{\"description\": \"The app.\"}')\n           RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6b553ae85ff7e09389ccc22816e6244aa7c0c6279ff1b61f8ef1f678cb72ad3d"
+}
