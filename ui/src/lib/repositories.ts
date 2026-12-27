@@ -28,3 +28,20 @@ export function afterDeleting(tags: number): string {
 	const named = tags === 1 ? 'tag' : `${tags} tags`;
 	return `Its ${named} and all of its manifests go, also those that no tag names. This can't be undone.`;
 }
+
+/** The most characters that the API takes for the description of a repository. */
+export const MAX_DESCRIPTION = 2000;
+
+const SPACE = /^\p{White_Space}$/u;
+
+/**
+ * How many characters the API counts in the description `text`, from a text
+ * area, where every line break is a `\n`: code points, without the white space
+ * at both ends, which the API takes away.
+ */
+export function descriptionLength(text: string): number {
+	const characters = [...text];
+	const written = (character: string) => !SPACE.test(character);
+	const first = characters.findIndex(written);
+	return first === -1 ? 0 : characters.findLastIndex(written) + 1 - first;
+}

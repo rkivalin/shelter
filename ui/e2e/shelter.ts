@@ -123,6 +123,11 @@ export class Shelter {
 		await this.#api('PUT', `namespaces/${namespace.id}/retention`, rules);
 	}
 
+	/** Gives `repository`, which something was pushed to, its description. */
+	async describe(repository: string, description: string): Promise<void> {
+		await this.#api('PATCH', `repositories/${repository}`, { description });
+	}
+
 	/**
 	 * Pushes an image of one layer to `repository`, with a tag or without one,
 	 * and gives the digest of its manifest. Each without a tag is another image.

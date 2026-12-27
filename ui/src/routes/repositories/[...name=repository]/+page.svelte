@@ -6,11 +6,14 @@
 	import Command from '#lib/components/Command.svelte';
 	import Copy from '#lib/components/Copy.svelte';
 	import Crumbs from '#lib/components/Crumbs.svelte';
+	import DescriptionDialog from '#lib/components/DescriptionDialog.svelte';
 	import ExactTimes from '#lib/components/ExactTimes.svelte';
 	import More from '#lib/components/More.svelte';
 	import Name from '#lib/components/Name.svelte';
+	import Text from '#lib/components/Text.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import { crumbsOf } from '#lib/crumbs.js';
+	import { dialogs } from '#lib/dialogs.svelte.js';
 	import {
 		counted,
 		formatSize,
@@ -25,7 +28,7 @@
 	import { afterDeleting } from '#lib/repositories.js';
 	import { REPOSITORIES } from '#lib/sections.js';
 	import { titleOf } from '#lib/title.js';
-	import type { Deleted, Tag, Tags } from '#lib/types.js';
+	import type { Deleted, Repository, Tag, Tags } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -50,6 +53,27 @@
 	function add(page: Tags) {
 		tags = [...tags, ...page.tags];
 		next = page.next;
+	}
+
+	function describe(button: HTMLButtonElement) {
+		dialogs.open(DescriptionDialog, { repository, onstored }, button);
+	}
+
+	async function onstored(stored: Repository) {
+		await dropAhead();
+		// The page of another repository may have come under the dialog.
+		if (stored.name === repository.name) {
+			repository = stored;
+		}
+	}
+
+	/**
+	 * Drops the page that SvelteKit loaded ahead for a link, which has what was
+	 * there before a change. This page loads nothing again, as that would take
+	 * away the rows of the later pages.
+	 */
+	function dropAhead(): Promise<void> {
+		return invalidate(() => false);
 	}
 
 	function askDeleteAll(button: HTMLButtonElement) {
@@ -84,9 +108,7 @@
 			danger: true,
 			async run() {
 				await api(fetch, manifest, { method: 'DELETE' });
-				// Loads nothing again, as that would take away the rows of the later
-				// pages, but drops the page that SvelteKit loaded ahead for a link.
-				await invalidate(() => false);
+				await dropAhead();
 				tags = tags.filter((each) => each.name !== name);
 				repository = { ...repository, tags: repository.tags - 1 };
 				return { said: ['Deleted the tag ', tag] };
@@ -107,6 +129,11 @@
 	</span>
 	{#if data.viewer}
 		<div class="beside">
+			{#if pushing}
+				<button type="button" class="button" onclick={(event) => describe(event.currentTarget)}>
+					{repository.description === '' ? 'Add a description' : 'Edit description'}
+				</button>
+			{/if}
 			<a class="button" href={activityPath({ type: '', search: repository.name })}>
 				Activity of the repository
 			</a>
@@ -122,6 +149,9 @@
 		</div>
 	{/if}
 </div>
+{#if repository.description !== ''}
+	<p class="description"><bdi><Text text={repository.description} /></bdi></p>
+{/if}
 <p class="facts-line">
 	<span>{counted(repository.tags, 'tag', 'tags')}</span>
 	<span>last push <Time at={repository.last_push_at} /></span>
@@ -257,6 +287,14 @@
 	.beside .button {
 		padding: 0.2rem 0.7rem;
 		font-size: 0.93rem;
+	}
+
+	/* Marks stacked on a letter draw over nothing around the text, and the focus ring of a link shows whole. */
+	.description {
+		clip-path: inset(-4px);
+		max-width: 48rem;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 	}
 
 	.head {

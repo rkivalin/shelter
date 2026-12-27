@@ -1138,10 +1138,14 @@ Pages:
 - **Repositories:** the repositories the viewer can pull, with search, and
   with the namespace, the visibility and the last push of each. A
   repository page has a button that leads to the activity of the repository
-  for a viewer who is signed in, and one that deletes the repository for a
-  viewer who may delete in the namespace, which leads to the page of the
-  namespace. It says how many tags the repository has, when the last push
-  was and what the viewer may do there. It lists the tags, newest first or
+  for a viewer who is signed in, one that edits the description for a viewer
+  who may push in the namespace, and one that deletes the repository for a
+  viewer who may delete there, which leads to the page of the namespace.
+  Under the title is the description, if the repository has one, to whoever
+  sees the page. It is text as that of the banner is, with its line breaks
+  and its URLs as links, and shows its tabs and spaces too. The page says how
+  many tags the repository has, when the last push was and what the viewer
+  may do there. It lists the tags, newest first or
   by name, with their kind (image, index, chart, other artifact), platforms
   and referrers (signatures, SBOMs), digest, size, last push, which a button
   switches from the age to the time to the second, and a pull command to
@@ -1339,6 +1343,23 @@ was entered stays, and Escape or a click outside asks before it is lost.
 While nothing is entered, Enter in a field doesn't submit the form, though
 its button does: an empty prefix is a valid one, and a second Enter on the
 button that opened the form would create the root namespace.
+
+The description of a repository is edited in such a dialog too, from the text
+that the page has: a save overwrites what someone else saved meanwhile. The
+dialog counts the characters as the API does, code points without the white
+space at both ends, and says when they are too many, but the API alone
+refuses a text. Whatever it refuses shows at the top. The dialog also says
+that the activity keeps earlier texts, as the event of each has it (§3) and
+whoever may pull from the repository reads it there. The page shows the text
+of the answer, and the status line says that the description was saved, or
+removed where that text is empty. Enter starts a new line in the text, but
+the Enter that opened the dialog does not, however long it is held.
+
+Whoever may push to a repository writes its description, so the text is
+isolated wherever it shows: a character in it that turns the direction of
+writing reorders nothing around it. A URL that is a link is isolated in it
+in the same way and ends at such a character, so that it reads as the
+address that it leads to.
 
 A new access token shows in a dialog that takes the place of the one that
 created it, as nothing shows it again: the token and the command that logs

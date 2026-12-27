@@ -5,6 +5,8 @@
 	const CONTROL = 'a, button, input, select, textarea, label, summary';
 
 	let touch = false;
+	/** The text area that Enter went down in. */
+	let breaking: HTMLTextAreaElement | null = null;
 
 	// It comes before the new page shows.
 	onNavigate(() => clicks.navigated());
@@ -49,9 +51,18 @@
 	}
 
 	// A held Enter presses what it was pressed on, and nothing that has the
-	// focus after it.
+	// focus after it. Only in a text area does it go on, with a line break each
+	// time, unless it went down elsewhere or before anyone saw the dialog there.
 	function onkeydown(event: KeyboardEvent) {
-		if (event.key === 'Enter' && event.repeat && !(event.target instanceof HTMLTextAreaElement)) {
+		if (event.key !== 'Enter') {
+			return;
+		}
+		const area = event.target instanceof HTMLTextAreaElement ? event.target : null;
+		const early = area !== null && clicks.early(dialogOf(event), at(event));
+		if (!event.repeat) {
+			breaking = early ? null : area;
+		}
+		if (early || (event.repeat && (area === null || area !== breaking))) {
 			event.preventDefault();
 		}
 	}

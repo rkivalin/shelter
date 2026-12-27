@@ -129,13 +129,15 @@ pre {
 
 button,
 input,
-select {
+select,
+textarea {
 	font: inherit;
 	color: inherit;
 }
 
 input,
-select {
+select,
+textarea {
 	width: 100%;
 	padding: 0.45rem 0.65rem;
 	border: 1px solid var(--border);
@@ -146,6 +148,11 @@ select {
 input:disabled,
 select:disabled {
 	opacity: 0.6;
+}
+
+textarea {
+	display: block;
+	resize: vertical;
 }
 
 input[type='checkbox'],

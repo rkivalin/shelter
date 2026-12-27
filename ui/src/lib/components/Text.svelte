@@ -14,3 +14,10 @@
 		{#if piece.href}<a href={piece.href}>{piece.text}</a>{:else}{piece.text}{/if}
 	{/each}
 {/each}
+
+<style>
+	/* Characters before a URL that turn the direction of writing would make it read as another one. */
+	a {
+		unicode-bidi: isolate;
+	}
+</style>

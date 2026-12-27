@@ -141,6 +141,8 @@ export interface Repositories {
 
 export interface Repository {
 	name: string;
+	/** Plain text that says what it holds, or nothing. */
+	description: string;
 	registry: string;
 	namespace: string;
 	/** The id of the namespace, for a viewer that may open its page: null for the others. */

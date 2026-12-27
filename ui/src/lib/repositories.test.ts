@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { afterDeleting, repositoriesPath } from './repositories.js';
+import { afterDeleting, descriptionLength, repositoriesPath } from './repositories.js';
 
 describe('repositoriesPath', () => {
 	it('asks for what the list has', () => {
@@ -22,5 +22,21 @@ describe('afterDeleting', () => {
 
 	it('tells of a repository without tags', () => {
 		expect(afterDeleting(0)).toBe("It has no tags. All of its manifests go. This can't be undone.");
+	});
+});
+
+describe('descriptionLength', () => {
+	it('counts the characters as the API does', () => {
+		expect(descriptionLength('')).toBe(0);
+		expect(descriptionLength('The app.\n\n\tAnd more')).toBe(19);
+		expect(descriptionLength('naïve 日本 🚢🚢')).toBe(11);
+		expect(descriptionLength('👩‍🚀')).toBe(3);
+	});
+
+	it('leaves out the white space at both ends, as the API takes it away', () => {
+		expect(descriptionLength(' \n\t\u00a0\u3000')).toBe(0);
+		expect(descriptionLength(' \n🚢 of\u2028the line\n\n ')).toBe(13);
+		// JavaScript trims this one, and the API doesn't.
+		expect(descriptionLength('\ufeffapp\ufeff')).toBe(5);
 	});
 });
