@@ -17,6 +17,8 @@
 ui/build
 ui/node_modules
 ui/.svelte-kit
+ui/playwright-report
+ui/test-results
 examples/compose/garage.env
 examples/compose/postgres-password
 examples/compose/shelter/*

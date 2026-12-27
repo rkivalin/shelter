@@ -60,7 +60,10 @@ rules of [Documentation](#documentation).
   shelter reads, the table in `metrics.rs` and the pages of `doc/` that
   explain each of them, and `main.rs` adds the arguments.
 - `ui/` holds the UI, a SvelteKit app. Its build in `ui/build` is
-  embedded in a release build of shelter.
+  embedded in a release build of shelter. `ui/e2e/` holds its tests in a
+  browser: `test.ts` gives each of them a shelter of its own, which
+  `shelter.ts` starts on the dev stack, and `setup.ts` checks before a run
+  that everything is built.
 - `migrations/` holds the database schema as sqlx migrations. They are
   embedded in the binary and applied when shelter starts.
 - `tests/it/` holds the integration tests, built as one binary. Its
@@ -190,6 +193,18 @@ curl http://127.0.0.1:5001/metrics      # its metrics, on their own listener
   is a note that it isn't built. `npm run dev` serves the UI with live
   reloading at `http://127.0.0.1:5173` and passes the APIs on to a shelter
   at `SHELTER_URL`, by default the one of `cargo run`.
+- `npm run e2e` in `ui/` tests the UI in Chrome, with Playwright. It needs
+  the dev stack, and Chrome installed, as it downloads no browser. It tests
+  what `cargo build` and `npm run build` left, and refuses to run when one
+  of them is missing or a source of the UI is newer than its build. Each
+  test starts a shelter with a database of its own, on the ports from 24100
+  on, one for each worker: `SHELTER_E2E_PORT` in the environment names
+  another first port. A test fails when its page logs an error or throws,
+  unless the test allows that error. After a failure
+  `npx playwright show-report` shows what the page did, with the log of
+  shelter.
+- A dialog of the UI takes no press until it has shown for 0.3 s, from
+  Playwright neither: `pressIn` in `ui/e2e/test.ts` waits for that.
 - CI also runs the distribution-spec conformance suite and
   `tests/clients.sh` against shelter on the dev stack, and both must pass.
   The script needs every client it names, so it mostly runs in CI. A
@@ -283,10 +298,10 @@ repository names such as `library/app`.
 - The OCI Distribution Spec and the Docker token authentication spec define
   the registry's behavior.
 - The UI is TypeScript and Svelte 5 with runes, formatted by Prettier.
-  `npm run lint`, `npm run check` and `npm test` in `ui/` pass before a
-  commit that changes it, and `npm run format` formats it. It reaches
-  shelter through the JSON API only, and its pages render in the browser:
-  the content security policy allows no inline script or style.
+  `npm run lint`, `npm run check`, `npm test` and `npm run e2e` in `ui/`
+  pass before a commit that changes it, and `npm run format` formats it.
+  It reaches shelter through the JSON API only, and its pages render in the
+  browser: the content security policy allows no inline script or style.
 
 ## Documentation
 
