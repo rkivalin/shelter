@@ -7,7 +7,14 @@ import { closeSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { CreatedToken, Namespace, Permission, Principal, Rules } from '../src/lib/types.js';
+import type {
+	CreatedToken,
+	Namespace,
+	Permission,
+	Principal,
+	Rules,
+	Visibility
+} from '../src/lib/types.js';
 import { OBJECT_STORE, databaseUrl, repositoryPath } from './stack.js';
 
 /** The debug build of shelter, which reads the build of the UI from the disk. */
@@ -86,9 +93,8 @@ export class Shelter {
 		}
 	}
 
-	/** Creates the private namespace `prefix`. */
-	createNamespace(prefix: string): Promise<Namespace> {
-		return this.#api('POST', 'namespaces', { prefix });
+	createNamespace(prefix: string, visibility: Visibility = 'private'): Promise<Namespace> {
+		return this.#api('POST', 'namespaces', { prefix, visibility });
 	}
 
 	createRobot(name: string): Promise<Principal> {
@@ -129,7 +135,8 @@ export class Shelter {
 		const config = {
 			architecture: 'amd64',
 			os: 'linux',
-			rootfs: { type: 'layers', diff_ids: [digestOf(layer)] }
+			rootfs: { type: 'layers', diff_ids: [digestOf(layer)] },
+			history: [{ created_by: 'COPY app /app' }, { created_by: 'CMD ["/app"]', empty_layer: true }]
 		};
 		const manifest = Buffer.from(
 			JSON.stringify({
