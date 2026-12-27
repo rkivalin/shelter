@@ -1155,17 +1155,23 @@ Pages:
   doesn't load. Any other failure that a page didn't expect says that the
   page failed to show, and the console of the browser has the error.
 - **Activity** (signed in): what was pushed, deleted and changed, the most
-  recent first, all of it or of one type (pushes, deletions by clients,
-  deletions by retention, administrative changes), with search by the name
-  of a repository, which the page of one leads to with its whole name. An
-  address with that name in `repository` leads to the same search. A viewer
-  sees the events of the repositories it may pull from, the administrative
-  changes of the namespaces it is an admin of, and those of itself and its
-  tokens. A global admin sees all of them, and alone sees the deletions of
-  namespaces. The deletions that retention made one after another by the
-  rules of one namespace show as one entry, which opens to the list of them.
-  A time shows how long ago it was, and one button switches all of them to
-  the time to the second.
+  recent first, all of it or of one type (pushes, deletions by clients and
+  in the UI, deletions by retention, administrative changes), with search by
+  the name of a repository, which the page of one leads to with its whole
+  name. An address with that name in `repository` leads to the same search.
+  A viewer sees the events of the repositories it may pull from, the
+  administrative changes of the namespaces it is an admin of, and those of
+  itself and its tokens. A global admin sees all of them, and alone sees the
+  deletions of namespaces. The deletions that retention made one after
+  another by the rules of one namespace show as one entry, which opens to
+  the list of them. So do the events of one delete of a manifest by its
+  digest, through either API: the manifest, its tags and the manifests that
+  went along, which name it in `with` of their `detail`. They have the same
+  time, as one transaction wrote them, the same actor and the same
+  repository. The entry counts what went with the manifest. An event that
+  shows alone, and has the digest of a manifest in `with`, names that
+  manifest. A time shows how long ago it was, and one button switches all of
+  them to the time to the second.
 
 The repositories, those of one namespace, the namespaces, the principals and
 the activity are searched as one types, and the search is in the address, in
@@ -1187,6 +1193,8 @@ A digest is cut short where it is one of many, and is whole without a mouse
 too: it links to the page of its manifest, or the JSON on the same page has
 it whole. In the activity, the digest of what was deleted has no such page:
 a press opens it in place, as text to select, with a button that copies it.
+An entry of several events has it cut short as text only, and a press opens
+it in the list under the entry.
 
 A link among words is underlined, as its color alone doesn't tell it from
 them. It isn't in the header, in tabs and in a table, where a link stands by

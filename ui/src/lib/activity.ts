@@ -1,8 +1,9 @@
 // How the activity page tells the history of the registry: a sentence for
 // each event, with links to what it names, and the deletions of a
-// retention pass folded into one entry.
+// retention pass, or those of one delete, folded into one entry.
 
-import { formatDay } from './format.js';
+import { formatDay, isDigest, shortDigest } from './format.js';
+import { wentWith } from './manifests.js';
 import { given, isPermission } from './permissions.js';
 import type { RegistryEvent, RegistryEvents } from './types.js';
 
@@ -113,8 +114,8 @@ export function eventsPath(filter: Filter, after: string | null): string {
 
 /**
  * How many entries a page of the activity page has at least, when the
- * history has them: events, or runs of the deletions of retention, which
- * show as one.
+ * history has them: events, or runs of the deletions of retention and the
+ * events of one delete, which show as one.
  */
 export const SHOWN = 50;
 
@@ -128,6 +129,10 @@ export const ROUNDS = 10;
  * when the viewer may see few of them, and a pass of retention can fill
  * many pages: this reads at most {@link ROUNDS} pages, and `next` says
  * where to go on from.
+ *
+ * It reads on while a page ends with an event of a delete, which may go on
+ * in the next page, so that an entry counts all that the delete took, unless
+ * the last of the {@link ROUNDS} pages ends inside one.
  */
 export async function gather(
 	read: (after: string | null) => Promise<RegistryEvents>,
@@ -139,7 +144,9 @@ export async function gather(
 		const page = await read(next);
 		events.push(...page.events);
 		next = page.next;
-		if (next === null || fold(events).length >= SHOWN) {
+		const last = page.events.at(-1);
+		const cut = last !== undefined && deletionsIn(events).has(last);
+		if (next === null || (fold(events).length >= SHOWN && !cut)) {
 			break;
 		}
 	}
@@ -208,17 +215,18 @@ function counted(count: number, one: string, many = `${one}s`): string {
 
 /**
  * What `event` did, as the rest of a sentence that {@link actorOf} begins.
- * What retention deleted names the namespace whose rules it was, unless
- * `withRules` is false.
+ * Unless it is `alone`, it is in an entry that says why it was deleted: by
+ * the rules of a namespace, or along with another manifest.
  */
-export function describe(event: RegistryEvent, withRules = true): Part[] {
+export function describe(event: RegistryEvent, alone = true): Part[] {
 	const { detail } = event;
 	const repository = event.repository ?? '';
 	const manifest = event.digest ?? '';
 	const rules: Part[] =
-		withRules && byRetention(event)
+		alone && byRetention(event)
 			? [{ text: ' by the rules of ' }, name(prefixName(text(detail.namespace)))]
 			: [];
+	const along = text(detail.with);
 	switch (event.kind) {
 		case 'tag.push': {
 			const href = `${repositoryHref(repository)}/-/manifests/${manifest}`;
@@ -243,6 +251,7 @@ export function describe(event: RegistryEvent, withRules = true): Part[] {
 				digest(manifest),
 				{ text: ' from ' },
 				name(repository, repositoryHref(repository)),
+				...(alone && isDigest(along) ? [{ text: ' along with the manifest ' }, digest(along)] : []),
 				...rules
 			];
 		case 'blob.delete':
@@ -380,8 +389,21 @@ export interface Run {
 	events: RegistryEvent[];
 }
 
-/** An entry of the activity page: an event, or a run of retention deletions. */
-export type Entry = { event: RegistryEvent } | { run: Run };
+/**
+ * What one delete of a manifest by its digest deleted, the most recent
+ * first: the manifest, its tags and the manifests that went along.
+ */
+export interface Deletion {
+	/** The digest that the delete named. */
+	digest: string;
+	events: RegistryEvent[];
+}
+
+/**
+ * An entry of the activity page: an event, a run of retention deletions, or
+ * the events of one delete.
+ */
+export type Entry = { event: RegistryEvent } | { run: Run } | { deletion: Deletion };
 
 /**
  * The longest time between two deletions of retention in one run. A pass
@@ -392,10 +414,12 @@ export const RUN_GAP_MS = 15 * 60 * 1000;
 /**
  * `events`, the most recent first, as the entries of the page: deletions
  * of retention that follow each other by the rules of the same namespace
- * are folded into a run, when there are at least two of them.
+ * are folded into a run, and the events of one delete into a deletion, when
+ * there are at least two of them.
  */
 export function fold(events: RegistryEvent[]): Entry[] {
 	const entries: Entry[] = [];
+	const deletions = deletionsIn(events);
 	let run: Run | null = null;
 	const close = () => {
 		if (run !== null) {
@@ -405,8 +429,13 @@ export function fold(events: RegistryEvent[]): Entry[] {
 	};
 	for (const event of events) {
 		if (!byRetention(event)) {
+			const deletion = deletions.get(event);
+			if (deletion !== undefined && deletion.events[0] !== event) {
+				continue;
+			}
 			close();
-			entries.push({ event });
+			const alone = deletion === undefined || deletion.events.length === 1;
+			entries.push(alone ? { event } : { deletion });
 			continue;
 		}
 		const prefix = text(event.detail.namespace);
@@ -427,9 +456,53 @@ function continues(run: Run, prefix: string, event: RegistryEvent): boolean {
 	return prefix === run.namespace && gap <= RUN_GAP_MS;
 }
 
+/**
+ * The deletes of a manifest by its digest in `events`, by each event that
+ * they have there. One transaction wrote the events of one, so they have the
+ * same time, but those of another request may lie between them. The tags of a
+ * manifest come after it, so tags without one were deleted by their names.
+ */
+function deletionsIn(events: RegistryEvent[]): Map<RegistryEvent, Deletion> {
+	const deletions = new Map<string, Deletion>();
+	for (const event of events) {
+		const digest = byRetention(event) ? null : deletedWith(event);
+		if (digest !== null) {
+			const key = JSON.stringify([event.at, event.actor, event.repository, digest]);
+			const deletion = deletions.get(key) ?? { digest, events: [] };
+			deletion.events.push(event);
+			deletions.set(key, deletion);
+		}
+	}
+	const ofManifests = [...deletions.values()].filter(({ events }) =>
+		events.some(({ kind }) => kind === 'manifest.delete')
+	);
+	return new Map(
+		ofManifests.flatMap((deletion) => deletion.events.map((event) => [event, deletion]))
+	);
+}
+
+/**
+ * The digest of the manifest whose delete deleted what `event` tells of, or
+ * `null` for an event that no such delete has. What went along with
+ * something that is no manifest is one of those.
+ */
+function deletedWith({ kind, digest, detail }: RegistryEvent): string | null {
+	if (kind !== 'manifest.delete' && kind !== 'tag.delete') {
+		return null;
+	}
+	const named = 'with' in detail ? text(detail.with) : (digest ?? '');
+	return isDigest(named) ? named : null;
+}
+
 /** The key of an entry in a list that grows at its end. */
 export function entryKey(entry: Entry): string {
-	return 'run' in entry ? `run-${entry.run.events[0].id}` : `${entry.event.id}`;
+	if ('run' in entry) {
+		return `run-${entry.run.events[0].id}`;
+	}
+	if ('deletion' in entry) {
+		return `deletion-${entry.deletion.events[0].id}`;
+	}
+	return `${entry.event.id}`;
 }
 
 /** What the deletions of a run did, as the rest of a sentence that `Retention` begins. */
@@ -445,6 +518,25 @@ export function describeRun(run: Run): Part[] {
 		{ text: `deleted ${list(deleted)} in ${counted(repositories, 'repository', 'repositories')}` },
 		{ text: ' by the rules of ' },
 		name(prefixName(run.namespace))
+	];
+}
+
+/**
+ * What a delete deleted, as the rest of a sentence that who did it begins.
+ * No part of it links, and the digest is cut short: a press on the sentence
+ * opens the list of the events, which has the links and the whole digest.
+ */
+export function describeDeletion({ digest, events }: Deletion): Part[] {
+	const tags = events.filter((event) => event.kind === 'tag.delete').length;
+	const others = events.filter(
+		(event) => event.kind === 'manifest.delete' && event.digest !== digest
+	).length;
+	return [
+		{ text: 'deleted the manifest ' },
+		name(shortDigest(digest)),
+		{ text: ' from ' },
+		name(events[0].repository ?? ''),
+		{ text: wentWith(tags, others) }
 	];
 }
 

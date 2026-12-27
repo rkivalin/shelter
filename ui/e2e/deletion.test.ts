@@ -59,7 +59,10 @@ test('a repository that lost its last tag shows that it has none', async ({ page
 	await expect(main.getByText(digest, { exact: true })).toBeVisible();
 });
 
-test('deleting a manifest takes what it alone kept along', async ({ page, shelter }) => {
+test('deleting a manifest takes what it alone kept along, as one entry of the activity', async ({
+	page,
+	shelter
+}) => {
 	await shelter.createNamespace('team/');
 	const listed = await shelter.push('team/app');
 	const digest = await shelter.pushIndex('team/app', 'v1', [listed]);
@@ -83,6 +86,20 @@ test('deleting a manifest takes what it alone kept along', async ({ page, shelte
 	await expect(page.getByRole('status')).toHaveText(
 		`Deleted the manifest ${which}, with 2 tags and 2 other manifests`
 	);
+
+	await main.getByRole('link', { name: 'Activity of the repository' }).click();
+	const deletions = main.getByRole('listitem').filter({ hasText: 'deleted the' });
+	await expect(deletions).toHaveCount(1);
+	await main
+		.getByText(`dev-admin deleted the manifest ${which}, with 2 tags and 2 other manifests`)
+		.click();
+	await expect(deletions.getByRole('listitem')).toHaveText([
+		/^deleted the manifest /,
+		/^deleted the manifest /,
+		new RegExp(`^deleted the manifest ${shortDigest(digest)}… from team/app `),
+		/^deleted the tag team\/app:(latest|v1) /,
+		/^deleted the tag team\/app:(latest|v1) /
+	]);
 });
 
 test('the question about a manifest names the index that lists it', async ({ page, shelter }) => {

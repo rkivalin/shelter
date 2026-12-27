@@ -93,6 +93,11 @@ export function formatTime(at: string): string {
 	return `${new Date(at).toISOString().slice(0, 19).replace('T', ' ')} UTC`;
 }
 
+/** Whether `text` is a digest. The name of a repository or a tag never is. */
+export function isDigest(text: string): boolean {
+	return /^[a-z0-9]+:[0-9a-f]+$/.test(text);
+}
+
 /** The algorithm of a digest with the first 12 digits of its hash. */
 export function shortDigest(digest: string): string {
 	const [algorithm, hash] = digest.split(':', 2);

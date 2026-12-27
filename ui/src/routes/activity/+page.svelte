@@ -5,13 +5,15 @@
 		activityPath,
 		actorOf,
 		describe,
+		describeDeletion,
 		describeRun,
 		entryKey,
 		eventsPath,
 		fold,
 		gather,
 		nothingFound,
-		rulesOf
+		rulesOf,
+		type Part
 	} from '#lib/activity.js';
 	import { api } from '#lib/api.js';
 	import ExactTimes from '#lib/components/ExactTimes.svelte';
@@ -22,7 +24,7 @@
 	import Time from '#lib/components/Time.svelte';
 	import { ACTIVITY } from '#lib/sections.js';
 	import { titleOf } from '#lib/title.js';
-	import type { RegistryEvents } from '#lib/types.js';
+	import type { RegistryEvent, RegistryEvents } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -51,6 +53,26 @@
 <svelte:head>
 	<title>{titleOf(ACTIVITY.name)}</title>
 </svelte:head>
+
+{#snippet folded(parts: Part[], events: RegistryEvent[])}
+	<div class="what">
+		<details>
+			<summary>
+				<strong>{actorOf(events[0])}</strong>
+				<Sentence {parts} />
+			</summary>
+			<ol class="folded">
+				{#each events as event (event.id)}
+					<li>
+						<Sentence parts={describe(event, false)} />
+						<span class="when"><Time at={event.at} {exact} /></span>
+					</li>
+				{/each}
+			</ol>
+		</details>
+	</div>
+	<span class="when"><Time at={events[0].at} {exact} /></span>
+{/snippet}
 
 <h1>Activity</h1>
 <p class="muted intro">
@@ -88,23 +110,9 @@
 		{#each entries as entry (entryKey(entry))}
 			<li>
 				{#if 'run' in entry}
-					<div class="what">
-						<details>
-							<summary>
-								<strong>Retention</strong>
-								<Sentence parts={describeRun(entry.run)} />
-							</summary>
-							<ol class="run">
-								{#each entry.run.events as event (event.id)}
-									<li>
-										<Sentence parts={describe(event, false)} />
-										<span class="when"><Time at={event.at} {exact} /></span>
-									</li>
-								{/each}
-							</ol>
-						</details>
-					</div>
-					<span class="when"><Time at={entry.run.events[0].at} {exact} /></span>
+					{@render folded(describeRun(entry.run), entry.run.events)}
+				{:else if 'deletion' in entry}
+					{@render folded(describeDeletion(entry.deletion), entry.deletion.events)}
 				{:else}
 					{@const rules = rulesOf(entry.event)}
 					<div class="what">
@@ -155,7 +163,7 @@
 	}
 
 	.feed,
-	.run {
+	.folded {
 		list-style: none;
 		margin: 0;
 		padding: 0;
@@ -195,7 +203,7 @@
 		color: var(--text);
 	}
 
-	.run {
+	.folded {
 		margin-top: 0.4rem;
 		padding-left: 0.9rem;
 		border-left: 2px solid var(--border);
@@ -203,11 +211,11 @@
 		overflow-y: auto;
 	}
 
-	.run li {
+	.folded li {
 		padding: 0.15rem 0;
 	}
 
-	.run .when {
+	.folded .when {
 		margin-left: 0.4rem;
 	}
 

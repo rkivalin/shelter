@@ -6,6 +6,7 @@ import {
 	formatSize,
 	formatTime,
 	formatUse,
+	isDigest,
 	kindOf,
 	layerFormat,
 	platformName,
@@ -106,6 +107,15 @@ describe('formatUse', () => {
 		];
 		for (const [at, written] of uses) {
 			expect(formatUse(at, now), String(at)).toBe(written);
+		}
+	});
+});
+
+describe('isDigest', () => {
+	it('tells a digest from a name', () => {
+		expect(isDigest(DIGEST)).toBe(true);
+		for (const name of ['', 'team/app', 'v1', 'sha256-e3b0c44298fc.sig', 'sha256:']) {
+			expect(isDigest(name), name).toBe(false);
 		}
 	});
 });

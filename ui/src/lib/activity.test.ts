@@ -6,6 +6,7 @@ import {
 	actorOf,
 	activityPath,
 	describe as describeEvent,
+	describeDeletion,
 	describeRun,
 	entryKey,
 	eventsPath,
@@ -21,6 +22,8 @@ import {
 import type { RegistryEvent, RegistryEvents } from './types.js';
 
 const DIGEST = 'sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+
+const LISTED = `sha256:${'a'.repeat(64)}`;
 
 let ids = 0;
 
@@ -55,6 +58,17 @@ function retained(namespace: string, kind: string, at: string, repository = 'tea
 		at,
 		detail: { by: 'retention', namespace }
 	});
+}
+
+/** The deletion of a manifest from `team/app`, along with the one that `along` names. */
+function gone(digest: string, along?: string, fields: Partial<RegistryEvent> = {}): RegistryEvent {
+	const detail = along === undefined ? {} : { with: along };
+	return event({ kind: 'manifest.delete', repository: 'team/app', digest, detail, ...fields });
+}
+
+/** The deletion of the tag `tag` of `team/app`, which named {@link DIGEST}. */
+function untagged(tag: string, fields: Partial<RegistryEvent> = {}): RegistryEvent {
+	return event({ kind: 'tag.delete', repository: 'team/app', tag, digest: DIGEST, ...fields });
 }
 
 function change(kind: string, detail: Record<string, unknown>, fields = {}): RegistryEvent {
@@ -184,6 +198,61 @@ describe('gather', () => {
 		expect(asked).toEqual([null, '90']);
 	});
 
+	it('counts the events of one delete as one entry', async () => {
+		const tags = Array.from({ length: SHOWN }, (_, n) => untagged(`v${n}`));
+		const { asked, read } = pages(
+			{ events: [gone(DIGEST), ...tags], next: '90' },
+			{ events: [], next: null }
+		);
+		expect((await gather(read, null)).events).toHaveLength(SHOWN + 1);
+		expect(asked).toEqual([null, '90']);
+	});
+
+	it('reads on where a page cuts a delete, up to its end', async () => {
+		const pushes = Array.from({ length: SHOWN }, () => pushed('a', 'v1'));
+		const [listed, named] = [gone(LISTED, DIGEST), gone(DIGEST)];
+		const tags = ['v3', 'v2', 'v1'].map((tag) => untagged(tag));
+		const whole = [...pushes, listed, named, ...tags];
+		for (const cut of [listed, named, tags[0]]) {
+			const at = whole.indexOf(cut) + 1;
+			const { asked, read } = pages(
+				{ events: whole.slice(0, at), next: '90' },
+				{ events: [...whole.slice(at), pushes[0]], next: '80' },
+				{ events: [], next: null }
+			);
+			const { events, next } = await gather(read, null);
+			expect(asked).toEqual([null, '90']);
+			expect(next).toBe('80');
+			expect(fold(events)[SHOWN]).toEqual({
+				deletion: { digest: DIGEST, events: [listed, named, ...tags] }
+			});
+		}
+	});
+
+	it('does not read on after what is no part of the delete of a manifest', async () => {
+		const pushes = Array.from({ length: SHOWN }, () => pushed('a', 'v1'));
+		const at = '2026-12-12T21:40:07.000000Z';
+		for (const last of [
+			untagged('v1'),
+			gone(LISTED, 'team/app'),
+			retained('team/', 'manifest.delete', at)
+		]) {
+			const { asked, read } = pages({ events: [...pushes, last], next: '90' });
+			expect((await gather(read, null)).next).toBe('90');
+			expect(asked).toEqual([null]);
+		}
+	});
+
+	it('does not look for the rest of a delete past a page without events', async () => {
+		const pushes = Array.from({ length: SHOWN }, () => pushed('a', 'v1'));
+		const { asked, read } = pages(
+			{ events: [...pushes, gone(DIGEST)], next: '90' },
+			{ events: [], next: '80' }
+		);
+		expect((await gather(read, null)).next).toBe('80');
+		expect(asked).toEqual([null, '90']);
+	});
+
 	it('stops after a few pages and says where to go on from', async () => {
 		const empty = Array.from({ length: ROUNDS + 1 }, (_, n) => ({ events: [], next: `${n}` }));
 		const { asked, read } = pages(...empty);
@@ -237,6 +306,15 @@ describe('describe', () => {
 		);
 		const deleted = event({ kind: 'blob.delete', repository: 'library/app', digest: DIGEST });
 		expect(describeEvent(deleted)[1]).toEqual({ text: DIGEST, kind: 'digest' });
+	});
+
+	it('names the manifest that another one went along with', () => {
+		const from = `deleted the manifest ${LISTED} from team/app [/repositories/team/app]`;
+		const along = describeEvent(gone(LISTED, DIGEST));
+		expect(read(along)).toBe(`${from} along with the manifest ${DIGEST}`);
+		expect(along.at(-1)).toEqual({ text: DIGEST, kind: 'digest' });
+		expect(read(describeEvent(gone(LISTED, DIGEST), false))).toBe(from);
+		expect(read(describeEvent(gone(LISTED, 'team/app')))).toBe(from);
 	});
 
 	it('tells what an administrative change did, with links to what still has the name', () => {
@@ -378,6 +456,74 @@ describe('fold', () => {
 			`${alone.id}`
 		]);
 		expect(fold([])).toEqual([]);
+	});
+
+	it('folds the events of one delete, whatever lies between them', () => {
+		const push = pushed('team/app', 'v3');
+		const events = [gone(LISTED, DIGEST), push, gone(DIGEST), untagged('v2'), untagged('v1')];
+		const [listed, , named, second, first] = events;
+		const entries = fold(events);
+		expect(entries).toEqual([
+			{ deletion: { digest: DIGEST, events: [listed, named, second, first] } },
+			{ event: push }
+		]);
+		expect(entries.map(entryKey)).toEqual([`deletion-${listed.id}`, `${push.id}`]);
+	});
+
+	it('leaves an event alone that is not of the same delete', () => {
+		const other = { at: '2026-12-12T21:40:07.000001Z' };
+		const alone = [
+			gone(DIGEST),
+			untagged('v1', other),
+			untagged('v1', { actor: 'dev-admin' }),
+			untagged('v1', { repository: 'team/web' }),
+			untagged('v1', { digest: LISTED }),
+			event({ kind: 'blob.delete', repository: 'team/app', digest: DIGEST }),
+			pushed('team/app', 'v1')
+		];
+		expect(fold(alone)).toEqual(alone.map((event) => ({ event })));
+		// Deletes of the tags alone.
+		const tags = [untagged('v2'), untagged('v1')];
+		expect(fold(tags)).toEqual(tags.map((event) => ({ event })));
+	});
+
+	it('leaves alone what went along with something that is no manifest', () => {
+		const along = { detail: { with: 'team/app' } };
+		const events = [gone(LISTED, 'team/app'), gone(DIGEST, 'team/app'), untagged('v1', along)];
+		expect(fold(events)).toEqual(events.map((event) => ({ event })));
+	});
+
+	it('leaves the runs of retention as they are', () => {
+		const at = '2026-12-12T21:40:07.000000Z';
+		const run = [retained('team/', 'manifest.delete', at), retained('team/', 'tag.delete', at)];
+		const anonymous = gone(DIGEST, undefined, { actor: null });
+		const deletion = [gone(DIGEST), untagged('v1')];
+		expect(fold([...run, anonymous, ...deletion])).toEqual([
+			{ run: { namespace: 'team/', events: run } },
+			{ event: anonymous },
+			{ deletion: { digest: DIGEST, events: deletion } }
+		]);
+	});
+
+	it('goes on with a run of retention past an event that adds no entry', () => {
+		const at = '2026-12-12T21:40:07.000000Z';
+		const [a, b, c, d] = Array.from({ length: 4 }, () => retained('team/', 'tag.delete', at));
+		const [named, tag] = [gone(DIGEST), untagged('v1')];
+		expect(fold([a, b, named, c, tag, d])).toEqual([
+			{ run: { namespace: 'team/', events: [a, b] } },
+			{ deletion: { digest: DIGEST, events: [named, tag] } },
+			{ run: { namespace: 'team/', events: [c, d] } }
+		]);
+	});
+
+	it('tells what a delete deleted', () => {
+		const said = (...events: RegistryEvent[]) => read(describeDeletion({ digest: DIGEST, events }));
+		expect(said(gone(LISTED, DIGEST), gone(DIGEST), untagged('v2'), untagged('v1'))).toBe(
+			'deleted the manifest sha256:e3b0c44298fc from team/app, with 2 tags and 1 other manifest'
+		);
+		expect(said(gone(DIGEST), untagged('v1'))).toBe(
+			'deleted the manifest sha256:e3b0c44298fc from team/app, with 1 tag'
+		);
 	});
 
 	it('tells what a run deleted', () => {
