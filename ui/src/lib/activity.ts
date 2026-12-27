@@ -536,7 +536,7 @@ export function describeDeletion({ digest, events }: Deletion): Part[] {
 		name(shortDigest(digest)),
 		{ text: ' from ' },
 		name(events[0].repository ?? ''),
-		{ text: wentWith(tags, others) }
+		{ text: wentWith(tags, others, 'other manifest') }
 	];
 }
 

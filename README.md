@@ -17,8 +17,8 @@ permissions, visibility and retention are set per namespace in a web UI.
   bcrypt hashes of an htpasswd file as they are.
 - **Permissions per namespace.** Pull, push, delete and admin on a prefix
   of repository names. A public namespace allows anonymous pulls.
-- **Web UI.** Browse repositories and tags, manage permissions, retention,
-  robots and tokens, and see who pushed and deleted what.
+- **Web UI.** Browse and delete repositories and tags, manage permissions,
+  retention, robots and tokens, and see who pushed and deleted what.
 - **Retention.** Rules per namespace delete old tags and untagged images,
   with a dry run to check them first.
 - **Several instances.** Run more than one instance behind a load

@@ -72,6 +72,12 @@ What else retention keeps and deletes:
 - **What retention deleted** shows in the history, with the namespace
   whose rules deleted it.
 
+## Deleting a repository
+
+"Delete repository" on the page of a repository in the web UI deletes it,
+with all of its tags and manifests. It takes the
+[`delete` permission](access.md#permissions) in the namespace.
+
 ## Garbage collection
 
 Retention, clients and people in the web UI delete tags and manifests.

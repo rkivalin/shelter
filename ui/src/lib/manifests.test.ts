@@ -70,10 +70,11 @@ describe('afterDeleting', () => {
 });
 
 describe('wentWith', () => {
-	it('counts what went with a manifest', () => {
-		expect(wentWith(0, 0)).toBe('');
-		expect(wentWith(1, 0)).toBe(', with 1 tag');
-		expect(wentWith(0, 1)).toBe(', with 1 other manifest');
-		expect(wentWith(2, 5)).toBe(', with 2 tags and 5 other manifests');
+	it('counts what went with a manifest or a repository', () => {
+		expect(wentWith(0, 0, 'other manifest')).toBe('');
+		expect(wentWith(1, 0, 'other manifest')).toBe(', with 1 tag');
+		expect(wentWith(0, 1, 'other manifest')).toBe(', with 1 other manifest');
+		expect(wentWith(2, 5, 'other manifest')).toBe(', with 2 tags and 5 other manifests');
+		expect(wentWith(2, 1, 'manifest')).toBe(', with 2 tags and 1 manifest');
 	});
 });

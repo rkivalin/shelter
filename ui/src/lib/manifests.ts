@@ -78,13 +78,18 @@ function withoutIt(indexes: string[]): Phrase {
 }
 
 /**
- * How many `tags` and how many other `manifests` went with a manifest that
- * was deleted, at the end of the sentence that says so, or nothing.
+ * How many `tags` and `manifests` went with a manifest or a repository that
+ * was deleted, at the end of the sentence that says so, or nothing. `noun` is
+ * what one of the manifests is called.
  */
-export function wentWith(tags: number, manifests: number): string {
+export function wentWith(
+	tags: number,
+	manifests: number,
+	noun: 'manifest' | 'other manifest'
+): string {
 	const counts = [
 		...(tags > 0 ? [counted(tags, 'tag', 'tags')] : []),
-		...(manifests > 0 ? [counted(manifests, 'other manifest', 'other manifests')] : [])
+		...(manifests > 0 ? [counted(manifests, noun, `${noun}s`)] : [])
 	];
 	return counts.length === 0 ? '' : `, with ${counts.join(' and ')}`;
 }

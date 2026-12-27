@@ -1127,16 +1127,18 @@ Pages:
 - **Repositories:** the repositories the viewer can pull, with search, and
   with the namespace, the visibility and the last push of each. A
   repository page has a button that leads to the activity of the repository
-  for a viewer who is signed in, and says how many tags the repository has,
-  when the last push was and what the viewer may do there. It lists the
-  tags, newest first or by name, with their kind (image, index, chart, other
-  artifact), platforms and referrers (signatures, SBOMs), digest, size, last
-  push, which a button switches from the age to the time to the second, and
-  a pull command to copy. A viewer who may delete in the namespace deletes
-  a tag there, which leaves its manifest. The row goes out of the list,
-  and the pages of the list that were loaded stay. The list of the
-  repositories, and the links over the title of the page of one, name its
-  namespace, and link to the page of that for a viewer who may open it.
+  for a viewer who is signed in, and one that deletes the repository for a
+  viewer who may delete in the namespace, which leads to the page of the
+  namespace. It says how many tags the repository has, when the last push
+  was and what the viewer may do there. It lists the tags, newest first or
+  by name, with their kind (image, index, chart, other artifact), platforms
+  and referrers (signatures, SBOMs), digest, size, last push, which a button
+  switches from the age to the time to the second, and a pull command to
+  copy. A viewer who may delete in the namespace deletes a tag there, which
+  leaves its manifest. The row goes out of the list, and the pages of the
+  list that were loaded stay. The list of the repositories, and the links
+  over the title of the page of one, name its namespace, and link to the
+  page of that for a viewer who may open it.
 - **Manifest view:** by tag or by digest, with copyable pull commands
   (docker for images and indexes, helm for charts, oras for the rest), the
   config of an image or a chart, layers with sizes, the manifests of an
@@ -1248,17 +1250,23 @@ that begin a flag and the name of the flag.
 A modal dialog asks before a namespace becomes public or private or is
 deleted, before a grant is removed, before a principal is disabled,
 enabled, made a global admin or no longer one, or deleted, and before an
-access token, a tag or a manifest is deleted. One dialog is open at a time.
-A dialog opens with the focus on the first control of its body, and one that
-has none there, as a question, on the button that leaves it. Its title names
-what the action is about, a sentence says what follows, and its button names
-the action, in red only for what can't be undone. While the action runs the
-dialog stays, and so it does when the action fails, with the error in view
-at its top. A page that was on its way before the dialog opened comes under
-it then, and says what the action did. A dialog that waits for no answer
-closes with the page that it was on. Escape and a click outside close a
-question, and the focus goes back to the button that opened it, or to the
-heading of its list when that button is gone.
+access token, a repository, a tag or a manifest is deleted. One dialog is
+open at a time. A dialog opens with the focus on the first control of its
+body, and one that has none there, as a question, on the button that leaves
+it. Its title names what the action is about, a sentence says what follows,
+and its button names the action, in red only for what can't be undone. While
+the action runs the dialog stays, and so it does when the action fails, with
+the error in view at its top. A page that was on its way before the dialog
+opened comes under it then, and says what the action did. A dialog that
+waits for no answer closes with the page that it was on. Escape and a click
+outside close a question, and the focus goes back to the button that opened
+it, or to the heading of its list when that button is gone.
+
+The question about a repository says how many tags it has, that they and all
+of its manifests go, also those that no tag names, and that this can't be
+undone. Of a repository without tags it says so, and that all of its
+manifests go. The status line says afterwards how many tags and manifests
+went, as the API answers.
 
 The question about a tag says that its manifest stays, and that whoever
 wants the image gone deletes the manifest on its page: without retention

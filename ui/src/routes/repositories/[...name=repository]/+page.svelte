@@ -20,10 +20,12 @@
 		referrerLabel,
 		shortDigest
 	} from '#lib/format.js';
+	import { wentWith } from '#lib/manifests.js';
 	import { coded } from '#lib/phrase.js';
+	import { afterDeleting } from '#lib/repositories.js';
 	import { REPOSITORIES } from '#lib/sections.js';
 	import { titleOf } from '#lib/title.js';
-	import type { Tag, Tags } from '#lib/types.js';
+	import type { Deleted, Tag, Tags } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -48,6 +50,26 @@
 	function add(page: Tags) {
 		tags = [...tags, ...page.tags];
 		next = page.next;
+	}
+
+	function askDeleteAll(button: HTMLButtonElement) {
+		const { name, namespace_id } = repository;
+		const which = coded(name);
+		ask(button, {
+			title: ['Delete the repository ', which, '?'],
+			text: [afterDeleting(repository.tags)],
+			action: 'Delete repository',
+			danger: true,
+			async run() {
+				const { tags, manifests } = await api<Deleted>(fetch, `/api/v1/repositories/${name}`, {
+					method: 'DELETE'
+				});
+				return {
+					said: ['Deleted the repository ', which, wentWith(tags, manifests, 'manifest')],
+					path: namespace_id === null ? REPOSITORIES.href : `/namespaces/${namespace_id}`
+				};
+			}
+		});
 	}
 
 	function askDelete(button: HTMLButtonElement, { name }: Tag) {
@@ -84,9 +106,20 @@
 		{repository.visibility}
 	</span>
 	{#if data.viewer}
-		<a class="button activity" href={activityPath({ type: '', search: repository.name })}>
-			Activity of the repository
-		</a>
+		<div class="beside">
+			<a class="button" href={activityPath({ type: '', search: repository.name })}>
+				Activity of the repository
+			</a>
+			{#if deleting}
+				<button
+					type="button"
+					class="button danger"
+					onclick={(event) => askDeleteAll(event.currentTarget)}
+				>
+					Delete repository
+				</button>
+			{/if}
+		</div>
 	{/if}
 </div>
 <p class="facts-line">
@@ -214,8 +247,14 @@
 		min-width: 0;
 	}
 
-	.activity {
+	.beside {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
 		margin-left: auto;
+	}
+
+	.beside .button {
 		padding: 0.2rem 0.7rem;
 		font-size: 0.93rem;
 	}
@@ -252,7 +291,7 @@
 	}
 
 	@media (max-width: 640px) {
-		.activity {
+		.beside {
 			margin: 0.3rem 0;
 		}
 	}

@@ -102,6 +102,67 @@ test('deleting a manifest takes what it alone kept along, as one entry of the ac
 	]);
 });
 
+test('deleting a repository takes its tags and all of its manifests', async ({ page, shelter }) => {
+	await shelter.createNamespace('team/');
+	const digest = await shelter.push('team/app', 'v1');
+	await shelter.tag('team/app', digest, ['latest']);
+	await shelter.push('team/app');
+	await shelter.push('team/other', 'v1');
+	await signIn(page);
+	await page.goto('/repositories/team/app');
+	const main = page.getByRole('main');
+
+	await main.getByRole('button', { name: 'Delete repository' }).click();
+	const question = page.getByRole('dialog', { name: 'Delete the repository team/app?' });
+	await expect(question.getByRole('paragraph')).toHaveText(
+		"Its 2 tags and all of its manifests go, also those that no tag names. This can't be undone."
+	);
+	await pressIn(question, 'Delete repository');
+	await expect(page).toHaveURL(/\/namespaces\/\d+$/);
+	await expect(page.getByRole('heading', { level: 1 })).toContainText('team/');
+	await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+	await expect(main.getByRole('link', { name: 'team/other' })).toBeVisible();
+	await expect(main.getByRole('link', { name: 'team/app' })).toBeHidden();
+	await expect(page.getByRole('status')).toHaveText(
+		'Deleted the repository team/app, with 2 tags and 2 manifests'
+	);
+});
+
+test('a delete of a repository that is refused stays in its question', async ({
+	page,
+	shelter,
+	pageErrors
+}) => {
+	pageErrors.allow(/status of 403 .*\/api\/v1\/repositories\/team\/app\)$/);
+	const namespace = await shelter.createNamespace('team/');
+	await shelter.push('team/app', 'v1');
+	const robot = await shelter.createRobot('deploy');
+	await shelter.grant(namespace, robot, ['pull', 'delete']);
+	const { token } = await shelter.createToken(robot, 'laptop');
+	await signIn(page, token);
+	await page.goto('/repositories/team/app');
+	const main = page.getByRole('main');
+	await main.getByRole('button', { name: 'Delete repository' }).click();
+	const question = page.getByRole('dialog', { name: 'Delete the repository team/app?' });
+	await expect(question).toBeVisible();
+
+	await shelter.grant(namespace, robot, ['pull']);
+	await pressIn(question, 'Delete repository');
+	const refusal = question.getByRole('alert');
+	await expect(refusal).toHaveText(
+		'Only a principal with the permission to delete in the namespace may do this.'
+	);
+	await expect(question.locator('p').first()).toHaveRole('alert');
+	await expect(page).toHaveURL('/repositories/team/app');
+
+	await shelter.grant(namespace, robot, ['pull', 'delete']);
+	await pressIn(question, 'Delete repository');
+	await expect(page).toHaveURL(`/namespaces/${namespace.id}`);
+	await expect(page.getByRole('status')).toHaveText(
+		'Deleted the repository team/app, with 1 tag and 1 manifest'
+	);
+});
+
 test('the question about a manifest names the index that lists it', async ({ page, shelter }) => {
 	await shelter.createNamespace('team/');
 	const digest = await shelter.push('team/app', 'v1-amd64');

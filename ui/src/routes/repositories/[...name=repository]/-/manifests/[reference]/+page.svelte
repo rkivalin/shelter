@@ -80,7 +80,7 @@
 				const deleted = await api<Deleted>(fetch, `/api/v1${base}/-/manifests/${digest}`, {
 					method: 'DELETE'
 				});
-				const others = wentWith(deleted.tags, deleted.manifests - 1);
+				const others = wentWith(deleted.tags, deleted.manifests - 1, 'other manifest');
 				return { said: ['Deleted the manifest ', ...which, others], path: base };
 			}
 		});
