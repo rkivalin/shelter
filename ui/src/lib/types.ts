@@ -204,6 +204,12 @@ export interface Manifest {
 	indexes: string[];
 }
 
+/** What a delete took out of a repository, with the manifest that it named among the manifests. */
+export interface Deleted {
+	tags: number;
+	manifests: number;
+}
+
 /**
  * An entry of the history of the registry. `detail` names, by prefix and by
  * name, the namespace and the principal of an administrative change, and

@@ -1102,7 +1102,11 @@ Pages:
   (docker for images and indexes, helm for charts, oras for the rest), the
   config of an image or a chart, layers with sizes, the manifests of an
   index with their platforms, annotations, referrers, the indexes that
-  list it, when it was pushed to the second, and the manifest as JSON.
+  list it, when it was pushed to the second, and the manifest as JSON. A
+  viewer who may delete in the namespace deletes the manifest there, by its
+  digest also at the address of a tag: by the tag the API would delete that
+  alone. This leads to the page of the repository, where the status line
+  counts the tags and the other manifests that went with it.
 - **Namespaces:** those the viewer has a grant in, all of them for a global
   admin, with search, and with the visibility of each, how many
   repositories it has and what the viewer may do there. A global admin
@@ -1197,17 +1201,31 @@ that begin a flag and the name of the flag.
 A modal dialog asks before a namespace becomes public or private or is
 deleted, before a grant is removed, before a principal is disabled,
 enabled, made a global admin or no longer one, or deleted, and before an
-access token or a tag is deleted. One dialog is open at a time. A dialog
-opens with the focus on the first control of its body, and one that has none
-there, as a question, on the button that leaves it. Its title names what the
-action is about, a sentence says what follows, and its button names the
-action, in red only for what can't be undone. While the action runs the dialog stays,
-and so it does when the action fails, with the error in view at its top. A
-page that was on its way before the dialog opened comes under it then, and
-says what the action did. A dialog that waits for no answer closes with the
-page that it was on. Escape and a click outside close a question, and the
-focus goes back to the button that opened it, or to the heading of its list
-when that button is gone.
+access token, a tag or a manifest is deleted. One dialog is open at a time.
+A dialog opens with the focus on the first control of its body, and one that
+has none there, as a question, on the button that leaves it. Its title names
+what the action is about, a sentence says what follows, and its button names
+the action, in red only for what can't be undone. While the action runs the
+dialog stays, and so it does when the action fails, with the error in view
+at its top. A page that was on its way before the dialog opened comes under
+it then, and says what the action did. A dialog that waits for no answer
+closes with the page that it was on. Escape and a click outside close a
+question, and the focus goes back to the button that opened it, or to the
+heading of its list when that button is gone.
+
+The question about a tag says that its manifest stays, and that whoever
+wants the image gone deletes the manifest on its page: without retention
+rules, deleting tags alone frees nothing. The question about a manifest says
+only what applies to that one, from what the page has loaded: the names of
+the tags that go with it, all that the API gives, or that no tag names it,
+that the manifests that it lists and those that refer to it go too, unless
+something else keeps them, and which indexes list it. These go on listing
+it, and a pull through one of them that needs it fails from then on. Of a
+manifest without all of these it says that no tag names it and that nothing
+goes with it. It doesn't promise that signatures go: one that cosign stores
+under a tag, `sha256-<hex>.sig`, is no referrer and stays. A manifest or a
+tag that changed since the page was loaded is deleted as it is now, without
+a check.
 
 The questions about a namespace say how many repositories they are about,
 and the one that deletes it says which namespace takes them then. Where that

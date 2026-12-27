@@ -1,10 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { named, namespaceNamed, parts, pieces } from './phrase.js';
+import { listed, named, namespaceNamed, parts, pieces } from './phrase.js';
 
 describe('namespaceNamed', () => {
 	it('names the root namespace, whose prefix is empty', () => {
 		expect(namespaceNamed('')).toEqual({ name: '(root)', code: true });
 		expect(namespaceNamed('team/')).toEqual({ name: 'team/', code: true });
+	});
+});
+
+describe('listed', () => {
+	it('puts words between the names', () => {
+		const [a, b, c] = ['a', 'b', 'c'].map(named);
+		expect(listed([])).toEqual([]);
+		expect(listed([a])).toEqual([a]);
+		expect(listed([a, b])).toEqual([a, ' and ', b]);
+		expect(listed([a, b, c])).toEqual([a, ', ', b, ' and ', c]);
 	});
 });
 

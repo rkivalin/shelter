@@ -25,6 +25,16 @@ export function namespaceNamed(prefix: string): Name {
 	return coded(prefix === '' ? '(root)' : prefix);
 }
 
+/** `names` as a list in words, as in `a, b and c`. */
+export function listed(names: readonly Name[]): Phrase {
+	return names.flatMap((name, n) => {
+		if (n === 0) {
+			return [name];
+		}
+		return [n === names.length - 1 ? ' and ' : ', ', name];
+	});
+}
+
 /** A name with what follows it up to the next space, such as a question mark. */
 interface Followed extends Name {
 	after: string;

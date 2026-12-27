@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { api } from '#lib/api.js';
+	import { ask } from '#lib/ask.js';
 	import ChartConfig from '#lib/components/ChartConfig.svelte';
 	import Command from '#lib/components/Command.svelte';
 	import Copy from '#lib/components/Copy.svelte';
@@ -23,8 +25,11 @@
 		sentence,
 		shortDigest
 	} from '#lib/format.js';
+	import { afterDeleting, wentWith } from '#lib/manifests.js';
+	import { coded } from '#lib/phrase.js';
 	import { REPOSITORIES } from '#lib/sections.js';
 	import { titleOf } from '#lib/title.js';
+	import type { Deleted } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -60,6 +65,26 @@
 	);
 	let layersSize = $derived(document.layers.reduce((sum, layer) => sum + (layer.size ?? 0), 0));
 	let annotations = $derived(Object.entries(document.annotations));
+
+	function askDelete(button: HTMLButtonElement) {
+		const { digest } = manifest;
+		const which = [coded(shortDigest(digest)), ' from ', coded(repository.name)];
+		const base = path;
+		ask(button, {
+			title: ['Delete the manifest ', ...which, '?'],
+			text: afterDeleting(manifest),
+			action: 'Delete manifest',
+			danger: true,
+			async run() {
+				// By a tag it would delete the tag alone.
+				const deleted = await api<Deleted>(fetch, `/api/v1${base}/-/manifests/${digest}`, {
+					method: 'DELETE'
+				});
+				const others = wentWith(deleted.tags, deleted.manifests - 1);
+				return { said: ['Deleted the manifest ', ...which, others], path: base };
+			}
+		});
+	}
 </script>
 
 <svelte:head>
@@ -74,6 +99,15 @@
 			</span>{:else}<span class="muted">:</span><wbr /><Name name={data.tag} />{/if}
 	</h1>
 	<span class="chip strong">{kind}</span>
+	{#if repository.permissions.includes('delete')}
+		<button
+			type="button"
+			class="button danger delete"
+			onclick={(event) => askDelete(event.currentTarget)}
+		>
+			Delete manifest
+		</button>
+	{/if}
 </div>
 
 <section>
@@ -346,6 +380,12 @@
 		min-width: 0;
 	}
 
+	.delete {
+		margin-left: auto;
+		padding: 0.2rem 0.7rem;
+		font-size: 0.93rem;
+	}
+
 	.among {
 		text-decoration: underline;
 	}
@@ -380,6 +420,10 @@
 	}
 
 	@media (max-width: 640px) {
+		.delete {
+			margin: 0.3rem 0;
+		}
+
 		.position::before {
 			content: 'Layer ';
 		}

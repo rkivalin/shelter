@@ -43,6 +43,8 @@ export class Shelter {
 	readonly #process: ChildProcess;
 	/** The manifests that this pushed, by their digests. */
 	readonly #pushed = new Map<string, Manifest>();
+	/** How many images this pushed without a tag. */
+	#untagged = 0;
 
 	private constructor(url: string, process: ChildProcess) {
 		this.url = url;
@@ -121,8 +123,38 @@ export class Shelter {
 		await this.#api('PUT', `namespaces/${namespace.id}/retention`, rules);
 	}
 
-	/** Pushes an image of one layer to `repository`, and gives the digest of its manifest. */
-	async push(repository: string, tag: string): Promise<string> {
+	/**
+	 * Pushes an image of one layer to `repository`, with a tag or without one,
+	 * and gives the digest of its manifest. Each without a tag is another image.
+	 */
+	async push(repository: string, tag?: string): Promise<string> {
+		const name = tag === undefined ? `@${++this.#untagged}` : `:${tag}`;
+		const image = await this.#image(repository, `the layer of ${repository}${name}`);
+		return this.#put(repository, image, tag);
+	}
+
+	/** Pushes an index of the manifests `digests` of `repository`, which this pushed, and gives its digest. */
+	async pushIndex(repository: string, tag: string, digests: string[]): Promise<string> {
+		const mediaType = 'application/vnd.oci.image.index.v1+json';
+		const platform = { architecture: 'amd64', os: 'linux' };
+		const manifests = digests.map((digest) => ({ ...this.#descriptor(digest), platform }));
+		return this.#put(repository, { schemaVersion: 2, mediaType, manifests }, tag);
+	}
+
+	/**
+	 * Pushes a manifest that refers to the manifest `subject` of `repository`,
+	 * which this pushed, and gives its digest.
+	 */
+	async pushReferrer(repository: string, subject: string): Promise<string> {
+		return this.#put(repository, {
+			...(await this.#image(repository, `what refers to ${subject}`)),
+			artifactType: 'application/vnd.example.signature',
+			subject: this.#descriptor(subject)
+		});
+	}
+
+	/** Uploads the blobs of an image whose layer has the text `content`, and gives its manifest. */
+	async #image(repository: string, content: string): Promise<Manifest> {
 		const headers = await this.#authorize(repository);
 		const upload = async (mediaType: string, blob: Buffer) => {
 			const digest = digestOf(blob);
@@ -133,14 +165,14 @@ export class Shelter {
 			});
 			return { mediaType, digest, size: blob.length };
 		};
-		const layer = Buffer.from(`the layer of ${repository}:${tag}`);
+		const layer = Buffer.from(content);
 		const config = {
 			architecture: 'amd64',
 			os: 'linux',
 			rootfs: { type: 'layers', diff_ids: [digestOf(layer)] },
 			history: [{ created_by: 'COPY app /app' }, { created_by: 'CMD ["/app"]', empty_layer: true }]
 		};
-		const manifest = {
+		return {
 			schemaVersion: 2,
 			mediaType: 'application/vnd.oci.image.manifest.v1+json',
 			config: await upload(
@@ -149,25 +181,35 @@ export class Shelter {
 			),
 			layers: [await upload('application/vnd.oci.image.layer.v1.tar', layer)]
 		};
-		return this.#put(repository, manifest, tag);
 	}
 
 	/** Gives the manifest `digest` of `repository`, which this pushed, the tags `tags`, one after the other. */
 	async tag(repository: string, digest: string, tags: string[]): Promise<void> {
-		const manifest = this.#pushed.get(digest);
-		if (manifest === undefined) {
-			throw new Error(`${digest} was never pushed`);
-		}
+		const manifest = this.#manifest(digest);
 		for (const tag of tags) {
 			await this.#put(repository, manifest, tag);
 		}
 	}
 
-	/** Pushes `manifest` as `tag`, and gives its digest. */
-	async #put(repository: string, manifest: Manifest, tag: string): Promise<string> {
-		const bytes = Buffer.from(JSON.stringify(manifest));
+	#manifest(digest: string): Manifest {
+		const manifest = this.#pushed.get(digest);
+		if (manifest === undefined) {
+			throw new Error(`${digest} was never pushed`);
+		}
+		return manifest;
+	}
+
+	/** How another manifest names the manifest `digest`. */
+	#descriptor(digest: string) {
+		const manifest = this.#manifest(digest);
+		return { mediaType: manifest.mediaType, digest, size: bytesOf(manifest).length };
+	}
+
+	/** Pushes `manifest` as `tag`, or by its digest alone, and gives its digest. */
+	async #put(repository: string, manifest: Manifest, tag?: string): Promise<string> {
+		const bytes = bytesOf(manifest);
 		const digest = digestOf(bytes);
-		await send(`${this.url}/v2/${repository}/manifests/${tag}`, {
+		await send(`${this.url}/v2/${repository}/manifests/${tag ?? digest}`, {
 			method: 'PUT',
 			headers: { ...(await this.#authorize(repository)), 'Content-Type': manifest.mediaType },
 			body: new Uint8Array(bytes)
@@ -234,6 +276,10 @@ async function free(port: number): Promise<void> {
 
 function basic(): string {
 	return `Basic ${Buffer.from(`${ADMIN.name}:${ADMIN.password}`).toString('base64')}`;
+}
+
+function bytesOf(manifest: Manifest): Buffer {
+	return Buffer.from(JSON.stringify(manifest));
 }
 
 function digestOf(bytes: Buffer): string {

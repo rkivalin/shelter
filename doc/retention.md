@@ -74,10 +74,10 @@ What else retention keeps and deletes:
 
 ## Garbage collection
 
-Retention and the deletes of clients remove tags and manifests. Garbage
-collection reclaims the blobs that no manifest uses any more, once they have
-gone unused for [`gc_grace`](configuration.md#gc_grace), 6 hours by default,
-and removes empty repositories.
+Retention, clients and people in the web UI delete tags and manifests.
+Garbage collection reclaims the blobs that no manifest uses any more, once
+they have gone unused for [`gc_grace`](configuration.md#gc_grace), 6 hours
+by default, and removes empty repositories.
 
 So the space of a deleted image comes back between `gc_grace` and
 `gc_grace` plus two hours after the image is deleted: up to an hour until

@@ -55,7 +55,9 @@
 		const manifest = `/api/v1/repositories/${repository.name}/-/manifests/${name}`;
 		ask(button, {
 			title: ['Delete the tag ', tag, '?'],
-			text: ['The tag goes and its manifest stays.'],
+			text: [
+				'The tag goes and its manifest stays. To delete the image itself, delete the manifest on its page, which takes its tags along.'
+			],
 			action: 'Delete tag',
 			danger: true,
 			async run() {

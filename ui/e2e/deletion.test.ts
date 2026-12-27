@@ -1,3 +1,4 @@
+import { shortDigest } from '../src/lib/format.js';
 import { test, expect, pressIn, signIn } from './test.js';
 
 test('deleting a tag takes its row alone out of the list', async ({ page, shelter }) => {
@@ -58,6 +59,47 @@ test('a repository that lost its last tag shows that it has none', async ({ page
 	await expect(main.getByText(digest, { exact: true })).toBeVisible();
 });
 
+test('deleting a manifest takes what it alone kept along', async ({ page, shelter }) => {
+	await shelter.createNamespace('team/');
+	const listed = await shelter.push('team/app');
+	const digest = await shelter.pushIndex('team/app', 'v1', [listed]);
+	await shelter.tag('team/app', digest, ['latest']);
+	await shelter.pushReferrer('team/app', digest);
+	await signIn(page);
+	await page.goto('/repositories/team/app/-/manifests/v1');
+	const main = page.getByRole('main');
+
+	await main.getByRole('button', { name: 'Delete manifest' }).click();
+	const which = `${shortDigest(digest)} from team/app`;
+	const question = page.getByRole('dialog', { name: `Delete the manifest ${which}?` });
+	await expect(question.getByRole('paragraph')).toHaveText([
+		'Its tags latest and v1 go with it.',
+		/^The manifests that it lists and those that refer to it go too, unless /
+	]);
+	await pressIn(question, 'Delete manifest');
+	await expect(page).toHaveURL('/repositories/team/app');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('team/app');
+	await expect(main.getByText('This repository has no tags.')).toBeVisible();
+	await expect(page.getByRole('status')).toHaveText(
+		`Deleted the manifest ${which}, with 2 tags and 2 other manifests`
+	);
+});
+
+test('the question about a manifest names the index that lists it', async ({ page, shelter }) => {
+	await shelter.createNamespace('team/');
+	const digest = await shelter.push('team/app', 'v1-amd64');
+	const index = await shelter.pushIndex('team/app', 'v1', [digest]);
+	await signIn(page);
+	await page.goto(`/repositories/team/app/-/manifests/${digest}`);
+
+	await page.getByRole('button', { name: 'Delete manifest' }).click();
+	const question = page.getByRole('dialog', { name: /^Delete the manifest / });
+	await expect(question.getByRole('paragraph')).toHaveText([
+		'Its tag v1-amd64 goes with it.',
+		new RegExp(`^The index ${shortDigest(index)} will still list this manifest, `)
+	]);
+});
+
 test('a viewer who may not delete gets no button for it', async ({ page, shelter }) => {
 	const namespace = await shelter.createNamespace('team/');
 	await shelter.push('team/app', 'v1');
@@ -71,5 +113,9 @@ test('a viewer who may not delete gets no button for it', async ({ page, shelter
 	await page.goto('/repositories/team/app');
 	await expect(main.getByRole('button', { name: 'Copy pull command of v1' })).toBeVisible();
 	await expect(main.getByRole('columnheader').last()).toHaveText('Pull');
+	await expect(deletes).toHaveCount(0);
+
+	await main.getByRole('link', { name: 'v1', exact: true }).click();
+	await expect(main.getByRole('button', { name: 'Copy the digest' })).toBeVisible();
 	await expect(deletes).toHaveCount(0);
 });
