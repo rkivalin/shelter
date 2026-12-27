@@ -21,6 +21,7 @@ use crate::access::namespaces;
 use crate::events::{self, Kind as Event};
 use crate::hash::Hasher;
 use crate::name::{Algorithm, Digest, Reference, RepoName, Tag};
+use crate::removal;
 use crate::server::AppState;
 
 /// The most bytes a manifest has: 4 MiB, the size that the spec asks a
@@ -190,10 +191,18 @@ pub async fn delete(
     reference: &Reference,
 ) -> Result<Response, Error> {
     let actor = caller.name();
+    let db = state.db.pool();
     let digest = match reference {
-        Reference::Tag(tag) => untag(state.db.pool(), actor, name, tag).await?,
+        Reference::Tag(tag) => {
+            let manifest = removal::delete_tag(db, actor, name, tag).await?;
+            manifest.ok_or_else(unknown_tag)?
+        }
         Reference::Digest(digest) => {
-            remove(state.db.pool(), actor, name, digest).await?;
+            let mut tx = db.begin().await?;
+            if !removal::delete_manifest(&mut tx, actor, name, digest).await? {
+                return Err(unknown_manifest());
+            }
+            tx.commit().await?;
             digest.as_str().to_owned()
         }
     };
@@ -632,90 +641,6 @@ fn accepts(headers: &HeaderMap, media_type: &str) -> bool {
         Some((precision, !refused))
     });
     verdicts.max().is_some_and(|(_, taken)| taken)
-}
-
-/// Deletes `tag` of repository `name` for `actor` and returns the digest
-/// of the manifest that it named.
-async fn untag(
-    db: &PgPool,
-    actor: Option<&str>,
-    name: &RepoName,
-    tag: &Tag,
-) -> Result<String, Error> {
-    let manifest = sqlx::query_scalar!(
-        r#"WITH removed AS (
-               DELETE FROM tags USING repos
-               WHERE repos.id = tags.repo_id AND repos.name = $1 AND tags.name = $2
-               RETURNING tags.manifest
-           ), recorded AS (
-               INSERT INTO events (actor, kind, repo, tag, digest)
-               SELECT $4, $3, $1, $2, manifest FROM removed
-           )
-           SELECT manifest AS "manifest!" FROM removed"#,
-        name.as_str(),
-        tag.as_str(),
-        Event::TagDelete.as_str(),
-        actor
-    )
-    .fetch_optional(db)
-    .await?;
-    manifest.ok_or_else(unknown_tag)
-}
-
-/// Deletes manifest `digest` of repository `name` for `actor`, with the
-/// tags that name it and its place in the indexes that list it.
-async fn remove(
-    db: &PgPool,
-    actor: Option<&str>,
-    name: &RepoName,
-    digest: &Digest,
-) -> Result<(), Error> {
-    let mut tx = db.begin().await?;
-    // The lock settles the order with a push that refers to the manifest,
-    // by a tag or from an index: either its reference is in before the
-    // references are removed, or the push finds the manifest gone.
-    let repo_id = sqlx::query_scalar!(
-        "SELECT manifests.repo_id
-         FROM manifests JOIN repos ON repos.id = manifests.repo_id
-         WHERE repos.name = $1 AND manifests.digest = $2
-         FOR UPDATE OF manifests",
-        name.as_str(),
-        digest.as_str()
-    )
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(unknown_manifest)?;
-    sqlx::query!(
-        "WITH removed AS (
-             DELETE FROM tags WHERE repo_id = $1 AND manifest = $2 RETURNING name
-         )
-         INSERT INTO events (actor, kind, repo, tag, digest)
-         SELECT $5, $3, $4, name, $2 FROM removed",
-        repo_id,
-        digest.as_str(),
-        Event::TagDelete.as_str(),
-        name.as_str(),
-        actor
-    )
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query!(
-        "DELETE FROM manifest_children WHERE repo_id = $1 AND child = $2",
-        repo_id,
-        digest.as_str()
-    )
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query!(
-        "DELETE FROM manifests WHERE repo_id = $1 AND digest = $2",
-        repo_id,
-        digest.as_str()
-    )
-    .execute(&mut *tx)
-    .await?;
-    events::record(&mut *tx, actor, Event::ManifestDelete, name, None, digest).await?;
-    tx.commit().await?;
-    Ok(())
 }
 
 fn unknown_manifest() -> Error {

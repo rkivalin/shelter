@@ -43,12 +43,14 @@ rules of [Documentation](#documentation).
   each of them in `web/`, and the sign-in of the UI under `/auth/`.
   `ui.rs` serves the UI on every path that the APIs leave. `hash.rs`
   computes a digest over several requests. `storage.rs` reads, writes and
-  lists the objects in the bucket, `retention.rs` has the retention rules
-  of a namespace and deletes the tags and the manifests that they don't
-  keep, `gc.rs` removes the blobs and the repositories that nothing uses,
-  `scrub.rs` compares the bucket with the database, and `deletions.rs` has
-  the queue of objects to delete and the worker that drains it. The janitor
-  that ends stale upload sessions is with the uploads, in `api/uploads/`.
+  lists the objects in the bucket, `removal.rs` deletes a tag or a
+  manifest for a request to either API, `retention.rs` has the retention
+  rules of a namespace and deletes the tags and the manifests that they
+  don't keep, `gc.rs` removes the blobs and the repositories that nothing
+  uses, `scrub.rs` compares the bucket with the database, and
+  `deletions.rs` has the queue of objects to delete and the worker that
+  drains it. The janitor that ends stale upload sessions is with the
+  uploads, in `api/uploads/`.
   `events.rs` appends to the history of what was pushed and deleted, and
   prunes it.
   `metrics.rs` has what the server counts about itself, and serves it at
