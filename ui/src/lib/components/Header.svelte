@@ -2,7 +2,7 @@
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, signInPath } from '#lib/api.js';
-	import { bannerLines } from '#lib/banner.js';
+	import Text from '#lib/components/Text.svelte';
 	import { dialogs } from '#lib/dialogs.svelte.js';
 	import { focusContent, focusTitle } from '#lib/focus.js';
 	import { sentence } from '#lib/format.js';
@@ -24,7 +24,6 @@
 	let open = $state(false);
 	let menu = $state<HTMLButtonElement>();
 
-	let lines = $derived(banner === null ? null : bannerLines(banner));
 	let current = $derived(currentLink(page.url.pathname, viewer));
 
 	// A search as it is typed goes to an address too, and stays on its page.
@@ -80,16 +79,9 @@
 
 <header>
 	<a class="skip" href="#content" onclick={skip}>Skip to content</a>
-	{#if lines}
+	{#if banner !== null}
 		<aside class="banner" aria-label="Notice">
-			<p>
-				{#each lines as line, index (index)}
-					{#if index > 0}<br />{/if}
-					{#each line as piece, at (at)}
-						{#if piece.href}<a href={piece.href}>{piece.text}</a>{:else}{piece.text}{/if}
-					{/each}
-				{/each}
-			</p>
+			<p><Text text={banner} /></p>
 		</aside>
 	{/if}
 	<div class="bar">
@@ -177,7 +169,7 @@
 		overflow-wrap: anywhere;
 	}
 
-	.banner a {
+	.banner :global(a) {
 		color: inherit;
 		text-decoration: underline;
 	}

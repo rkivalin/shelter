@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bannerLines, linked } from './banner.js';
+import { linesOf, linked } from './text.js';
 
 describe('linked', () => {
 	it('leaves a line without a URL as it is', () => {
@@ -60,9 +60,9 @@ describe('linked', () => {
 	});
 });
 
-describe('bannerLines', () => {
-	it('splits the banner into its lines', () => {
-		expect(bannerLines('A demo.\n\nSee https://example.com\r\nThanks')).toEqual([
+describe('linesOf', () => {
+	it('splits a text into its lines', () => {
+		expect(linesOf('A demo.\n\nSee https://example.com\r\nThanks')).toEqual([
 			[{ text: 'A demo.' }],
 			[],
 			[{ text: 'See ' }, { text: 'https://example.com', href: 'https://example.com/' }],

@@ -1,7 +1,8 @@
-// The banner that the configuration of shelter gives every page: plain
-// text, in which a URL is a link and a line break starts a new line.
+// Plain text that someone wrote for the pages of the UI, such as the banner
+// of the configuration: a URL in it is a link, a line break starts a new
+// line, and nothing else in it is markup.
 
-/** A piece of a line of the banner: words, or a URL that links to `href`. */
+/** A piece of a line of such a text: words, or a URL that links to `href`. */
 export interface Piece {
 	text: string;
 	href?: string;
@@ -11,8 +12,8 @@ const URL_PATTERN = /\bhttps?:\/\/[^\s<>"]+/gi;
 
 const TRAILING = '.,:;!?\'"';
 
-/** The lines of the banner `text`, each in pieces, with its URLs as links. */
-export function bannerLines(text: string): Piece[][] {
+/** The lines of `text`, each in pieces, with its URLs as links. */
+export function linesOf(text: string): Piece[][] {
 	return text.split(/\r?\n/).map(linked);
 }
 
