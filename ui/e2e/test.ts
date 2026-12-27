@@ -78,11 +78,11 @@ export const test = base.extend<Fixtures>({
 	]
 });
 
-/** Gives `page` the session of the global admin. */
-export async function signIn(page: Page): Promise<void> {
+/** Gives `page` the session of the global admin, or of the principal that has `token`. */
+export async function signIn(page: Page, token?: string): Promise<void> {
 	const response = await page.request.post('/auth/session', {
 		headers: { 'X-Shelter-CSRF': '1' },
-		data: ADMIN
+		data: token === undefined ? ADMIN : { token }
 	});
 	await expect(response).toBeOK();
 }

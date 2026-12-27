@@ -1093,9 +1093,11 @@ Pages:
   tags, newest first or by name, with their kind (image, index, chart, other
   artifact), platforms and referrers (signatures, SBOMs), digest, size, last
   push, which a button switches from the age to the time to the second, and
-  a pull command to copy. The list, and the links over the title of
-  the page, name the namespace of a repository, and link to its page for a
-  viewer who may open it.
+  a pull command to copy. A viewer who may delete in the namespace deletes
+  a tag there, which leaves its manifest. The row goes out of the list,
+  and the pages of the list that were loaded stay. The list of the
+  repositories, and the links over the title of the page of one, name its
+  namespace, and link to the page of that for a viewer who may open it.
 - **Manifest view:** by tag or by digest, with copyable pull commands
   (docker for images and indexes, helm for charts, oras for the rest), the
   config of an image or a chart, layers with sizes, the manifests of an
@@ -1195,11 +1197,11 @@ that begin a flag and the name of the flag.
 A modal dialog asks before a namespace becomes public or private or is
 deleted, before a grant is removed, before a principal is disabled,
 enabled, made a global admin or no longer one, or deleted, and before an
-access token is deleted. One dialog is open at a time. A dialog opens with
-the focus on the first control of its body, and one that has none there, as
-a question, on the button that leaves it. Its title names what the action
-is about, a sentence says what follows, and its button names the action, in
-red only for what can't be undone. While the action runs the dialog stays,
+access token or a tag is deleted. One dialog is open at a time. A dialog
+opens with the focus on the first control of its body, and one that has none
+there, as a question, on the button that leaves it. Its title names what the
+action is about, a sentence says what follows, and its button names the
+action, in red only for what can't be undone. While the action runs the dialog stays,
 and so it does when the action fails, with the error in view at its top. A
 page that was on its way before the dialog opened comes under it then, and
 says what the action did. A dialog that waits for no answer closes with the

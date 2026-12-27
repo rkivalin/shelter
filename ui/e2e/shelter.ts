@@ -32,10 +32,17 @@ const LEASH = 'exec 3<&0; { read -r _ <&3; kill $$; } 2>/dev/null & exec "$@" 3<
 /** How long shelter may take to start or to stop, in milliseconds. */
 const PATIENCE = 20_000;
 
+interface Manifest {
+	mediaType: string;
+	[member: string]: unknown;
+}
+
 export class Shelter {
 	/** Its URL, without a slash at the end. */
 	readonly url: string;
 	readonly #process: ChildProcess;
+	/** The manifests that this pushed, by their digests. */
+	readonly #pushed = new Map<string, Manifest>();
 
 	private constructor(url: string, process: ChildProcess) {
 		this.url = url;
@@ -116,12 +123,7 @@ export class Shelter {
 
 	/** Pushes an image of one layer to `repository`, and gives the digest of its manifest. */
 	async push(repository: string, tag: string): Promise<string> {
-		const scope = new URLSearchParams({ scope: `repository:${repository}:pull,push` });
-		const { token } = await json<{ token: string }>(
-			await send(`${this.url}/token?${scope}`, { headers: { Authorization: basic() } })
-		);
-		const headers = { Authorization: `Bearer ${token}` };
-
+		const headers = await this.#authorize(repository);
 		const upload = async (mediaType: string, blob: Buffer) => {
 			const digest = digestOf(blob);
 			await send(`${this.url}/v2/${repository}/blobs/uploads/?digest=${digest}`, {
@@ -138,23 +140,49 @@ export class Shelter {
 			rootfs: { type: 'layers', diff_ids: [digestOf(layer)] },
 			history: [{ created_by: 'COPY app /app' }, { created_by: 'CMD ["/app"]', empty_layer: true }]
 		};
-		const manifest = Buffer.from(
-			JSON.stringify({
-				schemaVersion: 2,
-				mediaType: 'application/vnd.oci.image.manifest.v1+json',
-				config: await upload(
-					'application/vnd.oci.image.config.v1+json',
-					Buffer.from(JSON.stringify(config))
-				),
-				layers: [await upload('application/vnd.oci.image.layer.v1.tar', layer)]
-			})
-		);
+		const manifest = {
+			schemaVersion: 2,
+			mediaType: 'application/vnd.oci.image.manifest.v1+json',
+			config: await upload(
+				'application/vnd.oci.image.config.v1+json',
+				Buffer.from(JSON.stringify(config))
+			),
+			layers: [await upload('application/vnd.oci.image.layer.v1.tar', layer)]
+		};
+		return this.#put(repository, manifest, tag);
+	}
+
+	/** Gives the manifest `digest` of `repository`, which this pushed, the tags `tags`, one after the other. */
+	async tag(repository: string, digest: string, tags: string[]): Promise<void> {
+		const manifest = this.#pushed.get(digest);
+		if (manifest === undefined) {
+			throw new Error(`${digest} was never pushed`);
+		}
+		for (const tag of tags) {
+			await this.#put(repository, manifest, tag);
+		}
+	}
+
+	/** Pushes `manifest` as `tag`, and gives its digest. */
+	async #put(repository: string, manifest: Manifest, tag: string): Promise<string> {
+		const bytes = Buffer.from(JSON.stringify(manifest));
+		const digest = digestOf(bytes);
 		await send(`${this.url}/v2/${repository}/manifests/${tag}`, {
 			method: 'PUT',
-			headers: { ...headers, 'Content-Type': 'application/vnd.oci.image.manifest.v1+json' },
-			body: new Uint8Array(manifest)
+			headers: { ...(await this.#authorize(repository)), 'Content-Type': manifest.mediaType },
+			body: new Uint8Array(bytes)
 		});
-		return digestOf(manifest);
+		this.#pushed.set(digest, manifest);
+		return digest;
+	}
+
+	/** The header of a client that may push to `repository`. */
+	async #authorize(repository: string): Promise<{ Authorization: string }> {
+		const scope = new URLSearchParams({ scope: `repository:${repository}:pull,push` });
+		const { token } = await json<{ token: string }>(
+			await send(`${this.url}/token?${scope}`, { headers: { Authorization: basic() } })
+		);
+		return { Authorization: `Bearer ${token}` };
 	}
 
 	/** A request to the JSON API by the global admin. */

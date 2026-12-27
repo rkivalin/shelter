@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { invalidate } from '$app/navigation';
 	import { activityPath } from '#lib/activity.js';
 	import { api } from '#lib/api.js';
+	import { ask } from '#lib/ask.js';
 	import Command from '#lib/components/Command.svelte';
 	import Copy from '#lib/components/Copy.svelte';
 	import Crumbs from '#lib/components/Crumbs.svelte';
@@ -18,9 +20,10 @@
 		referrerLabel,
 		shortDigest
 	} from '#lib/format.js';
+	import { coded } from '#lib/phrase.js';
 	import { REPOSITORIES } from '#lib/sections.js';
 	import { titleOf } from '#lib/title.js';
-	import type { Tags } from '#lib/types.js';
+	import type { Tag, Tags } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -31,6 +34,7 @@
 
 	let path = $derived(`/repositories/${repository.name}`);
 	let pushing = $derived(repository.permissions.includes('push'));
+	let deleting = $derived(repository.permissions.includes('delete'));
 
 	/** Whether the push of every tag shows to the second. */
 	let exact = $state(false);
@@ -44,6 +48,26 @@
 	function add(page: Tags) {
 		tags = [...tags, ...page.tags];
 		next = page.next;
+	}
+
+	function askDelete(button: HTMLButtonElement, { name }: Tag) {
+		const tag = coded(`${repository.name}:${name}`);
+		const manifest = `/api/v1/repositories/${repository.name}/-/manifests/${name}`;
+		ask(button, {
+			title: ['Delete the tag ', tag, '?'],
+			text: ['The tag goes and its manifest stays.'],
+			action: 'Delete tag',
+			danger: true,
+			async run() {
+				await api(fetch, manifest, { method: 'DELETE' });
+				// Loads nothing again, as that would take away the rows of the later
+				// pages, but drops the page that SvelteKit loaded ahead for a link.
+				await invalidate(() => false);
+				tags = tags.filter((each) => each.name !== name);
+				repository = { ...repository, tags: repository.tags - 1 };
+				return { said: ['Deleted the tag ', tag] };
+			}
+		});
 	}
 </script>
 
@@ -76,7 +100,7 @@
 	</span>
 </p>
 
-{#if tags.length === 0}
+{#if tags.length === 0 && next === null}
 	<div class="empty">
 		<p>This repository has no tags.</p>
 		{#if pushing}
@@ -84,78 +108,96 @@
 		{/if}
 	</div>
 {:else}
-	<div class="head">
-		<h2>Tags</h2>
-		<nav class="sort" aria-label="Order of the tags" data-sveltekit-reset="false">
-			<a href={path} aria-current={data.sort === 'pushed' ? 'page' : undefined}>Newest first</a>
-			<a href={`${path}?sort=name`} aria-current={data.sort === 'name' ? 'page' : undefined}>
-				By name
-			</a>
-		</nav>
-		<ExactTimes bind:exact />
-	</div>
-	<div class="scroll">
-		<table class="table blocks" bind:this={table}>
-			<thead>
-				<tr>
-					<th>Tag</th>
-					<th>Kind</th>
-					<th>Digest</th>
-					<th class="number">Size</th>
-					<th>Pushed</th>
-					<th><span class="offscreen">Pull</span></th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each tags as tag (tag.name)}
-					{@const kind = kindOf(tag.media_type, tag.artifact_type)}
-					{@const pull = pullCommands(
-						repository.registry,
-						repository.name,
-						{ mediaType: tag.media_type, artifactType: tag.artifact_type, digest: tag.digest },
-						tag.name
-					)[0]}
+	<section>
+		<div class="head">
+			<h2>Tags</h2>
+			<nav class="sort" aria-label="Order of the tags" data-sveltekit-reset="false">
+				<a href={path} aria-current={data.sort === 'pushed' ? 'page' : undefined}>Newest first</a>
+				<a href={`${path}?sort=name`} aria-current={data.sort === 'name' ? 'page' : undefined}>
+					By name
+				</a>
+			</nav>
+			<ExactTimes bind:exact />
+		</div>
+		<div class="scroll">
+			<table class="table blocks" bind:this={table}>
+				<thead>
 					<tr>
-						<td class="key tag">
-							<a href={`${path}/-/manifests/${tag.name}`}><Name name={tag.name} /></a>
-						</td>
-						<td data-label="Kind">
-							<div class="chips">
-								<span class="chip" class:strong={kind !== 'image' && kind !== 'index'}>{kind}</span>
-								{#each (tag.platforms ?? []).filter((each) => !isUnknownPlatform(each)) as platform (platform)}
-									<span class="chip mono">{platform}</span>
-								{/each}
-								{#each tag.referrers as referrers (referrers.artifact_type)}
-									<span class="chip">
-										{referrerLabel(referrers.artifact_type, referrers.count)}
-									</span>
-								{/each}
-							</div>
-						</td>
-						<td data-label="Digest">
-							<a class="mono" href={`${path}/-/manifests/${tag.digest}`} title={tag.digest}>
-								{shortDigest(tag.digest)}
-							</a>
-						</td>
-						<td class="number" data-label="Size">{formatSize(tag.blob_size)}</td>
-						<td class="muted" class:date={!exact} data-label="Pushed">
-							<Time at={tag.pushed_at} {exact} />
-						</td>
-						<td class="copies">
-							<Copy text={pull} label="Copy pull" what={`command of ${tag.name}`} />
-						</td>
+						<th>Tag</th>
+						<th>Kind</th>
+						<th>Digest</th>
+						<th class="number">Size</th>
+						<th>Pushed</th>
+						<th class="change">
+							<span class="offscreen">{deleting ? 'Pull and delete' : 'Pull'}</span>
+						</th>
 					</tr>
-				{/each}
-			</tbody>
-		</table>
-	</div>
-	<More
-		list={data.tags}
-		{next}
-		{read}
-		onread={add}
-		rows={() => table?.querySelectorAll<HTMLElement>('tbody tr') ?? []}
-	/>
+				</thead>
+				<tbody>
+					{#each tags as tag (tag.name)}
+						{@const kind = kindOf(tag.media_type, tag.artifact_type)}
+						{@const pull = pullCommands(
+							repository.registry,
+							repository.name,
+							{ mediaType: tag.media_type, artifactType: tag.artifact_type, digest: tag.digest },
+							tag.name
+						)[0]}
+						<tr>
+							<td class="key tag">
+								<a href={`${path}/-/manifests/${tag.name}`}><Name name={tag.name} /></a>
+							</td>
+							<td data-label="Kind">
+								<div class="chips">
+									<span class="chip" class:strong={kind !== 'image' && kind !== 'index'}>
+										{kind}
+									</span>
+									{#each (tag.platforms ?? []).filter((each) => !isUnknownPlatform(each)) as platform (platform)}
+										<span class="chip mono">{platform}</span>
+									{/each}
+									{#each tag.referrers as referrers (referrers.artifact_type)}
+										<span class="chip">
+											{referrerLabel(referrers.artifact_type, referrers.count)}
+										</span>
+									{/each}
+								</div>
+							</td>
+							<td data-label="Digest">
+								<a class="mono" href={`${path}/-/manifests/${tag.digest}`} title={tag.digest}>
+									{shortDigest(tag.digest)}
+								</a>
+							</td>
+							<td class="number" data-label="Size">{formatSize(tag.blob_size)}</td>
+							<td class="muted" class:date={!exact} data-label="Pushed">
+								<Time at={tag.pushed_at} {exact} />
+							</td>
+							<td class="change">
+								<div class="buttons">
+									<Copy text={pull} label="Copy pull" what={`command of ${tag.name}`} />
+									{#if deleting}
+										<button
+											type="button"
+											class="button danger"
+											aria-label={`Delete the tag ${tag.name}`}
+											onclick={(event) => askDelete(event.currentTarget, tag)}
+										>
+											Delete
+										</button>
+									{/if}
+								</div>
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+		<More
+			list={data.tags}
+			{next}
+			{read}
+			onread={add}
+			rows={() => table?.querySelectorAll<HTMLElement>('tbody tr') ?? []}
+		/>
+	</section>
 {/if}
 
 <style>
@@ -207,19 +249,9 @@
 		white-space: nowrap;
 	}
 
-	.copies {
-		padding-right: 0;
-		text-align: right;
-	}
-
 	@media (max-width: 640px) {
 		.activity {
 			margin: 0.3rem 0;
-		}
-
-		.copies {
-			padding-top: 0.5rem;
-			text-align: left;
 		}
 	}
 </style>

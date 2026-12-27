@@ -15,9 +15,14 @@ export function named(name: string): Name {
 	return { name };
 }
 
+/** What names a repository, a tag or a manifest in a phrase, which is written as code is. */
+export function coded(name: string): Name {
+	return { name, code: true };
+}
+
 /** The name of the namespace with `prefix` in a phrase. */
 export function namespaceNamed(prefix: string): Name {
-	return { name: prefix === '' ? '(root)' : prefix, code: true };
+	return coded(prefix === '' ? '(root)' : prefix);
 }
 
 /** A name with what follows it up to the next space, such as a question mark. */
