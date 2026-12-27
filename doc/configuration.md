@@ -134,9 +134,9 @@ reading a blob back costs its size in traffic
 
 ### `content_events_ttl`
 
-How long the history keeps an event about content: a push or a delete of a
-tag, a manifest or a blob, retention's included. Without it, the history
-keeps them for good ([The history](retention.md#the-history)).
+How long the history keeps an event about content: a push, or a delete of a
+tag, a manifest, a blob or a repository, retention's included. Without it,
+the history keeps them for good ([The history](retention.md#the-history)).
 
 ### `change_events_ttl`
 

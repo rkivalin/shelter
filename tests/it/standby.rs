@@ -353,7 +353,8 @@ async fn answers_a_change_through_the_api_on_a_standby_with_503(db: PgPool) {
         format!("{manifests}/latest"),
         format!("{manifests}/{image}"),
     );
-    for path in [&namespace, &principal, &tag, &manifest] {
+    let repository = format!("repositories/{REPO}");
+    for path in [&namespace, &principal, &tag, &manifest, &repository] {
         let request = admin(client().delete(url(path)));
         assert_eq!(refusal(request, None).await, read_only(), "{path}");
     }

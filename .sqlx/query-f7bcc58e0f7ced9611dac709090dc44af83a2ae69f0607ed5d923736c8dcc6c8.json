@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "ALTER TABLE events ADD CONSTRAINT stop CHECK (tag <> 'v1500')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "f7bcc58e0f7ced9611dac709090dc44af83a2ae69f0607ed5d923736c8dcc6c8"
+}

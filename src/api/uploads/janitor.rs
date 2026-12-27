@@ -1,5 +1,5 @@
 //! The janitor: what ends the upload sessions that their clients have
-//! given up.
+//! given up, and those of a repository that is deleted.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -85,8 +85,29 @@ pub async fn sweep(db: &PgPool, store: &Store, ttl: Duration) -> Result<Swept> {
     Ok(swept)
 }
 
-/// Ends session `id` if it is still stale and no request has it. Returns
-/// whether it did.
+/// Ends the sessions of repository `repo_id` as [`sweep`] ends stale ones,
+/// however lately they took bytes. A session that a request is working on
+/// stays. The first one that can't be ended is the error, and the ones
+/// after it stay too: the store is probably down.
+pub async fn end_all(db: &PgPool, store: &Store, repo_id: i64) -> Result<()> {
+    let idle = sqlx::query_scalar!(
+        "SELECT id FROM uploads
+         WHERE repo_id = $1 AND (claimed_until IS NULL OR claimed_until < now())
+         ORDER BY id",
+        repo_id
+    )
+    .fetch_all(db)
+    .await
+    .context("looking for the uploads to a repository")?;
+    for id in idle {
+        let ended = end(db, store, id, Duration::ZERO).await;
+        ended.with_context(|| format!("ending upload {id}"))?;
+    }
+    Ok(())
+}
+
+/// Ends session `id` if nothing has changed it for `ttl` and no request has
+/// it. Returns whether it did.
 async fn end(db: &PgPool, store: &Store, id: Uuid, ttl: Duration) -> Result<bool> {
     let claim = Claim::take_idle(db, id, ttl, claim::LIFETIME, claim::RENEWAL).await?;
     let Some(claim) = claim else {

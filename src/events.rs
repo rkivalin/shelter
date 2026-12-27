@@ -30,8 +30,11 @@ pub enum Kind {
     /// A tag was deleted, alone or with the manifest it named.
     TagDelete,
     /// A manifest was deleted: by its digest, with another one that kept
-    /// it, or by retention.
+    /// it, with its repository, or by retention.
     ManifestDelete,
+    /// A repository was deleted by a request, which has come to its end.
+    /// Garbage collection removes an empty one without an event.
+    RepositoryDelete,
     /// A blob was taken out of a repository.
     BlobDelete,
     /// A namespace was created.
@@ -67,6 +70,7 @@ impl Kind {
             Self::TagPush => "tag.push",
             Self::TagDelete => "tag.delete",
             Self::ManifestDelete => "manifest.delete",
+            Self::RepositoryDelete => "repository.delete",
             Self::BlobDelete => "blob.delete",
             Self::NamespaceCreate => "namespace.create",
             Self::NamespaceUpdate => "namespace.update",
@@ -109,6 +113,29 @@ pub async fn record(
     Ok(())
 }
 
+/// Appends an event about repository `repo` itself, and not about a
+/// manifest or a blob in it. `actor` is the name of the principal who made
+/// the change, and `detail` a JSON object that says more about it. Do it in
+/// the transaction that makes the change.
+pub async fn record_repo(
+    db: impl PgExecutor<'_>,
+    actor: Option<&str>,
+    kind: Kind,
+    repo: &RepoName,
+    detail: Value,
+) -> sqlx::Result<()> {
+    sqlx::query!(
+        "INSERT INTO events (actor, kind, repo, detail) VALUES ($1, $2, $3, $4)",
+        actor,
+        kind.as_str(),
+        repo.as_str(),
+        detail
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Appends an event about an administrative change: one to a namespace, a
 /// grant, a principal, an access token or the retention rules of a
 /// namespace. `actor` is the name of the principal who made the change,
@@ -136,8 +163,8 @@ pub async fn record_change(
 /// there is no time for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Keep {
-    /// How long it keeps an event about content: a push or a delete of a
-    /// tag, a manifest or a blob, which names its repository.
+    /// How long it keeps an event about content: a push, or a delete of a
+    /// tag, a manifest, a blob or a repository, which names the repository.
     pub content: Option<Duration>,
     /// How long it keeps an administrative change, which names no
     /// repository.

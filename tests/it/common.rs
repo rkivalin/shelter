@@ -735,11 +735,17 @@ pub fn sorted<const N: usize>(mut digests: [String; N]) -> [String; N] {
 pub async fn deletions(
     db: &PgPool,
     repo: &str,
-) -> Vec<(String, Option<String>, String, Option<String>, Value)> {
+) -> Vec<(
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Value,
+)> {
     let events = sqlx::query!(
-        r#"SELECT kind, tag, digest AS "digest!", actor, detail FROM events
-           WHERE repo = $1 AND kind LIKE '%.delete'
-           ORDER BY id"#,
+        "SELECT kind, tag, digest, actor, detail FROM events
+         WHERE repo = $1 AND kind LIKE '%.delete'
+         ORDER BY id",
         repo
     )
     .fetch_all(db)

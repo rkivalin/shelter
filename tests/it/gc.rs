@@ -579,6 +579,124 @@ async fn lets_a_push_create_the_repository_anew_that_it_removes(db: PgPool) {
     sweep(&db).await;
 }
 
+async fn repo_id(db: &PgPool, repo: &str) -> i64 {
+    sqlx::query_scalar!("SELECT id FROM repos WHERE name = $1", repo)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrations = false)]
+async fn clears_a_repository_of_the_blobs_that_no_manifest_uses(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let manifest = image_in(&server, REPO, 20).await;
+    push(&server, REPO, "v1", &manifest).await;
+    let data = content(21, 1000);
+    let unused = sha256(&data);
+    push_blob(&server, REPO, &unused, &data).await;
+
+    let mut tx = db.begin().await.unwrap();
+    let repo_id = repo_id(&db, REPO).await;
+    assert!(!gc::clear_repo(&mut tx, repo_id).await.unwrap());
+    tx.commit().await.unwrap();
+    assert_eq!(marked(&db, REPO, &unused).await, None);
+    for used in blobs_of(&manifest) {
+        assert_eq!(marked(&db, REPO, &used).await, Some(false));
+    }
+    assert_eq!(repos(&db).await, [REPO]);
+    sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn waits_for_a_manifest_that_is_being_pushed_to_the_repository_it_clears(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let manifest = image_in(&server, REPO, 24).await;
+    push(&server, REPO, "v1", &index(&[])).await;
+    let repo_id = repo_id(&db, REPO).await;
+
+    // The push stops once it holds the blobs: it waits for the tag.
+    let mut holding = db.begin().await.unwrap();
+    sqlx::query!("SELECT FROM tags WHERE name = 'v1' FOR UPDATE")
+        .execute(&mut *holding)
+        .await
+        .unwrap();
+    let mut tx = db.begin().await.unwrap();
+    let clear = async {
+        held_up(&db).await;
+        let commit = async {
+            all_held_up(&db, 2).await;
+            holding.commit().await.unwrap();
+        };
+        tokio::join!(gc::clear_repo(&mut tx, repo_id), commit).0
+    };
+    let (response, cleared) = tokio::join!(put(&server, REPO, "v1", &manifest), clear);
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert!(!cleared.unwrap());
+    tx.commit().await.unwrap();
+    for used in blobs_of(&manifest) {
+        assert_eq!(marked(&db, REPO, &used).await, Some(false));
+    }
+    sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn makes_a_push_wait_and_create_the_repository_anew_that_it_clears(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let data = content(22, 1000);
+    let digest = sha256(&data);
+    push_blob(&server, OTHER, &digest, &data).await;
+    let mount = format!("?mount={digest}&from={OTHER}");
+    for repo in ["library/index", "library/mount", "library/session"] {
+        push_blob(&server, repo, &digest, &data).await;
+        let former = repo_id(&db, repo).await;
+        let mut tx = db.begin().await.unwrap();
+        assert!(gc::clear_repo(&mut tx, former).await.unwrap(), "{repo}");
+        let commit = async {
+            held_up(&db).await;
+            tx.commit().await.unwrap();
+        };
+        let push = async {
+            match repo {
+                "library/index" => put(&server, repo, "v1", &index(&[])).await,
+                "library/mount" => post(&server, repo, &mount).await,
+                _ => post(&server, repo, "").await,
+            }
+        };
+        let (response, ()) = tokio::join!(push, commit);
+        assert!(response.status().is_success(), "{repo}");
+        assert_ne!(repo_id(&db, repo).await, former);
+        let linked = marked(&db, repo, &digest).await;
+        assert_eq!(linked, (repo == "library/mount").then_some(false), "{repo}");
+    }
+    sweep(&db).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn clears_no_repository_while_it_marks(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    empty_repo(&server, REPO).await;
+    let repo_id = repo_id(&db, REPO).await;
+
+    let mut marking = db.begin().await.unwrap();
+    gc::mark(&mut marking).await.unwrap();
+    let mut clearing = db.begin().await.unwrap();
+    let commit = async {
+        held_up(&db).await;
+        marking.commit().await.unwrap();
+    };
+    let (cleared, ()) = tokio::join!(gc::clear_repo(&mut clearing, repo_id), commit);
+    assert!(cleared.unwrap());
+
+    image_in(&server, OTHER, 23).await;
+    let mut marking = db.begin().await.unwrap();
+    let meanwhile = gc::mark(&mut marking).await.unwrap();
+    assert_eq!(meanwhile, Marked::default());
+    clearing.commit().await.unwrap();
+    assert_eq!(gc::mark(&mut marking).await.unwrap().marked, 2);
+    marking.commit().await.unwrap();
+    sweep(&db).await;
+}
+
 #[sqlx::test(migrations = false)]
 async fn marks_in_one_transaction_at_a_time(db: PgPool) {
     let server = TestServer::start(&db).await;

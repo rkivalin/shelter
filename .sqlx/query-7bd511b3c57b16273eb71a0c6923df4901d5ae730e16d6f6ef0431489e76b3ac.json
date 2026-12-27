@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "ALTER TABLE events DROP CONSTRAINT stop",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "7bd511b3c57b16273eb71a0c6923df4901d5ae730e16d6f6ef0431489e76b3ac"
+}

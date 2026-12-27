@@ -55,7 +55,7 @@ const PRINCIPAL_KINDS: [Kind; 5] = [
 enum Type {
     /// Tags that were pushed.
     Pushes,
-    /// Tags, manifests and blobs that clients deleted.
+    /// Tags, manifests, blobs and repositories that clients deleted.
     Deletions,
     /// Tags and manifests that retention deleted.
     Retention,
@@ -87,7 +87,12 @@ impl Type {
         match self {
             Self::Pushes => (vec![Kind::TagPush], None),
             Self::Deletions => (
-                vec![Kind::TagDelete, Kind::ManifestDelete, Kind::BlobDelete],
+                vec![
+                    Kind::TagDelete,
+                    Kind::ManifestDelete,
+                    Kind::BlobDelete,
+                    Kind::RepositoryDelete,
+                ],
                 Some(false),
             ),
             Self::Retention => (vec![Kind::TagDelete, Kind::ManifestDelete], Some(true)),

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tags (repo_id, name, manifest)\n         SELECT $1, 'v' || number, 'sha256:' || lpad(to_hex(number), 64, '0')\n         FROM generate_series(1, $2) AS number",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3b776fedb9306473eb3bf1a334df4076591e8b14d94992dc3467e6e5a2faabef"
+}

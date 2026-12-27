@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT kind, tag, digest AS \"digest!\", actor, detail FROM events\n           WHERE repo = $1 AND kind LIKE '%.delete'\n           ORDER BY id",
+  "query": "SELECT kind, tag, digest, actor, detail FROM events\n         WHERE repo = $1 AND kind LIKE '%.delete'\n         ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -27,7 +27,7 @@
       },
       {
         "ordinal": 2,
-        "name": "digest!",
+        "name": "digest",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -72,5 +72,5 @@
       false
     ]
   },
-  "hash": "e6ae0aa98e70a3d3598467530657ba9b6b462865804b6ab50a330af590d5f903"
+  "hash": "d2dd11c99b6b141e285de7d6fd4a1d13294076f33f9de5b22726eced60aa997d"
 }

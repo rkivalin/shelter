@@ -13,6 +13,9 @@
 //! candidates first, passing over those that a request holds, and then
 //! looks again at what it has locked. A request that comes later waits for
 //! the step and finds the row gone.
+//!
+//! A repository that someone deletes doesn't wait for a pass nor for the
+//! grace period: [`clear_repo`] takes out what its manifests left.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -144,9 +147,10 @@ pub async fn collect(db: &PgPool, grace: Duration) -> Result<Collected> {
 /// the mark of those that one uses again. The mark holds the time it was
 /// set, and marking again doesn't move it.
 ///
-/// One transaction marks at a time: when another does, this one changes
-/// nothing. The mark is only a note. A manifest that is being pushed
-/// doesn't count yet, so [`unlink`] looks again.
+/// One transaction marks at a time: when another does, or
+/// [clears](clear_repo) a repository, this one changes nothing. The mark
+/// is only a note. A manifest that is being pushed doesn't count yet, so
+/// [`unlink`] looks again.
 pub async fn mark(tx: &mut PgConnection) -> sqlx::Result<Marked> {
     let alone = sqlx::query_scalar!(
         r#"SELECT pg_try_advisory_xact_lock($1) AS "alone!""#,
@@ -337,6 +341,48 @@ pub async fn remove_repos(
         removed,
         last: locked.last().copied().filter(|_| full),
     })
+}
+
+/// Takes out of repository `repo_id` the blobs that no manifest of it uses,
+/// marked or not, and removes the repository if it has nothing then: no
+/// manifest, no blob and no upload session. Returns whether it did. The
+/// blobs themselves stay.
+///
+/// The repository is locked until the transaction ends. A push to it waits,
+/// and then creates it anew if it was removed. What a push at work holds is
+/// waited for. Until the transaction ends, no pass [marks](mark): the two
+/// would lock the links of the repository each in an order of its own.
+pub async fn clear_repo(tx: &mut PgConnection, repo_id: i64) -> sqlx::Result<bool> {
+    sqlx::query!("SELECT pg_advisory_xact_lock_shared($1)", MARK_LOCK)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query!("SELECT FROM repos WHERE id = $1 FOR UPDATE", repo_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query!(
+        "DELETE FROM repo_blobs
+         WHERE repo_id = $1
+           AND NOT EXISTS (
+               SELECT FROM manifest_blobs
+               WHERE manifest_blobs.repo_id = repo_blobs.repo_id
+                 AND manifest_blobs.blob = repo_blobs.digest
+           )",
+        repo_id
+    )
+    .execute(&mut *tx)
+    .await?;
+    let removed = sqlx::query!(
+        "DELETE FROM repos
+         WHERE id = $1
+           AND NOT EXISTS (SELECT FROM manifests WHERE manifests.repo_id = repos.id)
+           AND NOT EXISTS (SELECT FROM repo_blobs WHERE repo_blobs.repo_id = repos.id)
+           AND NOT EXISTS (SELECT FROM uploads WHERE uploads.repo_id = repos.id)",
+        repo_id
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    Ok(removed == 1)
 }
 
 /// Collects garbage every `interval`, for as long as it is polled, with

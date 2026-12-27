@@ -197,7 +197,13 @@ async fn deletes_the_tags_that_no_rule_keeps(db: PgPool) {
     let deleted = |tag: &str, number: u32| {
         let kind = "tag.delete".to_owned();
         let tag = Some(tag.to_owned());
-        (kind, tag, sha256(&manifest(number)), None, by_rules.clone())
+        (
+            kind,
+            tag,
+            Some(sha256(&manifest(number))),
+            None,
+            by_rules.clone(),
+        )
     };
     let mut recorded = deletions(&db, REPO).await;
     recorded.sort_by(|a, b| a.1.cmp(&b.1));
@@ -263,7 +269,7 @@ async fn deletes_the_manifests_that_stayed_without_a_tag_for_too_long(db: PgPool
         [(
             "manifest.delete".to_owned(),
             None,
-            untagged,
+            Some(untagged),
             None,
             json!({"by": "retention", "namespace": ""})
         )]
@@ -310,7 +316,7 @@ async fn deletes_in_one_pass_what_a_deleted_manifest_kept(db: PgPool) {
         let digest = sha256(manifest);
         let found = deleted.iter().position(|event| {
             let (kind, _, deleted, ..) = event;
-            kind == "manifest.delete" && *deleted == digest
+            kind == "manifest.delete" && deleted.as_ref() == Some(&digest)
         });
         found.unwrap()
     };

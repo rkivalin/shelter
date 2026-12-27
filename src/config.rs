@@ -72,8 +72,9 @@ pub struct Config {
     /// The number of blobs that a scrub reads back from the object store
     /// to hash them again.
     pub scrub_sample: u32,
-    /// How long the history keeps an event about content: a push or a
-    /// delete of a tag, a manifest or a blob. Without it, for good.
+    /// How long the history keeps an event about content: a push, or a
+    /// delete of a tag, a manifest, a blob or a repository. Without it, for
+    /// good.
     pub content_events_ttl: Option<Duration>,
     /// How long the history keeps an administrative change: one to a
     /// namespace, a grant, a principal, an access token or the retention
@@ -448,9 +449,9 @@ struct ConfigFile {
     /// none.
     #[serde(default)]
     scrub_sample: u32,
-    /// How long the history keeps an event about content: a push or a
-    /// delete of a tag, a manifest or a blob, retention's included. Without
-    /// it, the history keeps them for good.
+    /// How long the history keeps an event about content: a push, or a
+    /// delete of a tag, a manifest, a blob or a repository, retention's
+    /// included. Without it, the history keeps them for good.
     #[serde(default)]
     content_events_ttl: Option<SpelledDuration>,
     /// How long the history keeps an administrative change: one to a

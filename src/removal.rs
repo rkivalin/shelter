@@ -1,12 +1,22 @@
-//! Removal: what a request to delete a tag or a manifest of a repository
-//! takes out of the database, and the events it appends to the history.
-//! Both APIs delete through it, and check before that the principal may.
+//! Removal: what a request to delete a tag or a manifest of a repository,
+//! or a whole repository, takes out of the database, and the events it
+//! appends to the history. Both APIs delete through it, and check before
+//! that the principal may.
 
+use anyhow::{Context, Result};
 use serde_json::json;
-use sqlx::{PgConnection, PgExecutor};
+use sqlx::{PgConnection, PgExecutor, PgPool};
+use tracing::warn;
 
+use crate::api::uploads::janitor;
 use crate::events::{self, Kind};
+use crate::gc;
 use crate::name::{Digest, RepoName, Tag};
+use crate::storage::Store;
+
+/// The most manifests that the delete of a repository takes out in one
+/// transaction.
+pub const BATCH: usize = 1000;
 
 /// The seed of the lock that the deletes in one repository take turns with.
 const LOCK: i64 = i64::from_be_bytes(*b"shltr.rm");
@@ -56,11 +66,11 @@ pub async fn delete_manifest(
 }
 
 /// What a delete took out of a repository.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Removed {
     /// The tags.
     pub tags: u64,
-    /// The manifests, with the one that the request named.
+    /// The manifests, with the one that a request named.
     pub manifests: u64,
 }
 
@@ -85,13 +95,7 @@ pub async fn delete_with_kept(
     repo: &RepoName,
     digest: &Digest,
 ) -> sqlx::Result<Option<Removed>> {
-    sqlx::query!(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))",
-        repo.as_str(),
-        LOCK
-    )
-    .execute(&mut *tx)
-    .await?;
+    take_turn(tx, repo).await?;
     let Some(repo_id) = lock(tx, repo, digest).await? else {
         return Ok(None);
     };
@@ -106,6 +110,162 @@ pub async fn delete_with_kept(
         removed.manifests += delete_unkept(tx, actor, repo, repo_id, &locked, digest).await?;
     }
     Ok(Some(removed))
+}
+
+/// Deletes repository `repo` for `actor`: its tags and its manifests, the
+/// upload sessions that no request has, the links to its blobs, and the
+/// repository itself. A repository that the registry doesn't have gives
+/// nothing. The blobs that no other repository has go with the next pass
+/// of the [garbage collection](crate::gc).
+///
+/// The event of each tag and each manifest has `{"with": "repository"}` as
+/// its `detail`. The last transaction appends the event of the repository,
+/// with what was deleted in its `detail`, as in `{"tags": 2, "manifests": 6}`,
+/// so the history tells a delete that reached its end from one that didn't.
+/// A delete that found nothing left to delete, not even the repository,
+/// appends none.
+///
+/// It goes in batches of [`BATCH`] manifests, each in a transaction of its
+/// own. After a failure, what the batches before it deleted is gone, and
+/// deleting the repository again goes on from there.
+///
+/// Nothing protects a push at the same moment. A manifest that comes
+/// before the last batch goes with the rest, and a blob that no manifest
+/// uses in the end is gone from the repository, however lately it was
+/// uploaded. The repository stays with what comes later, and for as long as
+/// it has an upload session: one that a request is working on, or one that
+/// the store couldn't end.
+pub async fn delete_repo(
+    db: &PgPool,
+    store: &Store,
+    actor: Option<&str>,
+    repo: &RepoName,
+) -> Result<Option<Removed>> {
+    let repo_id = sqlx::query_scalar!("SELECT id FROM repos WHERE name = $1", repo.as_str())
+        .fetch_optional(db)
+        .await?;
+    let Some(repo_id) = repo_id else {
+        return Ok(None);
+    };
+
+    let mut removed = Removed::default();
+    loop {
+        let mut tx = db.begin().await?;
+        let batch = delete_batch(&mut tx, actor, repo, repo_id).await;
+        let batch = batch.context("deleting the manifests of a repository")?;
+        tx.commit().await?;
+        removed.tags += batch.tags;
+        removed.manifests += batch.manifests;
+        if batch.manifests < BATCH as u64 {
+            break;
+        }
+    }
+
+    if let Err(err) = janitor::end_all(db, store, repo_id).await {
+        warn!(
+            repo = repo.as_str(),
+            cause = format!("{err:#}"),
+            "couldn't end the uploads to a deleted repository: it stays until the janitor ends them"
+        );
+    }
+
+    let mut tx = db.begin().await?;
+    // Two of these steps at once could deadlock with two pushes of one blob:
+    // the second step waits for the push that has the row, that one for the
+    // other push, and the other push for the row, behind the step.
+    take_turn(&mut tx, repo).await?;
+    let cleared = gc::clear_repo(&mut tx, repo_id).await;
+    let cleared = cleared.context("removing a repository whose manifests were deleted")?;
+    if cleared || removed != Removed::default() {
+        let detail = json!({"tags": removed.tags, "manifests": removed.manifests});
+        let kind = Kind::RepositoryDelete;
+        let recorded = events::record_repo(&mut *tx, actor, kind, repo, detail).await;
+        recorded.context("recording the delete of a repository")?;
+    }
+    tx.commit().await?;
+    Ok(Some(removed))
+}
+
+/// Deletes [`BATCH`] manifests of repository `repo`, which has the id
+/// `repo_id`, or all that it has if they are fewer, with the tags that name
+/// them and their places in the indexes that list them.
+///
+/// The repository is locked until the transaction ends, and a push of a
+/// manifest to it waits. Otherwise each of the two could hold a manifest
+/// that the other waits for.
+async fn delete_batch(
+    tx: &mut PgConnection,
+    actor: Option<&str>,
+    repo: &RepoName,
+    repo_id: i64,
+) -> sqlx::Result<Removed> {
+    take_turn(tx, repo).await?;
+    sqlx::query!("SELECT FROM repos WHERE id = $1 FOR NO KEY UPDATE", repo_id)
+        .execute(&mut *tx)
+        .await?;
+    let digests = sqlx::query_scalar!(
+        "SELECT digest FROM manifests WHERE repo_id = $1 ORDER BY digest LIMIT $2 FOR UPDATE",
+        repo_id,
+        BATCH as i64
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let detail = json!({"with": "repository"});
+    let tags = sqlx::query!(
+        "WITH removed AS (
+             DELETE FROM tags WHERE repo_id = $1 AND manifest = ANY($2) RETURNING name, manifest
+         )
+         INSERT INTO events (actor, kind, repo, tag, digest, detail)
+         SELECT $3, $4, $5, name, manifest, $6 FROM removed",
+        repo_id,
+        &digests,
+        actor,
+        Kind::TagDelete.as_str(),
+        repo.as_str(),
+        detail
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM manifest_children WHERE repo_id = $1 AND child = ANY($2)",
+        repo_id,
+        &digests
+    )
+    .execute(&mut *tx)
+    .await?;
+    let manifests = sqlx::query!(
+        "WITH removed AS (
+             DELETE FROM manifests WHERE repo_id = $1 AND digest = ANY($2) RETURNING digest
+         )
+         INSERT INTO events (actor, kind, repo, digest, detail)
+         SELECT $3, $4, $5, digest, $6 FROM removed",
+        repo_id,
+        &digests,
+        actor,
+        Kind::ManifestDelete.as_str(),
+        repo.as_str(),
+        detail
+    )
+    .execute(&mut *tx)
+    .await?;
+    Ok(Removed {
+        tags: tags.rows_affected(),
+        manifests: manifests.rows_affected(),
+    })
+}
+
+/// Waits for the other deletes in repository `repo` that take turns, and
+/// makes the next one wait until the transaction ends.
+async fn take_turn(tx: &mut PgConnection, repo: &RepoName) -> sqlx::Result<()> {
+    sqlx::query!(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))",
+        repo.as_str(),
+        LOCK
+    )
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// The manifests that those of `digests` keep: the ones that they list,

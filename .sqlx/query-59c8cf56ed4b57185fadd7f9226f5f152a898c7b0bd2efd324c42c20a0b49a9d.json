@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH removed AS (\n             DELETE FROM tags WHERE repo_id = $1 AND manifest = ANY($2) RETURNING name, manifest\n         )\n         INSERT INTO events (actor, kind, repo, tag, digest, detail)\n         SELECT $3, $4, $5, name, manifest, $6 FROM removed",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "59c8cf56ed4b57185fadd7f9226f5f152a898c7b0bd2efd324c42c20a0b49a9d"
+}

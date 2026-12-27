@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM manifest_children WHERE repo_id = $1 AND child = ANY($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3c2d35ca39421a1234f9d3e03582de724c270e16042f37b7c86ce3d0fb556e66"
+}

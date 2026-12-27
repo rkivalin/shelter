@@ -32,6 +32,21 @@ async fn content(db: &PgPool, age: &str) -> i64 {
     .unwrap()
 }
 
+/// Appends a delete of a whole repository that happened `age` ago and
+/// returns the id of its event, which has no digest.
+async fn delete_of_repo(db: &PgPool, age: &str) -> i64 {
+    sqlx::query_scalar!(
+        r#"INSERT INTO events (at, actor, kind, repo, detail)
+           VALUES (now() - $1::text::interval, 'ci', 'repository.delete', 'library/app',
+                   '{"tags": 1, "manifests": 1}')
+           RETURNING id"#,
+        age
+    )
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
 /// Appends an administrative change that happened `age` ago and returns
 /// its id.
 async fn change(db: &PgPool, age: &str) -> i64 {
@@ -88,16 +103,18 @@ async fn deletes_the_events_that_are_older_than_the_history_keeps_them(db: PgPoo
     content(&db, "40 days").await;
     change(&db, "40 days").await;
     content(&db, "10 days").await;
+    delete_of_repo(&db, "10 days").await;
     let kept = [
         change(&db, "10 days").await,
         content(&db, "1 hour").await,
+        delete_of_repo(&db, "1 hour").await,
         change(&db, "1 hour").await,
     ];
 
     let month = Duration::from_secs(30 * 24 * 60 * 60);
     assert_eq!(
         prune(&db, keep(Some(WEEK), Some(month))).await,
-        pruned(2, 1)
+        pruned(3, 1)
     );
     assert_eq!(ids(&db).await, kept);
     assert_eq!(

@@ -9,7 +9,7 @@ use shelter::access::tokens::AccessToken;
 use sqlx::PgPool;
 
 use crate::common::{
-    ADMIN, TestServer, client, grant, image_in, namespace, push, robot, sweep, token,
+    ADMIN, TestServer, client, grant, image_in, manifest, namespace, push, robot, sweep, token,
 };
 
 const PASSWORD: &str = "dev-admin-password";
@@ -92,7 +92,8 @@ fn change<'a>(actor: &'a str, kind: &'a str, detail: Value) -> Row<'a> {
 
 /// Appends `row` to the history and returns its id.
 async fn record(db: &PgPool, row: Row<'_>) -> i64 {
-    let digest = row.repo.map(|_| format!("sha256:{}", "a".repeat(64)));
+    let of_content = row.repo.is_some() && row.kind != "repository.delete";
+    let digest = of_content.then(|| format!("sha256:{}", "a".repeat(64)));
     sqlx::query_scalar!(
         "INSERT INTO events (actor, kind, repo, tag, digest, detail)
          VALUES ($1, $2, $3, $4, $5, $6)
@@ -300,6 +301,41 @@ async fn lists_a_push_and_a_change_made_through_the_apis(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn lists_the_delete_of_a_repository_for_who_may_pull_from_it(db: PgPool) {
+    let server = TestServer::start(&db).await;
+    let team = namespace(&db, "team/", "private").await;
+    let (_, reader) = holder(&db, "reader", &[(team, &["pull"])]).await;
+    let (_, cleaner) = holder(&db, "cleaner", &[(team, &["delete"])]).await;
+    push(&server, "team/app", "v1", &manifest(1)).await;
+    let response = client()
+        .delete(format!("{}/api/v1/repositories/team/app", server.url))
+        .bearer_auth(cleaner.expose())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    for query in ["", "?type=deletions", "?repository=team/app", "?search=app"] {
+        let page = ok(as_holder(&server, &reader, query)).await;
+        let event = &page["events"][0];
+        assert_eq!(event["kind"], "repository.delete", "{query}: {page}");
+        assert_eq!(event["repository"], "team/app");
+        assert_eq!(event["actor"], "cleaner");
+        assert_eq!(event["tag"], Value::Null);
+        assert_eq!(event["digest"], Value::Null);
+        assert_eq!(event["detail"], json!({"tags": 1, "manifests": 1}));
+        assert_eq!(event["namespace_id"], Value::Null);
+        assert_eq!(event["principal_id"], Value::Null);
+        assert_eq!(ok(as_admin(&server, query)).await, page, "{query}");
+    }
+    for query in ["?type=retention", "?type=changes"] {
+        let page = ok(as_holder(&server, &reader, query)).await;
+        assert_eq!(page["events"], json!([]), "{query}");
+    }
+    assert_eq!(seen_by(&server, &cleaner).await, [] as [i64; 0]);
+}
+
+#[sqlx::test(migrations = false)]
 async fn lists_the_events_of_a_repository_or_of_a_type(db: PgPool) {
     let server = TestServer::start(&db).await;
     let retention = json!({"by": "retention", "namespace": ""});
@@ -330,41 +366,54 @@ async fn lists_the_events_of_a_repository_or_of_a_type(db: PgPool) {
                 "principal.delete",
                 json!({"principal": "former", "kind": "robot"}),
             ),
+            Row {
+                detail: json!({"tags": 1, "manifests": 1}),
+                ..content(Some("ci"), "repository.delete", "library/app", None)
+            },
         ],
     )
     .await;
 
     for (query, left_out) in [
         ("?repository=library/app", &[1, 4, 6, 8, 9][..]),
-        ("?repository=library/app-2", &[0, 2, 3, 5, 7, 8, 9]),
-        ("?repository=library/other", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
-        ("?type=pushes", &[2, 3, 4, 5, 6, 8, 9]),
+        ("?repository=library/app-2", &[0, 2, 3, 5, 7, 8, 9, 10]),
+        (
+            "?repository=library/other",
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        ),
+        ("?type=pushes", &[2, 3, 4, 5, 6, 8, 9, 10]),
         ("?type=deletions", &[0, 1, 5, 6, 7, 8, 9]),
-        ("?type=retention", &[0, 1, 2, 3, 4, 7, 8, 9]),
-        ("?type=changes", &[0, 1, 2, 3, 4, 5, 6, 7]),
+        ("?type=retention", &[0, 1, 2, 3, 4, 7, 8, 9, 10]),
+        ("?type=changes", &[0, 1, 2, 3, 4, 5, 6, 7, 10]),
         (
             "?type=deletions&repository=library/app",
             &[0, 1, 4, 5, 6, 7, 8, 9],
         ),
         (
             "?type=changes&repository=library/app",
-            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
         ),
         ("?search=", &[]),
         ("?search=library", &[8, 9]),
-        ("?search=APP-", &[0, 2, 3, 5, 7, 8, 9]),
+        ("?search=APP-", &[0, 2, 3, 5, 7, 8, 9, 10]),
         ("?search=y/app", &[8, 9]),
-        ("?search=team", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
-        ("?search=app*", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
-        ("?search=app%25", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
-        ("?search=a%00", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
-        ("?search=app&type=pushes", &[2, 3, 4, 5, 6, 8, 9]),
-        ("?search=-2&type=retention", &[0, 1, 2, 3, 4, 5, 7, 8, 9]),
-        ("?search=app&type=changes", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        ("?search=team", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+        ("?search=app*", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+        ("?search=app%25", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+        ("?search=a%00", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+        ("?search=app&type=pushes", &[2, 3, 4, 5, 6, 8, 9, 10]),
+        (
+            "?search=-2&type=retention",
+            &[0, 1, 2, 3, 4, 5, 7, 8, 9, 10],
+        ),
+        (
+            "?search=app&type=changes",
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        ),
         ("?search=app&repository=library/app", &[1, 4, 6, 8, 9]),
         (
             "?search=-2&repository=library/app",
-            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
         ),
     ] {
         let page = ok(as_admin(&server, query)).await;

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "ALTER TABLE events ADD CONSTRAINT stop CHECK (kind <> 'repository.delete')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "9f25471e95e61df23d5820f8c11c2e420da30aebd1d1a9e7ff5a385c32f0130c"
+}

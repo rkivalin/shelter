@@ -13,9 +13,9 @@
 //! A repository is named by its name, as in
 //! `/api/v1/repositories/library/app`, and what it holds by a path after
 //! `/-/`, which no name has: `…/-/tags`, `…/-/manifests/<reference>` and
-//! `…/-/manifests/<reference>/config`. A manifest is also deleted at its
-//! path, by a principal with the permission to delete in the namespace,
-//! whether or not it may pull there.
+//! `…/-/manifests/<reference>/config`. A repository and a manifest are also
+//! deleted at their paths, by a principal with the permission to delete in
+//! the namespace, whether or not it may pull there.
 //!
 //! A list comes in pages: see [`super::page`].
 
@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use sqlx::PgPool;
 use tokio::task::spawn_blocking;
+use tracing::Instrument;
 
 use super::namespaces::require_known;
 use super::page::{Params, cut, name_part};
@@ -173,6 +174,10 @@ pub struct Deleted {
     manifests: u64,
 }
 
+/// `DELETE /api/v1/repositories/{name}` deletes the repository with all
+/// that it has: see [`removal::delete_repo`]. It goes on to its end when the
+/// client goes away.
+///
 /// `DELETE /api/v1/repositories/{name}/-/manifests/{reference}` by a tag
 /// deletes the tag and leaves the manifest. By a digest it deletes the
 /// manifest with the tags that name it, its place in the indexes that list
@@ -187,11 +192,34 @@ pub async fn delete(
     Path(path): Path<String>,
 ) -> Result<Json<Deleted>, Error> {
     let (name, target) = Target::parse(&path, state.max_name_len)?;
-    let Target::Manifest(reference) = target else {
-        return Err(wrong_method().with_header(ALLOW, HeaderValue::from_static("GET,HEAD")));
+    let removed = match target {
+        Target::Repository => {
+            require_delete(state.db.pool(), &caller, &name).await?;
+            let delete = async move {
+                let actor = Some(caller.name.as_str());
+                removal::delete_repo(state.db.pool(), &state.store, actor, &name).await
+            };
+            let removed = tokio::spawn(delete.in_current_span()).await??;
+            removed.ok_or_else(unknown)?
+        }
+        Target::Manifest(reference) => {
+            require_delete(state.db.pool(), &caller, &name).await?;
+            delete_reference(state.db.pool(), &caller, &name, &reference).await?
+        }
+        Target::Tags | Target::Config(_) => {
+            return Err(wrong_method().with_header(ALLOW, HeaderValue::from_static("GET,HEAD")));
+        }
     };
-    let db = state.db.pool();
-    let permissions = access::permissions(db, Some(&caller), &name).await?;
+    Ok(Json(Deleted {
+        tags: removed.tags,
+        manifests: removed.manifests,
+    }))
+}
+
+/// Refuses the request unless the registry has repository `name` and
+/// `caller` may delete in its namespace.
+async fn require_delete(db: &PgPool, caller: &Caller, name: &RepoName) -> Result<(), Error> {
+    let permissions = access::permissions(db, Some(caller), name).await?;
     let may_delete = permissions.has(Permission::Delete);
     if !may_delete && !permissions.has(Permission::Pull) {
         return Err(unknown());
@@ -210,28 +238,35 @@ pub async fn delete(
             "only a principal with the permission to delete in the namespace may do this",
         ));
     }
+    Ok(())
+}
+
+/// Deletes the tag or the manifest of repository `name` that `reference`
+/// names.
+async fn delete_reference(
+    db: &PgPool,
+    caller: &Caller,
+    name: &RepoName,
+    reference: &Reference,
+) -> Result<Removed, Error> {
     let actor = Some(caller.name.as_str());
-    let removed = match &reference {
+    match reference {
         Reference::Tag(tag) => {
-            let manifest = removal::delete_tag(db, actor, &name, tag).await?;
+            let manifest = removal::delete_tag(db, actor, name, tag).await?;
             manifest.ok_or_else(|| Error::not_found("no such tag"))?;
-            Removed {
+            Ok(Removed {
                 tags: 1,
                 manifests: 0,
-            }
+            })
         }
         Reference::Digest(digest) => {
             let mut tx = db.begin().await?;
-            let removed = removal::delete_with_kept(&mut tx, actor, &name, digest).await?;
+            let removed = removal::delete_with_kept(&mut tx, actor, name, digest).await?;
             let removed = removed.ok_or_else(unknown_manifest)?;
             tx.commit().await?;
-            removed
+            Ok(removed)
         }
-    };
-    Ok(Json(Deleted {
-        tags: removed.tags,
-        manifests: removed.manifests,
-    }))
+    }
 }
 
 /// What a path under `/api/v1/repositories/` names.

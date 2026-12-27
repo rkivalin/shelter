@@ -85,6 +85,9 @@ the next pass marks its blobs, `gc_grace`, then up to an hour until the
 pass that removes them. A blob that another image uses, in any
 repository, stays: its bytes are stored once.
 
+The blobs that only a deleted repository had don't wait for `gc_grace`: they
+go at the next pass.
+
 ## The scrub
 
 The scrub compares the bucket with the database, an hour after an instance

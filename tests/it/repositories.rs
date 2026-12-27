@@ -325,7 +325,7 @@ async fn answers_for_a_repository_that_the_viewer_may_not_pull_from_as_for_none(
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
         assert_eq!(body["error"], "no such endpoint", "{path}");
     }
-    let request = client().delete(format!("{}/api/v1/repositories/team/app", server.url));
+    let request = client().post(format!("{}/api/v1/repositories/team/app", server.url));
     let (status, _) = send(request.basic_auth(ADMIN, Some(PASSWORD))).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     sweep(&db).await;

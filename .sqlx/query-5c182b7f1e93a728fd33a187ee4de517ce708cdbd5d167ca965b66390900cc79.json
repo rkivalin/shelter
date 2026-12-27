@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO manifests (repo_id, digest, media_type, raw)\n         SELECT $1, 'sha256:' || lpad(to_hex(number), 64, '0'), 'application/json', '{}'\n         FROM generate_series(1, $2) AS number",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5c182b7f1e93a728fd33a187ee4de517ce708cdbd5d167ca965b66390900cc79"
+}
